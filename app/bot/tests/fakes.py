@@ -85,6 +85,12 @@ class FakeUnits(list):
     def sorted_by_distance_to(self, pos):
         return FakeUnits(sorted(self, key=lambda u: u.distance_to(pos)))
 
+    def sorted(self, key, reverse=False):
+        return FakeUnits(sorted(self, key=key, reverse=reverse))
+
+    def take(self, n):
+        return FakeUnits(self[:n])
+
     @property
     def first(self):
         return self[0]
@@ -102,6 +108,7 @@ class FakeBot(kurobot.KuroBot):
         self.cfg["misjudge"] = 0.0          # read fights exactly, so the tests are about the rules
         self.cfg["decide"] = 0.0
         self.hands_u = 0.5                  # every fake bot has the median hands (APM_BANDS, ORDERS_PM)
+        self.next_poke_at = None            # no pokes unless a test asks for them
         self.race = Race.Zerg
         self.lines = []
         self.units = FakeUnits()
