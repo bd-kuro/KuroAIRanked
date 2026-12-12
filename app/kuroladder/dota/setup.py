@@ -195,6 +195,25 @@ do
 	end
 end
 """
+_BUILD_HOOK = """
+-- KuroLadder: real builds, better the better the bot is (kuro/builds.lua). Nothing changes when it has no answer.
+do
+	local okKuroB, KuroB = pcall(require, GetScriptDirectory()..'/kuro/builds')
+	if okKuroB and type(KuroB) == 'table' and KuroB.Apply and J.SetUserHeroInit then
+		local kuroInit = J.SetUserHeroInit
+		function J.SetUserHeroInit(nAbilityBuildList, nTalentBuildList, sBuyList, sSellList)
+			local a, t, b, s = kuroInit(nAbilityBuildList, nTalentBuildList, sBuyList, sSellList)
+			local ok, a2, t2, b2, s2 = pcall(KuroB.Apply, GetBot(), a, t, b, s, J)
+			if ok and a2 ~= nil and t2 ~= nil and b2 ~= nil and s2 ~= nil then return a2, t2, b2, s2 end
+			return a, t, b, s
+		end
+	end
+end
+
+"""
+_BUY_HOOK = ("local okKuroBuy, KuroBuyB = pcall(require, GetScriptDirectory()..'/kuro/builds')\n"
+             "local function KuroBuy(kind) if okKuroBuy and type(KuroBuyB) == 'table' and KuroBuyB.Allow then return KuroBuyB.Allow(GetBot(), kind) end return true end"
+             " -- KuroLadder: Town Portal Scrolls, wards and dust by skill\n")
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
     ("mode_push_tower_top_generic.lua", None, _DESIRE_HOOK % "push_top"),
@@ -215,6 +234,14 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("mode_team_roam_generic.lua", "", "local okKuroL, KuroLS = pcall(require, GetScriptDirectory()..'/kuro/skill')\nlocal function KuroLastHit(c) if okKuroL and KuroLS ~= nil and c ~= nil then return KuroLS.TakeLastHit(GetBot(), c) end return c end -- KuroLadder: missed last hits\n", "prepend"),
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _ABILITY_HOOK),
     (os.path.join("FunLib", "jmz_func.lua"), "return J", _LANING_HOOK),
+    # the build: what a bot buys and skills, by how good it is (every hero file hands its build to J.SetUserHeroInit)
+    (os.path.join("FunLib", "jmz_func.lua"), "return J", _BUILD_HOOK),
+    # weaker players go without a Town Portal Scroll, wards and dust more of the time
+    ("item_purchase_generic.lua", 'and botName ~= "npc_dota_hero_meepo" -- don\'t let meepo buy tp', 'and botName ~= "npc_dota_hero_meepo" and KuroBuy(\'tp\')', "replace"),
+    ("item_purchase_generic.lua", "if J.GetPosition(bot) == 4 and DotaTime() > 300 and botWorth < 25000", "if J.GetPosition(bot) == 4 and DotaTime() > 300 and botWorth < 25000 and KuroBuy('sentry')", "replace"),
+    ("item_purchase_generic.lua", "if J.GetPosition(bot) == 5 and botWorth < 25000", "if J.GetPosition(bot) == 5 and botWorth < 25000 and KuroBuy('obs')", "replace"),
+    ("item_purchase_generic.lua", "and buyBootsStatus == true", "and buyBootsStatus == true and KuroBuy('dust')", "replace"),
+    ("item_purchase_generic.lua", "", _BUY_HOOK, "prepend"),
 ]
 
 
