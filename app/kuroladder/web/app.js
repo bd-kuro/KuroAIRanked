@@ -1369,9 +1369,27 @@ async function pageDev() {
       <td>${g.called_off ? '<span class="muted">called off</span>' : g.won ? '<span style="color:var(--win)">won</span>' : '<span style="color:var(--red2)">lost</span>'}</td>
       <td class="r num">${g.called_off ? "–" : (g.delta > 0 ? "+" : "") + Math.round(g.delta)}</td>
       <td class="r">${g.called_off ? "" : `<button class="btn small" data-void="${g.id}" data-who="${esc(g.player)}" data-opp="${esc(g.opponent)}">Call off</button>`}</td></tr>`).join("");
-  $("#page").innerHTML = `<h1>Dev tools</h1><p class="sub">Only in your copy. Ranked games people played against ladder bots on the shared ladder, newest first. Calling one off gives both sides back the rating, the win or loss and the placement game; it stays in the history marked "called off". It cannot be undone from here.</p>
+  $("#page").innerHTML = `<h1>Dev tools</h1><p class="sub">Only in your copy.</p><h2>StarCraft II: shared ladder</h2><p class="sub">Ranked games people played against ladder bots on the shared ladder, newest first. Calling one off gives both sides back the rating, the win or loss and the placement game; it stays in the history marked "called off". It cannot be undone from here.</p>
     <div class="row gap6 mb"><input type="text" id="devq" placeholder="Player name" value="${esc(DEV.q)}" style="width:220px"><button class="btn" id="devgo">Search</button><button class="btn ghost" id="devall">Everyone</button></div>
     <div class="panel" style="padding:6px 8px">${rows ? `<table><thead><tr><th>Game</th><th>When</th><th>Player</th><th>Opponent</th><th>Map</th><th class="r">Length</th><th>Result</th><th class="r">MMR</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No games found.</div>'}</div>`;
+  if (S.state && S.state.dota) {       // your own Dota 2 games (they live on this PC, not on the shared ladder)
+    try {
+      const dm = (await api("dota_matches?limit=30")).matches || [];
+      const drows = dm.map((g) => `<tr><td class="num">${g.id}</td><td class="small muted">${ago(g.ts)}</td><td>${esc(g.hero_name || "")}</td><td class="r num">${fmtDur(g.duration)}</td>
+        <td>${g.outcome === "win" ? '<span style="color:var(--win)">won</span>' : g.outcome === "loss" ? `<span style="color:var(--red2)">lost${g.status === "abandoned" ? " (left)" : ""}</span>` : '<span class="muted">no result</span>'}</td>
+        <td class="r num">${["win", "loss"].includes(g.outcome) ? (g.delta > 0 ? "+" : "") + Math.round(g.delta || 0) : "–"}</td>
+        <td class="r">${["win", "loss"].includes(g.outcome) ? `<button class="btn small" data-dvoid="${g.id}">Call off</button>` : ""}</td></tr>`).join("");
+      const box = document.createElement("div");
+      box.innerHTML = `<h2 class="mt">Dota 2: your games</h2><p class="sub">Calling one off gives you back the MMR, the win or loss and the placement game. The bots keep what they got from it.</p>
+        <div class="panel" style="padding:6px 8px">${drows ? `<table><thead><tr><th>Game</th><th>When</th><th>Hero</th><th class="r">Length</th><th>Result</th><th class="r">MMR</th><th></th></tr></thead><tbody>${drows}</tbody></table>` : '<div class="empty">No Dota 2 games yet.</div>'}</div>`;
+      $("#page").appendChild(box);
+      box.querySelectorAll("button[data-dvoid]").forEach((b) => { b.onclick = async () => {
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Click again"; b.classList.add("red"); return; }
+        b.disabled = true;
+        try { const r = await api("dota_void", { id: +b.dataset.dvoid }); toast(`Called off. Dota MMR back to ${Math.round(r.mmr)}.`); pageDev(); } catch (e) { toast(e.message); b.disabled = false; }
+      }; });
+    } catch (e) { /* Dota not set up yet */ }
+  }
   const search = () => { DEV.q = $("#devq").value.trim(); pageDev(); };
   $("#devgo").onclick = search; $("#devq").onkeydown = (e) => { if (e.key === "Enter") search(); };
   $("#devall").onclick = () => { DEV.q = ""; pageDev(); };
