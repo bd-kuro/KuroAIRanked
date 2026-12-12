@@ -106,3 +106,12 @@ class Social(SocialBase):
         sim = self.L.sim
         sim.sessions[bid] = max(sim.sessions.get(bid, 0), time.time() + 3 * 3600)
         sim.ready.pop(bid, None)
+
+    def release(self, bid):
+        sim = self.L.sim
+        if bid in sim.sessions and bid not in sim.busy:
+            sim.ready[bid] = time.time()               # back in the queue for their own games
+
+    def in_match(self):
+        c = self.L.current
+        return bool(c and c["phase"] in ("found", "launching", "playing"))

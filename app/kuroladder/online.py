@@ -659,7 +659,8 @@ class OnlineLadder(Ladder):
         return super().roll_race(b)
 
     def find_match(self, mode="ranked", race=None, opts=None):
-        if opts and opts.get("bot_id") and int(opts["bot_id"]) < 0:
+        opts = opts if isinstance(opts, dict) else {}
+        if isinstance(opts.get("bot_id"), (int, float)) and opts["bot_id"] < 0:
             raise ValueError("That is a real player. Ranked games against friends are coming to the shared ladder.")
         self.queued = None
         self._test_pick = mode == "test"

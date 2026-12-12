@@ -1111,7 +1111,7 @@ function buildCheckPanel(m, chk) {
 const MEDAL_COLOR = { herald: "#8a7f6a", guardian: "#7fa37a", crusader: "#5fa3a8", archon: "#6e8fd8", legend: "#b48cff", ancient: "#e0a44a", divine: "#ffd36a", immortal: "#ff4264", uncalibrated: "#6c637b" };
 const medalChip = (key, label) => `<span class="badge" style="border-color:${MEDAL_COLOR[key] || "#6c637b"};color:${MEDAL_COLOR[key] || "#aaa"}">${esc(label)}</span>`;
 function dotaSide(list, title, mine) {
-  return `<div class="panel"><h2>${title}</h2><table><tbody>${list.map((b) => `<tr><td><b>${esc(b.name)}</b> <span class="dim small">bot</span><div class="small muted">${esc(b.habit)}</div></td>
+  return `<div class="panel"><h2>${title}</h2><table><tbody>${list.map((b) => `<tr><td><b>${esc(b.name)}</b> ${b.party ? `<span class="badge" style="border-color:var(--violet);color:var(--violet2)">party</span>` : `<span class="dim small">bot</span>`}<div class="small muted">${esc(b.habit)}</div></td>
     <td>${medalChip(b.medal_key, b.medal)}</td><td class="small">${esc(b.role_name)}</td><td><b>${esc(b.hero_name)}</b></td></tr>`).join("")}
     ${mine ? `<tr><td><b>You</b></td><td></td><td class="small">${esc(mine)}</td><td class="muted small">your pick</td></tr>` : ""}</tbody></table></div>`;
 }
@@ -1143,9 +1143,10 @@ async function pageDota() {
   const record = `<div class="tiles mt"><div class="tile"><div class="v num">${p.wins}–${p.losses}</div><div class="k">record</div></div><div class="tile"><div class="v num">${pct(p.wins, p.losses)}</div><div class="k">win rate</div></div>
     <div class="tile"><div class="v num ${p.streak > 0 ? "win" : p.streak < 0 ? "loss" : ""}">${p.streak > 0 ? "W" + p.streak : p.streak < 0 ? "L" + -p.streak : "–"}</div><div class="k">streak</div></div><div class="tile"><div class="v num">${p.peak || "–"}</div><div class="k">peak</div></div></div>`;
   const roles = Object.entries(v.roles).map(([k, n]) => `<button class="${+k === p.role ? "on" : ""}" data-r="${k}">${k}. ${esc(n)}</button>`).join("");
-  let body = "";
+  let body = ""; const pn = (v.social && v.social.party_names) || [];
   if (!c) body = `<div class="panel"><div class="row gap6 wrap"><span class="muted small">Your role</span><div class="seg" id="droles">${roles}</div></div>
-      <div class="row mt" style="margin-top:22px"><button class="btn red big" id="dfind">Find match</button><div class="small muted">You get 4 named bot teammates and play 5 named bots.<br>${p.ranked ? "Ranked: your medal moves with every game." : "Placement game."}</div></div></div>`;
+      <div class="row mt" style="margin-top:22px"><button class="btn red big" id="dfind">${pn.length ? "Find match with your party" : "Find match"}</button><div class="small muted">${pn.length ? `Your party is on your team: <b>${pn.map(esc).join(", ")}</b>.${pn.length < 4 ? ` The other ${4 - pn.length} ${pn.length === 3 ? "seat is a ladder player" : "seats are ladder players"}.` : ""}` : "You get 4 named bot teammates and play 5 named bots."}<br>${p.ranked ? "Ranked: your medal moves with every game." : "Placement game."}</div></div>
+      <div class="small muted mt8" id="dparty">${pn.length ? `Party of ${pn.length + 1}. <a href="#/dfriends">Change your party</a> or <a href="#/dchat/party">open party chat</a>.` : `Playing solo. <a href="#/dfriends">Invite friends to a party</a> to have them on your team.`}</div></div>`;
   else if (c.phase === "found") body = `<div class="panel"><div class="row spread wrap"><h2 style="margin:0">${c.cup ? `Cup ${esc(c.cup.round_name.toLowerCase())} against ${esc(c.cup.opp)}` : c.tmatch ? `${c.tmatch.league ? esc(c.tmatch.league) + ": " : "Team match: "}${esc(c.tmatch.team)} against ${esc(c.tmatch.opp_name)}` : "Match found" + (c.placement ? " (placement)" : "")}</h2><span class="muted small">Opponents around ${esc(c.avg_enemy)}</span></div>
       <div class="row mt"><button class="btn red big" id="dgo">Start Dota and load the bots</button><button class="btn ghost" id="dcancel">Cancel</button></div>
       <div class="small muted mt8">This puts KuroLadder's bot script and this lineup into your Dota folder, then opens Dota. Steam may ask once whether to allow the launch options: click OK.</div></div>
@@ -1276,15 +1277,16 @@ async function pageDotaBot(id) {
   const recent = b.recent.length ? `<table><thead><tr><th>Result</th><th>Hero</th><th class="r">MMR change</th><th class="r">Length</th><th class="r">When</th></tr></thead><tbody>${b.recent.map((g) => `<tr><td class="${g.won ? "win" : "loss"}"><b>${g.won ? "Win" : "Loss"}</b></td><td>${esc(g.hero_name)}</td>
       <td class="r num ${g.delta >= 0 ? "win" : "loss"}">${g.delta == null ? "placement" : signed(g.delta)}</td><td class="r small muted">${g.dur ? fmtDur(g.dur) : ""}</td><td class="r small muted">${ago(g.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No games yet.</div>`;
   const you = b.with_you.length ? `<table><tbody>${b.with_you.map((m) => `<tr class="click" onclick="go('dmatch/${m.id}')"><td>${m.side === "team" ? "On your team" : "Against you"}</td><td class="${m.outcome}"><b>${m.outcome === "win" ? "You won" : m.outcome === "loss" ? "You lost" : "No result"}</b></td><td class="r small muted">${ago(m.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">You haven't played with or against ${esc(b.name)} yet.</div>`;
-  $("#page").innerHTML = `<div class="panel red cut mb"><div class="small muted">Dota 2 · ${esc(b.role_name)} · ${b.in_game ? "in a game" : b.online ? "online" : "offline"}</div><h1 style="margin:2px 0 6px">${esc(b.name)}</h1>
+  $("#page").innerHTML = `<div class="panel red cut mb"><div class="small muted">Dota 2 · ${esc(b.role_name)} · ${b.state === "party" ? "in your party" : b.in_game ? "in a game" : b.online ? "online" : "offline"}</div><h1 style="margin:2px 0 6px">${esc(b.name)}</h1>
       <div class="row gap6" style="align-items:baseline"><div style="font-size:26px;font-weight:800;color:${MEDAL_COLOR[b.medal_key] || "var(--text)"}">${esc(b.medal)}</div>${b.mmr == null ? "" : `<div class="muted num">${b.mmr} MMR</div>`}</div>
       <div class="tiles mt">${tile(b.rank ? "#" + b.rank : "–", "rank")}${tile(`${b.wins}–${b.losses}`, "record")}${tile(pct(b.wins, b.losses), "win rate")}${tile(b.peak || "–", "peak MMR")}</div>
       <div class="small muted mt8">Plays ${b.heroes.map((h) => esc(h.hero_name)).join(", ")}. Known for: ${esc(b.habit)}.</div>
-      <div class="row mt">${b.friend === "friend" ? `<button class="btn red" onclick="go('dchat/w:${b.id}')">Whisper</button><button class="btn" id="binvite">Invite to party</button><button class="btn ghost" id="bremove">Remove friend</button>`
+      <div class="row mt">${b.friend === "friend" ? `<button class="btn red" onclick="go('dchat/w:${b.id}')">Whisper</button>${b.state === "party" ? `<button class="btn" id="bkick">Remove from party</button>` : b.state === "online" ? `<button class="btn" id="binvite">Invite to party</button>` : `<span class="muted small">${b.state === "game" ? "In a game: invite them when it ends" : "Offline"}</span>`}<button class="btn ghost" id="bremove">Remove friend</button>`
         : b.friend === "outgoing" ? `<span class="muted">Friend request sent</span>` : `<button class="btn red" id="badd">${b.friend === "incoming" ? "Accept friend request" : "Add friend"}</button>`}</div></div>
     <div class="grid g2"><div class="panel"><h2>Last ladder games</h2>${recent}</div><div class="panel"><h2>Games with you</h2>${you}</div></div>`;
   const act = (sel, what, msg) => { if ($(sel)) $(sel).onclick = async () => { try { await api("dota_social", { what, id: b.id }); if (msg) toast(msg); pageDotaBot(id); } catch (e) { toast(e.message); } }; };
-  act("#badd", "request", "Friend request sent."); act("#bremove", "remove"); act("#binvite", "invite", "Invite sent. Their answer shows up in chat.");
+  act("#badd", "request", b.friend === "incoming" ? "You are now friends." : "Friend request sent."); act("#bremove", "remove"); act("#bkick", "kick");
+  if ($("#binvite")) $("#binvite").onclick = async () => { try { inviteToast(await api("dota_social", { what: "invite", id: b.id }), b.id); pageDotaBot(id); } catch (e) { toast(e.message); } };
 }
 
 /* ---------------------------------------------------------------- chat, friends, party: one set of pages for both games.
@@ -1294,6 +1296,9 @@ const SOC = {
   sc2: { api: "sc2_social", chat: "chat", friends: "bfriends", prof: "profile/", title: "StarCraft II", party: false, unread: 0, requests: 0, channel: "general", last: 0 },
 };
 const DS = SOC.dota; let socTimer = null;
+// what an invite did, in words: the answer comes back with the party list
+const inviteToast = (v, id) => { const f = (v.party || []).find((x) => x.id === +id) || (v.friends || []).find((x) => x.id === +id) || {}; const name = f.name || "They";
+  toast((v.party || []).some((x) => x.id === +id) ? `${name} joined your party (${v.party.length} of ${v.max_party}).` : `${name} did not join. Their answer is in your whispers.`); };
 async function socialPoll() {
   for (const G of Object.values(SOC)) { if (G === SOC.dota && !(S.state && S.state.dota)) continue; try { const v = await api(G.api); G.unread = v.unread - v.incoming.length; G.requests = v.incoming.length; } catch (e) { /* that game is not set up */ } }
   drawRail();
@@ -1320,7 +1325,7 @@ async function pageChat(G, arg) {
       <div class="navh" style="padding-left:12px">Whispers</div>${v.threads.map((t) => chan(t.channel, stateDot(t.state) + esc(t.name), t.unread)).join("") || ""}${whisperable.map((f) => chan("w:" + f.id, stateDot(f.state) + esc(f.name))).join("")}
       ${v.threads.length + whisperable.length ? "" : `<div class="small muted" style="padding:6px 12px">Add a friend to whisper them.</div>`}</div>
       <div class="cmain"><div class="chead">${title}</div><div class="clog" id="clog">${v.messages.map(line).join("") || `<div class="empty">Nothing here yet.</div>`}</div>
-      <form class="cform" id="cform"><input type="text" id="cin" maxlength="300" autocomplete="off" placeholder="${G.channel === "party" && !v.party.length ? "Invite a friend to your party first" : "Say something"}"><button class="btn red">Send</button></form></div></div>`;
+      <form class="cform" id="cform"><input type="text" id="cin" maxlength="300" autocomplete="off" placeholder="${G.channel === "party" && !v.party.length ? "Invite a friend to your party first" : "Say something"}"${G.channel === "party" && !v.party.length ? " disabled" : ""}><button class="btn red"${G.channel === "party" && !v.party.length ? " disabled" : ""}>Send</button></form></div></div>`;
   const log = $("#clog"); log.scrollTop = log.scrollHeight;
   G.last = v.messages.length ? v.messages[v.messages.length - 1].id : 0;
   api(G.api, { what: "seen", channel: G.channel }).then(socialPoll).catch(() => {});
@@ -1352,11 +1357,11 @@ async function pageBotFriends(G) {
   $("#page").innerHTML = `<div class="row spread"><h1>${G.title} ${G === SOC.sc2 ? "bot friends" : "friends"}</h1><button class="btn" onclick="go('${G.chat}')">Chat</button></div>
     <p class="sub">Add anyone from the ladder (open their profile and press Add friend). People you play sometimes add you.${G.party ? " A party of friends is on your team in your next game." : " These are the ladder's bots; your real friends are on the Friends page."}</p>
     ${inc ? `<div class="panel mb"><h2>Friend requests</h2><table><tbody>${inc}</tbody></table></div>` : ""}
-    ${G.party ? `<div class="panel mb"><div class="row spread"><h2 style="margin:0">Your party <span class="small muted">${v.party.length} of ${v.max_party}</span></h2>${v.party.length ? `<span><button class="btn" onclick="go('${G.chat}/party')">Party chat</button> ${btn("leave", 0, "Disband", "ghost")}</span>` : ""}</div>
-      ${party ? `<table class="mt8"><tbody>${party}</tbody></table>` : `<div class="empty">Invite an online friend. They take a seat on your team when you find a match.</div>`}</div>` : ""}
+    ${G.party ? `<div class="panel mb"><div class="row spread"><h2 style="margin:0">Your party <span class="small muted">you and ${v.party.length} of ${v.max_party} friends</span></h2>${v.party.length ? `<span><button class="btn" onclick="go('${G.chat}/party')">Party chat</button> ${btn("leave", 0, "Disband", "ghost")}</span>` : ""}</div>
+      ${party ? `<table class="mt8"><tbody>${party}</tbody></table>` : `<div class="empty">Invite an online friend. They take a seat on your team when you find a match.</div>`}${party ? `<div class="small muted mt8">Press Find match on the Play page and they are on your team. The match is made on your party's average MMR, and everyone's MMR moves with the result.</div>` : ""}</div>` : ""}
     <div class="panel"><h2>Friends <span class="small muted">${v.friends.filter((f) => f.state !== "offline").length} of ${v.friends.length} online</span></h2>${fr ? `<table><tbody>${fr}</tbody></table>` : `<div class="empty">No friends yet. Find someone on the ladder or say hi in <a href="#/${G.chat}/general">general chat</a>.</div>`}
       ${v.outgoing.length ? `<div class="small muted mt8">Waiting for an answer from: ${v.outgoing.map((f) => esc(f.name)).join(", ")}</div>` : ""}</div>`;
-  $("#page").onclick = async (e) => { const b = e.target.closest("button[data-w]"); if (!b) return; try { await api(G.api, { what: b.dataset.w, id: +b.dataset.id }); if (b.dataset.w === "invite") toast("Invite sent. Their answer shows up in chat."); pageBotFriends(G); } catch (err) { toast(err.message); } };
+  $("#page").onclick = async (e) => { const b = e.target.closest("button[data-w]"); if (!b) return; if (b.disabled) return; b.disabled = true; try { const r = await api(G.api, { what: b.dataset.w, id: +b.dataset.id }); if (b.dataset.w === "invite") inviteToast(r, b.dataset.id); pageBotFriends(G); } catch (err) { b.disabled = false; toast(err.message); } };
   socTimer = setInterval(() => { if (S.route === G.friends && !document.querySelector("button:hover")) pageBotFriends(G); else if (S.route !== G.friends) clearInterval(socTimer); }, 15000);
 }
 /* ---------------------------------------------------------------- dev tools (owner's copy only: dev.json) */
