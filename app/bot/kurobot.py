@@ -66,6 +66,12 @@ BANK_CEILING = 1.5
 UPGRADE_NOISE = 0.2
 UPGRADE_GAPS = (120, 140)
 UPGRADE_BUILDING_AHEAD = 40  # seconds before an upgrade is due its building goes down
+# Reaction. cfg["decide"] (seconds to act on what it is looking at: a new threat, moving out) follows
+# the measured look-to-act latency by league, 2.7x from Bronze to Pro, with a pro at DECIDE_PRO_S (E).
+# The rest of a low-ranked player's slowness is looking elsewhere: with chance 1 - attention it notices
+# a threat at home 1 to LOOK_AWAY_MAX_S seconds later (E).
+DECIDE_PRO_S = 0.6
+LOOK_AWAY_MAX_S = 10.0
 # Closing out. The bot "has the lead" when it just won a fight (army value killed vs lost over
 # FIGHT_WINDOW seconds, from its own score) and its army is CLOSE_LEAD x the enemy army it has
 # SEEN in the last ENEMY_MEMORY seconds and not seen die; or, without a fight, CLOSE_LEAD +
@@ -603,13 +609,14 @@ def add_decision_tiers(cfg: dict, mmr: float) -> dict:
     # How long it takes this player to notice something and change what the army is doing (seconds),
     # and how far off its read of a fight can be. A gold player does not turn the whole army around
     # the instant something shows up, and does not size up a fight exactly; a pro nearly does.
-    pts = [(1500, 9.0, 0.45), (2400, 6.5, 0.35), (2900, 4.5, 0.28), (3600, 2.5, 0.18), (4800, 1.0, 0.08), (6500, 0.3, 0.03)]
-    m = max(pts[0][0], min(pts[-1][0], mmr))
-    for (m0, d0, j0), (m1, d1, j1) in zip(pts, pts[1:]):
-        if m0 <= m <= m1:
-            f = (m - m0) / (m1 - m0)
-            cfg["decide"], cfg["misjudge"] = d0 + (d1 - d0) * f, j0 + (j1 - j0) * f
-            break
+    # decide: the measured look-to-act latency of its league (SkillCraft1: Bronze 95 ms ... Pro 35 ms, a
+    # 2.7x spread) scaled so a pro takes DECIDE_PRO_S. It used to run 9.0 s to 0.3 s (30x). Low ranks are
+    # slow because they look elsewhere, not because they react slowly: that part is LOOK_AWAY_MAX_S,
+    # taken with chance 1 - attention (noticed_threats; track_harassment does the same for raids).
+    pro_latency = LEAGUE_MISC["Pro"]["latency_ms"]
+    cfg["decide"] = DECIDE_PRO_S * league_num(mmr, lambda lg: LEAGUE_MISC[lg]["latency_ms"]) / pro_latency
+    pts = [(1500, 0.45), (2400, 0.35), (2900, 0.28), (3600, 0.18), (4800, 0.08), (6500, 0.03)]
+    cfg["misjudge"] = knob(pts, mmr)
     # Workers can't grow faster than real players at this MMR (rated replays, workers at 8:00:
     # ~39 below 2800, ~48 plat, ~54 diamond, ~56 at 4800+; pros faster). Workers per minute after 12:
     rate_table = [(1500, 3.4), (2400, 3.8), (3000, 4.8), (3600, 5.4), (4800, 5.9), (6500, 7.0)]
@@ -1135,6 +1142,8 @@ class KuroBot(BotAI):
         if getattr(self, "threat_first", None) is None or now - getattr(self, "threat_last", -99) > 8:
             self.threat_first = now
             self.threat_lag = self.cfg.get("decide", 0) * random.uniform(0.6, 1.4)
+            if random.random() > self.cfg.get("attention", 1.0):
+                self.threat_lag += random.uniform(1.0, LOOK_AWAY_MAX_S)      # was looking somewhere else
         self.threat_last = now
         if now - self.threat_first < self.threat_lag:
             return threats.subgroup([])
