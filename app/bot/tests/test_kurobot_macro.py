@@ -74,10 +74,11 @@ def test_platinum_terran_middle_draw_is_near_the_real_median():
 def test_macro_draw():
     rng = random.Random(1)
     us = [kb.draw_macro_u("standard", rng) for _ in range(4000)]
-    assert min(us) >= 0.3 - 1e-9 and max(us) <= 0.7 + 1e-9
+    assert min(us) >= 0 and max(us) <= 1
     assert statistics.mean(us) == pytest.approx(0.5, abs=0.02)
-    assert statistics.mean(kb.draw_macro_u("macro", rng) for _ in range(2000)) == pytest.approx(0.7, abs=0.02)
-    assert statistics.mean(kb.draw_macro_u("allin", rng) for _ in range(2000)) == pytest.approx(0.3, abs=0.02)
+    assert sum(1 for x in us if x < 0.25) / len(us) == pytest.approx(0.25, abs=0.03)    # the whole range, evenly
+    assert statistics.mean(kb.draw_macro_u("macro", rng) for _ in range(2000)) == pytest.approx(0.68, abs=0.03)
+    assert statistics.mean(kb.draw_macro_u("allin", rng) for _ in range(2000)) == pytest.approx(0.32, abs=0.03)
     b1, b2 = FakeBot(3050), FakeBot(3050)
     assert 0 <= b1.macro_u <= 1 and (b1.macro_u != b2.macro_u)     # drawn per game
 

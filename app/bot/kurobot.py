@@ -40,7 +40,7 @@ from sc2.unit import Unit
 LEAGUE_ANCHORS = [("Bronze", 1350), ("Silver", 2000), ("Gold", 2520), ("Platinum", 2920),
                   ("Diamond", 3680), ("Master", 4600), ("Grandmaster", 5500), ("Pro", 6500)]   # MMR of the league's middle (GM, Pro: E)
 MACRO_CENTRE = {"macro": 0.7, "allin": 0.3, "timing": 0.4, "cheese": 0.4, "turtle": 0.45}
-MACRO_SPREAD = 0.2
+MACRO_SPREAD = 0.5            # u is uniform over the whole p25-p75 range for a standard player
 PROD_SPREAD = 2.0            # (E) production mean +-1 building across the draw (only means were measured)
 WORKER_LOSS = [(360, 0.0), (720, 0.12)]   # (E) share of trained workers dead by this game second ("8-15% by 12:00")
 ZERG_CAP_EXTRA = 12          # (E) Zerg live-drone cap above the league's Terran/Protoss cap
@@ -72,6 +72,22 @@ UPGRADE_BUILDING_AHEAD = 40  # seconds before an upgrade is due its building goe
 # a threat at home 1 to LOOK_AWAY_MAX_S seconds later (E).
 DECIDE_PRO_S = 0.6
 LOOK_AWAY_MAX_S = 10.0
+# Bases and openings. Third, fourth and fifth base times are drawn per game from the league's measured
+# times for its race (LEAGUE_BASES; a game that never takes one in the measured share takes it late,
+# LATE_BASE), with one quantile per game (1 - u +- BASE_NOISE): that alone gives the league's mix of
+# macro games (third by 6:00), standard ones and two-base games (no third by 8:00). The playstyle labels
+# from the app only move u (MACRO_CENTRE) and, for all-in, cap the bases at two.
+BASE_NOISE = 0.15
+LATE_BASE = ((600, 780), (900, 1080), (1080, 1260))      # (E) when a game outside the measured share takes it
+# Most bases it takes (the level's max_bases is raised to this; macro style +1, all-in 2). From the
+# town halls real players have started by 15:00: Bronze-Gold 4.4-5.0, Platinum-Master 5.5-6.0, GM/Pro ~7.
+MAX_BASES_FLOOR = [(1350, 4), (2919, 4), (2920, 5), (5499, 5), (5500, 6)]
+# Off-standard openings with the league's measured share (LEAGUE_OFFBUILD): Terran Engineering Bay before
+# the Factory, Protoss Forge before the Robotics Facility, Zerg pool before the natural. Engineering
+# Bay / Forge openers start their first upgrade by OFFBUILD_FIRST_UPGRADE (E).
+OFFBUILD_FIRST_UPGRADE = 330
+# Cheese: the measured share of the race's games with no natural by 4:30 x the data lane's split of
+# those into cheese vs passive one-base (E). Zerg's one-base share is 0-3%.
 # Closing out. The bot "has the lead" when it just won a fight (army value killed vs lost over
 # FIGHT_WINDOW seconds, from its own score) and its army is CLOSE_LEAD x the enemy army it has
 # SEEN in the last ENEMY_MEMORY seconds and not seen die; or, without a fight, CLOSE_LEAD +
@@ -182,16 +198,17 @@ LEAGUE_CLOSING = {
     'Pro': (0.593, 0.780, 0.912, 0.088, 91),
 }
 # Look-to-act latency (ms, SkillCraft1 2013); the lane's estimates (E): bank trigger (minerals), bank
-# delay (s), live worker cap (T/P), close-out move-out delay (s), cheese %, passive one-base %.
+# delay (s), live worker cap (T/P), close-out move-out delay (s), cheese %, passive one-base %; and
+# measured: share of games with no natural by 4:30, all races and (T, P, Z).
 LEAGUE_MISC = {
-    'Bronze': dict(latency_ms=95.4, bank_trigger=1200, bank_delay=60, alive_cap=58, moveout=45, cheese=10, passive=6),
-    'Silver': dict(latency_ms=81.3, bank_trigger=1000, bank_delay=50, alive_cap=56, moveout=40, cheese=14, passive=8),
-    'Gold': dict(latency_ms=73.7, bank_trigger=800, bank_delay=40, alive_cap=60, moveout=35, cheese=11, passive=5),
-    'Platinum': dict(latency_ms=64.8, bank_trigger=650, bank_delay=30, alive_cap=68, moveout=30, cheese=8, passive=2),
-    'Diamond': dict(latency_ms=56.1, bank_trigger=500, bank_delay=20, alive_cap=72, moveout=15, cheese=7, passive=1),
-    'Master': dict(latency_ms=48.9, bank_trigger=400, bank_delay=12, alive_cap=74, moveout=12, cheese=7, passive=1),
-    'Grandmaster': dict(latency_ms=40.3, bank_trigger=300, bank_delay=8, alive_cap=82, moveout=5, cheese=4, passive=0),
-    'Pro': dict(latency_ms=35.4, bank_trigger=250, bank_delay=5, alive_cap=84, moveout=5, cheese=5, passive=0),
+    'Bronze': dict(latency_ms=95.4, bank_trigger=1200, bank_delay=60, alive_cap=58, moveout=45, cheese=10, passive=6, one_base=0.146, one_base_race=(0.184, 0.180, 0.032)),
+    'Silver': dict(latency_ms=81.3, bank_trigger=1000, bank_delay=50, alive_cap=56, moveout=40, cheese=14, passive=8, one_base=0.214, one_base_race=(0.298, 0.248, 0.008)),
+    'Gold': dict(latency_ms=73.7, bank_trigger=800, bank_delay=40, alive_cap=60, moveout=35, cheese=11, passive=5, one_base=0.151, one_base_race=(0.216, 0.200, 0.025)),
+    'Platinum': dict(latency_ms=64.8, bank_trigger=650, bank_delay=30, alive_cap=68, moveout=30, cheese=8, passive=2, one_base=0.093, one_base_race=(0.135, 0.146, 0.010)),
+    'Diamond': dict(latency_ms=56.1, bank_trigger=500, bank_delay=20, alive_cap=72, moveout=15, cheese=7, passive=1, one_base=0.077, one_base_race=(0.098, 0.127, 0.018)),
+    'Master': dict(latency_ms=48.9, bank_trigger=400, bank_delay=12, alive_cap=74, moveout=12, cheese=7, passive=1, one_base=0.085, one_base_race=(0.121, 0.134, 0.006)),
+    'Grandmaster': dict(latency_ms=40.3, bank_trigger=300, bank_delay=8, alive_cap=82, moveout=5, cheese=4, passive=0, one_base=0.035, one_base_race=(0.056, 0.039, 0.000)),
+    'Pro': dict(latency_ms=35.4, bank_trigger=250, bank_delay=5, alive_cap=84, moveout=5, cheese=5, passive=0, one_base=0.068, one_base_race=(0.069, 0.102, 0.013)),
 }
 # Off-standard openings, share of games (measured): Terran Engineering Bay as first tech building, Protoss
 # Forge first, Zerg pool before the natural.
@@ -492,18 +509,43 @@ def draw_upgrade_plan(mmr: float, u: float, rng=random) -> dict:
     else:
         # the measured first-upgrade times include the late starters: use their early part
         t1 = min(600.0, quantile_time(first, q * (1 - none10) / max(first[0], 1e-6)))
-    shift = max(0.0, t1 - quantile_time(first, q))
+    shift = 0.0         # later steps keep their own measured times (which include the late starters),
+    #                     only never before the step they need
     plan = dict(first=t1, pair1=None, lvl2=None, pair2=None, lvl3=None)
-    # shares are of all 15+ minute games, so they are used as they are; the later steps are conditional
-    if rng.random() < pair1[0]:
+    if r < none14:
+        return plan             # no upgrade before 14:00: in the data those games get no further step
+    # shares are of all 15+ minute games: spread over the games that did start by 14:00
+    rest = max(1e-6, 1 - none14)
+    if rng.random() < min(1.0, pair1[0] / rest):
         plan["pair1"] = max(t1, quantile_time(pair1, q) + shift)
-    if rng.random() < lvl2[0]:
+    if rng.random() < min(1.0, lvl2[0] / rest):
         plan["lvl2"] = max(t1 + UPGRADE_GAPS[0], quantile_time(lvl2, q) + shift)
-        if plan["pair1"] is not None and rng.random() < min(1.0, pair2[0] / max(lvl2[0] * pair1[0], 1e-6)):
+        if plan["pair1"] is not None and rng.random() < min(1.0, pair2[0] * rest / max(lvl2[0] * pair1[0], 1e-6)):
             plan["pair2"] = max(plan["lvl2"], plan["pair1"] + UPGRADE_GAPS[0], quantile_time(pair2, q) + shift)
         if rng.random() < min(1.0, lvl3[0] / max(lvl2[0], 1e-6)):
             plan["lvl3"] = max(plan["lvl2"] + UPGRADE_GAPS[1], quantile_time(lvl3, q) + shift)
     return plan
+
+
+def draw_base_times(mmr: float, race: str, q: float, rng=random) -> tuple:
+    """(third, fourth, fifth) base start times this game (s), from LEAGUE_BASES at quantile q."""
+    plan = LEAGUE_BASES[pick_league(mmr, rng)][race]
+    out, prev = [], 0.0
+    for q4, late in zip(plan, LATE_BASE):
+        t = quantile_time(q4, q) if rng.random() < q4[0] else rng.uniform(*late)
+        t = max(t, prev + 60)
+        out.append(t)
+        prev = t
+    return tuple(out)
+
+
+def cheese_chance_for(cfg_chance: float, mmr: float, race: str, style: str) -> float:
+    """The level's cheese chance for this race: one-base play is a Terran/Protoss thing (measured)."""
+    if style == "cheese":
+        return cfg_chance
+    pooled = league_num(mmr, lambda lg: LEAGUE_MISC[lg]["one_base"])
+    by_race = league_num(mmr, lambda lg: LEAGUE_MISC[lg]["one_base_race"]["TPZ".index(race)])
+    return min(0.9, cfg_chance * by_race / max(pooled, 1e-6))
 
 
 def plan_levels(plan: dict, t: float) -> tuple:
@@ -628,10 +670,10 @@ def add_decision_tiers(cfg: dict, mmr: float) -> dict:
     if mmr < rate_table[0][0]:
         rate = rate_table[0][1]
     cfg["worker_rate"] = rate
-    # Cheese openers. PiG's B2GM: below diamond most opponents have bad/one-base openings and
-    # proxies, cannon rushes, 12 pools and 1-base all-ins show up constantly; rarer higher up.
-    cfg["cheese_chance"] = (0.20 if mmr < 2300 else 0.16 if mmr < 2800 else 0.13 if mmr < 3300
-                            else 0.08 if mmr < 4400 else 0.04 if mmr < 5300 else 0.02)
+    # Cheese openers: the league's one-base share x its cheese part (see the knobs; the race is applied
+    # in pick_cheese, when it is known).
+    cfg["cheese_chance"] = league_num(mmr, lambda lg: LEAGUE_MISC[lg]["one_base"] * LEAGUE_MISC[lg]["cheese"]
+                                      / max(1, LEAGUE_MISC[lg]["cheese"] + LEAGUE_MISC[lg]["passive"]))
     return cfg
 
 
@@ -877,9 +919,13 @@ class KuroBot(BotAI):
         # --- personality state ---
         # live-worker cap of its league (LEAGUE_MISC, E); styles move it below
         self.cfg["max_workers"] = int(round(league_num(self.cfg["mmr"], lambda lg: LEAGUE_MISC[lg]["alive_cap"])))
+        self.cfg["max_bases"] = max(self.cfg["max_bases"], int(knob(MAX_BASES_FLOOR, self.cfg["mmr"])))
         self.apply_style()
         self.macro_u = draw_macro_u(self.profile["style"])     # this game's place in its league's range
         self.upgrade_plan = draw_upgrade_plan(self.cfg["mmr"], self.macro_u)
+        self.base_q = max(0.02, min(0.98, 1 - self.macro_u + random.uniform(-BASE_NOISE, BASE_NOISE)))
+        self.base_times = None          # drawn once the race is known (Random)
+        self.offbuild = False           # off-standard opening (LEAGUE_OFFBUILD), drawn with the cheese pick
         self.bank_since = None
         self.banked = self.banked_big = False
         self.attack_threshold = self.cfg["attack_supply"]
@@ -921,9 +967,7 @@ class KuroBot(BotAI):
         self.harass_always = False
         self.turtle = False
         if style == "macro":
-            for r in cfg["third_base_time"]:
-                cfg["third_base_time"][r] *= 0.84
-            cfg["max_bases"] += 1
+            cfg["max_bases"] += 1           # (earlier bases come from the higher macro draw)
             cfg["max_workers"] += 6         # (and a higher macro draw, MACRO_CENTRE)
             cfg["attack_supply"] = int(cfg["attack_supply"] * 1.35)
             cfg["cheese_chance"] = 0.0
@@ -1506,25 +1550,33 @@ class KuroBot(BotAI):
         if forced is not None and forced and forced not in self.CHEESE_END:
             self.log(f"KUROBOT_FORCE_CHEESE={forced!r} is not an opener, ignoring it")
             forced = None                                    # (an unknown name used to leave the bot doing nothing)
-        if forced is not None:
-            self.cheese = forced or None
-            if not self.cheese:
-                return
-        if forced or random.random() < self.cfg.get("cheese_chance", 0):
-            options = [forced] if forced else list(self.CHEESES[self.race])
-            if self.race == Race.Protoss and self.cfg["micro"] >= 1 and not forced:
-                options += ["dt", "dt"]   # DT rush: common from plat to diamond (Cecio's 4k series)
-            self.cheese = random.choice(options)
-            self.cheese_used = self.cheese
-            # proxy spot: a base near the enemy but out of their natural's sight
-            exps = sorted(self.expansion_locations_list, key=lambda p: p.distance_to(self.enemy_start))
-            spot = exps[min(3, len(exps) - 1)]
-            self.cheese_spot = spot.towards(self.game_info.map_center, 6)
-            if self.cheese == "cannon":
-                self.cheese_spot = self.enemy_start.towards(self.game_info.map_center, 7)
-            # rushes attack with whatever they have; the DT opener keeps its stalkers home until DTs
-            self.attack_threshold = 4 if self.cheese != "dt" else 999
-            self.log(f"Cheese opener: {self.cheese}")
+        never = forced == ""                                 # "" = never cheese (the opening is still drawn)
+        chance = cheese_chance_for(self.cfg.get("cheese_chance", 0), self.cfg.get("mmr", 3000),
+                                   self.race_letter(), self.profile["style"])
+        if not forced and (never or random.random() >= chance):
+            # no cheese: an off-standard opening with the league's measured share
+            share = league_num(self.cfg.get("mmr", 3000), lambda lg: LEAGUE_OFFBUILD[lg][self.race_letter()])
+            self.offbuild = random.random() < share
+            if self.offbuild:
+                if self.race != Race.Zerg and self.upgrade_plan.get("first") is not None:
+                    self.upgrade_plan["first"] = min(self.upgrade_plan["first"], OFFBUILD_FIRST_UPGRADE)
+                self.log({Race.Terran: "Opening: Engineering Bay before Factory", Race.Protoss: "Opening: Forge first",
+                          Race.Zerg: "Opening: pool first"}.get(self.race, "Opening: off-standard"))
+            return
+        options = [forced] if forced else list(self.CHEESES[self.race])
+        if self.race == Race.Protoss and self.cfg["micro"] >= 1 and not forced:
+            options += ["dt", "dt"]   # DT rush: common from plat to diamond (Cecio's 4k series)
+        self.cheese = random.choice(options)
+        self.cheese_used = self.cheese
+        # proxy spot: a base near the enemy but out of their natural's sight
+        exps = sorted(self.expansion_locations_list, key=lambda p: p.distance_to(self.enemy_start))
+        spot = exps[min(3, len(exps) - 1)]
+        self.cheese_spot = spot.towards(self.game_info.map_center, 6)
+        if self.cheese == "cannon":
+            self.cheese_spot = self.enemy_start.towards(self.game_info.map_center, 7)
+        # rushes attack with whatever they have; the DT opener keeps its stalkers home until DTs
+        self.attack_threshold = 4 if self.cheese != "dt" else 999
+        self.log(f"Cheese opener: {self.cheese}")
 
     async def human_distribute(self, resource_ratio: float = 2) -> None:
         """Library distribute_workers, made human: builders sit idle a while, bases run oversaturated before transfers."""
@@ -2125,9 +2177,16 @@ class KuroBot(BotAI):
                     worker.build_gas(geyser)
                     return
 
+    def base_plan(self) -> tuple:
+        """(third, fourth, fifth) base times for this game (drawn from its league on first use)."""
+        if self.base_times is None:
+            self.base_times = draw_base_times(self.cfg.get("mmr", 3000), self.race_letter(), self.base_q)
+            self.log(f"base plan: third {self.base_times[0]:.0f}s, fourth {self.base_times[1]:.0f}s, fifth {self.base_times[2]:.0f}s")
+        return self.base_times
+
     @property
     def third_time(self) -> float:
-        return self.cfg["third_base_time"][self.race.name[0]]
+        return self.base_plan()[0]
 
     @property
     def gas_type(self) -> T:
@@ -2152,13 +2211,18 @@ class KuroBot(BotAI):
         if self.early_rush and self.time < 330 and b >= 2:
             return False
         if b < 2:
+            if self.offbuild and self.race == Race.Zerg and not self.structures(T.SPAWNINGPOOL) \
+                    and not self.already_pending(T.SPAWNINGPOOL):
+                return False                # pool-first opener
             return self.supply_used >= (16 if self.race == Race.Zerg else 19)
         if self.banked_big:
             return True                 # BANK_BIG x the trigger: put the money into a base
         if b == 2:
             return self.time >= self.third_time
-        # 4th and 5th: when bases are near saturation or late enough.
-        return self.supply_workers >= 16 * b or self.time >= self.third_time + 150 * (b - 2)
+        # 4th and 5th: this game's drawn times, or earlier when its bases are saturated.
+        third, fourth, fifth = self.base_plan()
+        due = fourth if b == 3 else fifth + 150 * (b - 4)
+        return self.supply_workers >= 16 * b or self.time >= due
 
     def research_list(self, upgrades):
         for up in upgrades:
@@ -2237,7 +2301,11 @@ class KuroBot(BotAI):
             self.take_gas(1)
         if rax and self.want_next_base():
             await self.expand()
-        if self.bases() >= 2 and rax.ready and self.count_with_pending(T.FACTORY) == 0 and self.can_afford(T.FACTORY):
+        if self.offbuild and self.bases() >= 2 and rax.ready and not self.count_with_pending(T.ENGINEERINGBAY) \
+                and self.can_afford(T.ENGINEERINGBAY):
+            await self.build(T.ENGINEERINGBAY, near=behind.random_on_distance(6))     # Engineering Bay opener
+        ebay_first_done = not self.offbuild or self.count_with_pending(T.ENGINEERINGBAY) > 0
+        if self.bases() >= 2 and rax.ready and ebay_first_done and self.count_with_pending(T.FACTORY) == 0 and self.can_afford(T.FACTORY):
             await self.build_production(T.FACTORY, main_spot)
         if self.structures(T.FACTORY):
             self.take_gas(2)
@@ -2485,7 +2553,7 @@ class KuroBot(BotAI):
         # Opener: hatch first, gas, pool
         if self.want_next_base():
             await self.expand()
-        if hatch_like.amount >= 2 or self.already_pending(T.HATCHERY):
+        if hatch_like.amount >= 2 or self.already_pending(T.HATCHERY) or (self.offbuild and self.supply_used >= 16):
             if not pool and not self.already_pending(T.SPAWNINGPOOL) and self.can_afford(T.SPAWNINGPOOL):
                 await self.build(T.SPAWNINGPOOL, near=self.start_location.towards(self.game_info.map_center, 6).random_on_distance(3))
             if pool or self.already_pending(T.SPAWNINGPOOL):
@@ -2685,7 +2753,10 @@ class KuroBot(BotAI):
                     await self.build(T.SHIELDBATTERY, near=nat_pylons.first.position.towards(nat.position, 2))
                 elif self.can_afford(T.PYLON):
                     await self.build(T.PYLON, near=nat.position.towards(self.game_info.map_center, 5))
-            if self.count_with_pending(T.ROBOTICSFACILITY) == 0 and self.can_afford(T.ROBOTICSFACILITY) and self.bases() >= 2:
+            if self.offbuild and not self.count_with_pending(T.FORGE) and self.can_afford(T.FORGE):
+                await self.build(T.FORGE, near=near_pylon())                          # Forge-first opener
+            forge_first_done = not self.offbuild or self.count_with_pending(T.FORGE) > 0
+            if forge_first_done and self.count_with_pending(T.ROBOTICSFACILITY) == 0 and self.can_afford(T.ROBOTICSFACILITY) and self.bases() >= 2:
                 await self.build(T.ROBOTICSFACILITY, near=near_pylon())
 
         # Forges on this game's upgrade plan: one for weapons, a second once armor is due (both at once)

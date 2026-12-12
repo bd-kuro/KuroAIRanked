@@ -103,14 +103,16 @@ def block(x):
                      f"{f['fight_winner_wins_game_pct'] / 100:.3f}, {f['fight_winner_later_lost_pct'] / 100:.3f}, {f['n']}),")
     lines.append("}")
     lines.append("# Look-to-act latency (ms, SkillCraft1 2013); the lane's estimates (E): bank trigger (minerals), bank")
-    lines.append("# delay (s), live worker cap (T/P), close-out move-out delay (s), cheese %, passive one-base %.")
+    lines.append("# delay (s), live worker cap (T/P), close-out move-out delay (s), cheese %, passive one-base %; and")
+    lines.append("# measured: share of games with no natural by 4:30, all races and (T, P, Z).")
     lines.append("LEAGUE_MISC = {")
     for lg in LEAGUES:
         e = x[lg]["estimates"]
         lines.append(f"    {lg!r}: dict(latency_ms={x[lg]['latency_ms']}, bank_trigger={e['bank_trigger_minerals']}, "
                      f"bank_delay={e['bank_react_delay_s']}, alive_cap={e['alive_worker_cap']}, "
                      f"moveout={e['closeout_moveout_delay_s']}, cheese={e['style_cheese_pct']}, "
-                     f"passive={e['style_passive_one_base_pct']}),")
+                     f"passive={e['style_passive_one_base_pct']}, one_base={x[lg]['style']['pct_no_natural_by_4m30'] / 100:.3f}, "
+                     f"one_base_race=({', '.join(format(x[lg]['style']['by_race'][r]['one_base_430'] / 100, '.3f') for r in 'TPZ')})),")
     lines.append("}")
     lines.append("# Off-standard openings, share of games (measured): Terran Engineering Bay as first tech building, Protoss")
     lines.append("# Forge first, Zerg pool before the natural.")
