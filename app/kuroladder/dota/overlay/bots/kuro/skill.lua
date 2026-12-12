@@ -344,7 +344,7 @@ local function objective(kind, bot, d, s)
 	if mis == "over" then lead = lead + 1 end                             -- goes without the numbers
 	-- doing its own thing instead of answering the call: a minute at a time, more for the less team-minded
 	local minuteNow = math.floor(DotaTime() / 60)
-	if ((minuteNow * 4409 + bot:GetPlayerID() * 6113 + 11) % 100) / 100 < (1 - p.team) * knob("solo_share", 0.3) then return d end
+	if knob("persona", 1) == 1 and ((minuteNow * 4409 + bot:GetPlayerID() * 6113 + 11) % 100) / 100 < (1 - p.team) * knob("solo_share", 0.3) then return d end
 	-- Early in the mid game a team waits for two kills before it goes for a tower; later one is enough (sooner for
 	-- better teams). Level teams do not group up: they split push, look for a pick or take Roshan (below). Only
 	-- very late, so that no game lasts forever, does a level team walk down mid together.
@@ -480,7 +480,7 @@ function M.Desire(kind, bot, d)
 				M.Call(bot, "they are down " .. (5 - aliveCount(GetOpposingTeam())) .. ", all " .. LANE_WORD[kind] .. " and end", GetLaneFrontLocation(bot:GetTeam(), lane, 0))
 				return math.max(d, knob("close_want", 0.93))
 			end
-			if d < 0.9 or PUSH_LANE[kind] then return math.min(d, knob("close_other", 0.15)) end    -- farm, camps, wards, Roshan, other lanes: not now
+			return math.min(d, knob("close_other", 0.15))       -- farm, camps, wards, roaming, Roshan, other lanes: not now, however much the base script wants them
 		end
 	end
 	if PUSH_LANE[kind] and d > 0 then
