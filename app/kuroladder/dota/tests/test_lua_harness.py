@@ -678,9 +678,9 @@ def highground_game(rt, minute=25, **ev):
 
 def test_high_ground_needs_an_edge(rt):
     """(3) Level teams at minute 25 with the lane front at 0.8: every bot's push desire for that lane is at most
-    0.25 whatever upstream wants; a lane that is not that deep is untouched. Not held back: with the Aegis, when
-    ahead on the scoreboard (S.Ahead), with one more hero alive, a bot in an "over" misread (that bot only), and
-    past the late-game lapse (minute 45 at this skill)."""
+    0.25 whatever upstream wants; a lane that is not that deep is untouched. Not held back: with the Aegis, a bot in
+    an "over" misread (that bot only), and past the late-game lapse (minute 45 at this skill). Being ahead on the
+    scoreboard, or one hero up, is no longer enough before a barracks has fallen."""
     g = highground_game(rt)
     assert g.S(R).Ahead(g.with_bot(0)) is False and g.S(R).TeamHasAegis(g.with_bot(0)) is False
     for pid in range(5):
@@ -689,12 +689,13 @@ def test_high_ground_needs_an_edge(rt):
             assert g.desire(pid, "push_mid", base) >= base, (pid, base)
         assert g.desire(pid, "push_top", 0.1) == pytest.approx(0.1) and g.desire(pid, "push_top", 0) == 0
         assert g.S(R).HoldOffHighGround(g.with_bot(pid), hz.LANE_TOP, 0.5) is True
-    for name, ev in (("aegis", dict(aegis=dict(pid=2))), ("ahead", dict(kills=dict(pid=1, n=9))), ("numbers", dict(dead_for=dict(pid=9, seconds=50)))):
+    g = highground_game(rt, aegis=dict(pid=2))
+    assert all(g.desire(pid, "push_top", 0.6) >= 0.5 for pid in range(5))
+    for name, ev in (("ahead", dict(kills=dict(pid=1, n=9))), ("one up", dict(dead_for=dict(pid=9, seconds=50)))):
         g = highground_game(rt, **ev)
         if name == "ahead":
             assert g.S(R).Ahead(g.with_bot(0)) is True
-        for pid in range(5):
-            assert g.desire(pid, "push_top", 0.6) >= 0.5, (name, pid)
+        assert all(g.desire(pid, "push_top", 0.6) <= 0.25 for pid in range(5)), name
     g = highground_game(rt)
     bot = g.bot(0)
     bot.kuroMis, bot.kuroMisUntil = "over", g.time + 20
@@ -710,6 +711,105 @@ def test_high_ground_needs_an_edge(rt):
     quiet(g, 0)
     assert g.desire(0, "push_top", 0.6) >= 0.5
     clean(rt, "high ground")
+
+
+def hg_two_dead(rt, level, minute=25, knobs=None, near=True):
+    """Radiant's top wave is at their base (front 0.8, outer towers gone), two Dire heroes of `level` die now; the
+    Radiant five stand at the lane front (near) or far away. Respawn guess: 6 + 3.7 x level seconds."""
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "trace": 1}
+    kn.update(knobs or {})
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
+    g.set_time(minute * 60 - 10)
+    g.event("front", lane=hz.LANE_TOP, amount=0.8)
+    for tid in (0, 1):
+        g.event("tower", team=D, id=tid, gone=True)
+    quiet(g, 0)
+    front = g.env(R).GetLaneFrontLocation(R, hz.LANE_TOP, 0)
+    for pid in range(5):
+        if near:
+            g.event("place", pid=pid, x=front.x - 300 - 60 * pid, y=front.y - 300, seconds=900)
+        else:
+            g.event("place", pid=pid, x=-6500 + 60 * pid, y=-6200, seconds=900)
+    for pid in (8, 9):
+        g.event("level", pid=pid, level=level)
+    quiet(g, 0)
+    g.S(R).Edge(g.with_bot(0), 2)                      # the team has been watching who is alive
+    g.set_time(minute * 60)
+    g.event("kill", pid=8, by=0)
+    g.event("kill", pid=9, by=1)
+    for pid in (8, 9):
+        g.event("dead_for", pid=pid, seconds=200)
+    quiet(g, 0)
+    return g
+
+
+def test_high_ground_entry_needs_a_lead_that_lasts_and_is_left_in_time(rt):
+    """Two of theirs dead. Level 18 (73 s): the team may go up, and the close-out sends it. Level 3 (17 s, the
+    kind of lead the bots used to walk up on): not enough left once they are there, no entry, no close-out on that
+    lane. Up there, the team stays until 4 s before the first of them is back, then the push is capped and the bots
+    standing on their high ground want to leave; one in an "over" misread stays."""
+    g = hg_two_dead(rt, 18)
+    S = g.S(R)
+    ok, why, lead, edge, travel = S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)
+    assert ok and why == "lead lasts" and lead == 2 and 70 < edge < 75 and travel < 3, (ok, why, lead, edge, travel)
+    assert g.desire(0, "push_top", 0.6) >= 0.9                           # the close-out, up the lane
+    assert any("KLH top go" in c for c in rt.diag()["chat"])
+    short = hg_two_dead(rt, 3)
+    ok, why, lead, edge, travel = short.S(R).MayGoUp(short.with_bot(0), hz.LANE_TOP, 0.5)
+    assert not ok and why == "lead too short" and lead == 2 and 17 < edge < 17.2
+    assert all(short.desire(pid, "push_top", 0.6) <= 0.25 for pid in range(5))
+    assert short.S(R).Closing(short.with_bot(0)) is None
+    # a long walk away, no teleport range: the lead is spent on the way
+    ok, why, lead, edge, travel = hg_two_dead(rt, 9, near=False, knobs={"close_tp_min": 99999}).S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)
+    assert not ok and travel > 20, (ok, why, travel)
+    # staying: allowed at 60 s and 68 s into a 72.6 s lead, not at 70 s
+    en = g.W.ancient[D]._loc
+    for pid in range(5):
+        g.event("place", pid=pid, x=en.x - 2500 - 50 * pid, y=en.y - 2500, seconds=900)
+    for dt, want in ((60, True), (68, True), (70, False)):
+        g.set_time(25 * 60 + dt)
+        for pid in (8, 9):
+            g.event("dead_for", pid=pid, seconds=200)
+        quiet(g, 0)
+        assert S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[0] is want, dt
+    assert all(g.desire(pid, "push_top", 0.95) <= 0.25 for pid in range(5))
+    assert S.OnTheirHighGround(g.with_bot(0)) is True
+    assert g.desire(0, "retreat", 0.2) == pytest.approx(0.85)            # off their high ground
+    assert g.desire(0, "retreat", 1.0) == 1.0
+    b = g.bot(1)
+    b.kuroMis, b.kuroMisUntil = "over", g.time + 20
+    assert g.desire(1, "retreat", 0.2) < 0.3
+    assert any("KLH top no" in c for c in rt.diag()["chat"])
+    # a bot not on their high ground is not sent running
+    g2 = hg_two_dead(rt, 3)
+    assert g2.desire(0, "retreat", 0.2) < 0.3
+    clean(rt, "high ground entry")
+
+
+def test_high_ground_after_the_first_barracks(rt):
+    """With a barracks of theirs down the game is to be finished: one hero up for 15 s is enough, and a team ahead
+    on the scoreboard goes up level. Before a barracks is down neither is."""
+    def one_dead(open_rax, ahead=False):
+        g = hg_two_dead(rt, 18)
+        g.event("respawn", pid=9)
+        if ahead:
+            g.event("kills", pid=1, n=12)
+            g.event("respawn", pid=8)
+        if open_rax:
+            g.W.barracks[D][2]._alive = False                        # a mid barracks
+        g.set_time(g.time + 12)                                      # (S.Ahead and the entry answer are looked at afresh)
+        for pid in (8, 9):
+            if not g.bot(pid)._alive:
+                g.event("dead_for", pid=pid, seconds=200)
+        quiet(g, 0)
+        return g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)
+    assert one_dead(False)[0] is False
+    ok, why = one_dead(True)[:2]
+    assert ok and why == "lead lasts"
+    assert one_dead(False, ahead=True)[0] is False
+    ok, why = one_dead(True, ahead=True)[:2]
+    assert ok and why == "ahead, barracks down"
+    clean(rt, "high ground after a barracks")
 
 
 BUILDS_RUN = """function(game, Mock, team, heroes, json)

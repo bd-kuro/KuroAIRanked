@@ -55,6 +55,12 @@ function M.MMR(bot)
 	return tonumber(v)
 end
 
+-- A line in all chat for whoever reads the replay afterwards (test games only: knob trace = 1).
+local function note(bot, text)
+	if knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
+end
+M.Note = note
+
 -- Who this bot is. No two bots play the same: each has its own leanings (0..1), from the lineup file when the
 -- ladder knows the bot, otherwise rolled when the game starts, and its own form on the day.
 --   aggr  how readily it fights, dives and chases        greed  how much it puts its own farm first
@@ -170,6 +176,8 @@ local DESIRE = { farm = { 1, 1 }, push = { 1, 1 }, roam = { 1, 1 }, ward = { 1, 
 local LEAN = { farm = { "greed", 0.3 }, push = { "aggr", 0.2 }, roam = { "aggr", 0.3 }, fight = { "aggr", 0.3 }, ward = { "team", 0.3 } }
 local PUSH_LANE = { push_top = LANE_TOP, push_mid = LANE_MID, push_bot = LANE_BOT }
 local LANE_WORD = { push_top = "top", push_mid = "mid", push_bot = "bot" }
+local LANE_NAME = {}
+for word, lane in pairs({ top = LANE_TOP, mid = LANE_MID, bot = LANE_BOT }) do LANE_NAME[lane] = word end
 
 local function aliveCount(team)
 	local n = 0
@@ -239,7 +247,7 @@ end
 -- it is doing and takes the lane together: towers, barracks, the Ancient. This is not a style choice and no bot
 -- talks itself out of it: three more alive at any time after the lanes, two more from the mid game, and from
 -- minute 28 (when respawns are long) even one more for a team that is already ahead. Returns the lane, or nil.
-local closeAt, closeLane = {}, {}
+local closeAt, closeLane, closeHeld = {}, {}, {}
 -- How long the other team's dead stay dead. Nobody is told a respawn timer, so it is worked out the way a player
 -- does it: who died when, and roughly how long a hero of that level is gone. A hero about to come back does not
 -- count as missing (a "5v3" that is a 5v5 in ten seconds is not a chance to take a base).
@@ -264,10 +272,147 @@ local function missingFor(team, atLeast)
 	end
 	return n
 end
+-- How long a numbers lead will last: the seconds until enough of their dead are back that the lead is below
+-- `need`, by the same reckoning (who died when, how long a hero of that level is gone). Returns seconds, lead now.
+function M.Edge(bot, need)
+	local t, backs = DotaTime(), {}
+	for _, pid in pairs(GetTeamPlayers(GetOpposingTeam())) do
+		local alive = IsHeroAlive(pid)
+		if seenAlive[pid] ~= false and not alive then diedAt[pid] = t end
+		seenAlive[pid] = alive
+		if not alive then backs[#backs + 1] = math.max(0, (diedAt[pid] or t) + respawnGuess(pid) - t) end
+	end
+	table.sort(backs)
+	local lead = #backs - (5 - aliveCount(bot:GetTeam()))
+	if lead < need or need < 1 then return 0, lead end
+	return backs[lead - need + 1] or 0, lead
+end
+
+-- What is standing (everyone sees the buildings on the map).
+-- (built on first use: the lane and building numbers are the game's, and a table keyed by one that is missing
+-- would stop this whole file from loading)
+local LANE_TOWERS, LANE_RAX = nil, nil
+local function laneTables()
+	if LANE_TOWERS == nil then
+		local tw, rx = {}, {}
+		if LANE_TOP ~= nil then tw[LANE_TOP], rx[LANE_TOP] = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3 }, { BARRACKS_TOP_MELEE, BARRACKS_TOP_RANGED } end
+		if LANE_MID ~= nil then tw[LANE_MID], rx[LANE_MID] = { TOWER_MID_1, TOWER_MID_2, TOWER_MID_3 }, { BARRACKS_MID_MELEE, BARRACKS_MID_RANGED } end
+		if LANE_BOT ~= nil then tw[LANE_BOT], rx[LANE_BOT] = { TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3 }, { BARRACKS_BOT_MELEE, BARRACKS_BOT_RANGED } end
+		LANE_TOWERS, LANE_RAX = tw, rx
+	end
+	return LANE_TOWERS, LANE_RAX
+end
+local function standing(u) return u ~= nil and not u:IsNull() and u:IsAlive() end
+-- their outermost tier-1 or tier-2 tower still standing in this lane, or nil when only the high ground is left
+local function outerTower(lane)
+	local ids = laneTables()[lane] or {}
+	for i = 1, 2 do
+		if ids[i] ~= nil then
+			local tw = GetTower(GetOpposingTeam(), ids[i])
+			if standing(tw) then return tw end
+		end
+	end
+	return nil
+end
+local function raxOpen(lane)
+	local _, rax = laneTables()
+	for _, id in pairs(rax[lane] or {}) do
+		if not standing(GetBarracks(GetOpposingTeam(), id)) then return true end
+	end
+	return false
+end
+local function anyRaxOpen()
+	return raxOpen(LANE_TOP) or raxOpen(LANE_MID) or raxOpen(LANE_BOT)
+end
+M.OuterTower, M.RaxOpen = outerTower, raxOpen
+
+-- Going up their high ground. Real attackers walk in with two or more heroes up, or the Aegis; an entry that takes
+-- nothing is over in about 20 seconds, and the attackers come off worse in under one entry in ten. The bots went
+-- up on a two-hero lead with 20 seconds left on it and were still there when five defenders were back. So: a
+-- team may go up a lane when
+--   it holds the Aegis; or
+--   its lead of two (one, once a barracks of theirs is down) will still be there for hg_min_edge seconds after the
+--   third of them has got to the lane, and its creep wave is there (or the lead is long enough to bring it); or
+--   a barracks is already down, it is ahead on the scoreboard and not behind on heroes; or
+--   the game is very late (so that every game ends).
+-- Being ahead on the scoreboard alone is no longer enough before a barracks falls. Once up, the team stays until
+-- the lead has hg_leave_before seconds left (a little longer if a building in front of it is nearly dead).
+-- Returns allowed, why, lead, seconds of lead left, seconds to get there. One answer per team and lane a second.
+local upLatch, upCache = {}, {}
+local function teamTravel(bot, loc)
+	local ds = {}
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then ds[#ds + 1] = GetUnitToLocationDistance(m, loc) end
+	end
+	table.sort(ds)
+	local d = ds[math.min(3, #ds)] or 99999
+	local secs = d / knob("hg_speed", 330)
+	if d > knob("close_tp_min", 4500) then secs = math.min(secs, knob("hg_tp_time", 8)) end     -- they teleport (CloseTP)
+	return secs
+end
+local function finishing(bot)
+	-- a tower or barracks of theirs in front of someone on the team is nearly dead
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then
+			for _, list in ipairs({ m:GetNearbyTowers(1000, true) or {}, m:GetNearbyBarracks(1000, true) or {} }) do
+				for _, b in pairs(list) do
+					if standing(b) and b:GetHealth() < knob("hg_finish", 0.25) * b:GetMaxHealth() then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+function M.MayGoUp(bot, lane, s)
+	local team, t = bot:GetTeam(), DotaTime()
+	local key = team * 10 + lane
+	local c = upCache[key]
+	if c ~= nil and t - c.at < 1 and t >= c.at then return c.ok, c.why, c.lead, c.edge, c.travel end
+	local ok, why, lead, edge, travel = false, "no lead", 0, 0, 0
+	local latched = upLatch[team] == lane
+	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * (s or 0.5)
+	if M.TeamHasAegis(bot) then ok, why = true, "aegis"
+	elseif t / 60 > late + knob("late_all", 14) then ok, why = true, "late"
+	else
+		local open = anyRaxOpen()
+		local need = open and knob("hg_need_open", 1) or knob("hg_need", 2)
+		edge, lead = M.Edge(bot, need)
+		travel = teamTravel(bot, GetLaneFrontLocation(team, lane, 0))
+		local left = edge - travel
+		if lead >= need and left >= (open and knob("hg_min_edge_open", 15) or knob("hg_min_edge", 22)) then
+			if GetLaneFrontAmount(team, lane, false) >= knob("hg_wave", 0.6) or lead >= 4 or left >= knob("hg_wave_wait", 45) then ok, why = true, "lead lasts"
+			else why = "no wave" end
+		elseif latched and lead >= need and edge > knob("hg_leave_before", 4) then ok, why = true, "still up"
+		elseif latched and lead >= 0 and edge > -knob("hg_finish_time", 8) and finishing(bot) then ok, why = true, "finishing"
+		elseif open and lead >= 0 and M.Ahead(bot) then ok, why = true, "ahead, barracks down"
+		elseif lead >= need then why = "lead too short" end
+	end
+	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
+	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then upLatch[team] = lane
+	elseif not ok and latched then upLatch[team] = nil end
+	local last = c and c.ok
+	upCache[key] = { at = t, ok = ok, why = why, lead = lead, edge = edge, travel = travel }
+	-- for the replay reader: each time the answer for a lane the wave has reached changes
+	if last ~= ok and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
+		note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. (ok and " go: " or " no: ") .. why .. ", lead " .. lead .. ", lasts " .. math.floor(edge) .. "s, there in " .. math.floor(travel) .. "s")
+	end
+	return ok, why, lead, edge, travel
+end
+-- Is this bot standing on their high ground?
+function M.OnTheirHighGround(bot)
+	local anc = GetAncient(GetOpposingTeam())
+	return anc ~= nil and GetUnitToUnitDistance(bot, anc) < knob("hg_zone", 4400)
+end
+
 function M.Closing(bot)
 	if knob("closing", 1) ~= 1 then return nil end
 	local team, t = bot:GetTeam(), DotaTime()
-	if closeAt[team] ~= nil and math.abs(t - closeAt[team]) < 2 then return closeLane[team] end
+	if closeAt[team] ~= nil and math.abs(t - closeAt[team]) < 2 then
+		if closeHeld[team] then return nil end
+		return closeLane[team]
+	end
 	closeAt[team] = t
 	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
 	local minute = t / 60
@@ -290,6 +435,14 @@ function M.Closing(bot)
 		end
 		closeLane[team] = best
 	end
+	-- not up their high ground without the right to be there (see M.MayGoUp): no close-out on that lane
+	local cl = closeLane[team]
+	if knob("highground", 1) == 1 and outerTower(cl) == nil and GetLaneFrontAmount(team, cl, false) >= knob("hg_amount", 0.7) then
+		local okS, sk = pcall(M.Skill, bot)
+		local okU, may = pcall(M.MayGoUp, bot, cl, okS and sk or 0.5)
+		if okU and not may then closeHeld[team] = true return nil end
+	end
+	closeHeld[team] = nil
 	return closeLane[team]
 end
 
@@ -329,12 +482,9 @@ function M.HoldOffHighGround(bot, lane, s)
 	local t = DotaTime() / 60
 	if t < knob("hg_from", 12) then return false end
 	if GetLaneFrontAmount(bot:GetTeam(), lane, false) < knob("hg_amount", 0.7) then return false end
-	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
-	if t > late + knob("late_all", 14) then return false end
-	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
-	if lead >= 1 or M.TeamHasAegis(bot) or M.Ahead(bot) then return false end
 	if M.Misread(bot, s) == "over" then return false end                  -- the classic bad call: "we can go high ground"
-	return true
+	local ok = M.MayGoUp(bot, lane, s)
+	return not ok
 end
 
 function M.TeamHasAegis(bot)
@@ -344,12 +494,6 @@ function M.TeamHasAegis(bot)
 	end
 	return false
 end
-
--- A line in all chat for whoever reads the replay afterwards (test games only: knob trace = 1).
-local function note(bot, text)
-	if knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
-end
-M.Note = note
 
 -- Roshan. Real teams take him about minute 37 at Herald, 33 at Archon, 28 at Immortal, as often level on heroes as
 -- after a pick, and then use the Aegis: a building follows within three minutes in most games.
@@ -625,9 +769,21 @@ function M.Desire(kind, bot, d)
 	if kind == "retreat" then
 		-- Leaving a fight: a bot that misreads it stays too long (and dies) or runs from one it was winning.
 		-- An outright "get out now" (1.0 and up) is always obeyed.
-		if d <= 0 or d >= 0.98 or knob("persona", 1) ~= 1 then return d end
 		local s0 = M.Skill(bot)
 		if s0 == nil then return d end
+		-- Off their high ground when the team has no right to be on it (the lead has run out, the defenders are about
+		-- to be back): a team that stays is the team that loses three heroes there. A bot in an "over" misread stays.
+		if d < 0.98 and knob("highground", 1) == 1 and knob("hg_leave", 1) == 1 and bot:IsAlive() and DotaTime() > 60 * knob("hg_from", 12) then
+			local okZ, up = pcall(M.OnTheirHighGround, bot)
+			if okZ and up and upLatch[bot:GetTeam()] == nil then
+				local okM0, mis0 = pcall(M.Misread, bot, s0)
+				local okU, any = pcall(function()
+					return M.MayGoUp(bot, LANE_TOP, s0) or M.MayGoUp(bot, LANE_MID, s0) or M.MayGoUp(bot, LANE_BOT, s0)
+				end)
+				if okU and not any and not (okM0 and mis0 == "over") then d = math.max(d, knob("hg_leave_want", 0.85)) end
+			end
+		end
+		if d <= 0 or d >= 0.98 or knob("persona", 1) ~= 1 then return d end
 		local okM, mis = pcall(M.Misread, bot, s0)
 		if not okM then return d end
 		if mis == "over" then return d * knob("over_retreat", 0.6) end
