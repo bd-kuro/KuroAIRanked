@@ -30,8 +30,15 @@ end
 
 M.Knob = knob
 
+-- What the ladder has learned: a correction per skill band (seven bands up the ladder), written by the app after
+-- each of your games from how the bots of that band did against real players of that medal ("lh_shift@3").
+function M.Band(s) return math.max(0, math.min(6, math.floor(s * 7))) end
+function M.Learned(name, s, default)
+	return knob(name .. "@" .. M.Band(s), default)
+end
+
 -- chance to take a last hit that is there to be taken
-function M.LastHitChance(s) return math.min(1, knob("lh_base", 0.76) + knob("lh_gain", 0.4) * s) end
+function M.LastHitChance(s) return math.max(0.3, math.min(1, knob("lh_base", 0.76) + knob("lh_gain", 0.4) * s + M.Learned("lh_shift", s, 0))) end
 -- One roll per creep: on a miss this bot does not get its timed hit on that creep (it may still die to a stray attack).
 function M.TakeLastHit(bot, creep)
 	local s = M.Skill(bot)

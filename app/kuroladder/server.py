@@ -282,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             return out
         if name == "dota_learn":
             return dota().learn_view()
+        if name == "dota_tuning":
+            return dota().tuning_view()
         if name == "sc2_orgs":
             from .orgs import Orgs
             return Orgs(L).view()

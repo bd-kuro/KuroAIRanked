@@ -16,7 +16,7 @@ import time
 
 from ..core import SOFT_PULL, data_dir, hard_act, season_name
 from ..roster import make_name
-from . import SCRIPT_VERSION, setup, sim as dsim, watch
+from . import SCRIPT_VERSION, setup, sim as dsim, tune, watch
 from ..social import DB as _DB
 from .social import Social
 from .cup import Cups
@@ -399,7 +399,8 @@ class DotaLadder:
                                [b["hero"] for b in c["team"]], [b["hero"] for b in c["enemy"]],
                                skill=dict([(b["hero"], b.get("skill", b["mmr"])) for b in c["team"] + c["enemy"]],
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
-                                          dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0))
+                                          dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
+                               knobs=tune.knobs(self.kv("learned", {})) or None)
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,
                                      expected_heroes={"radiant": [b["hero"] for b in c["team"]], "dire": [b["hero"] for b in c["enemy"]]},
                                      gsi=g)
@@ -458,6 +459,12 @@ class DotaLadder:
         won = r["won"] if status == "done" else (False if status == "abandoned" else None)
         me = self._my_stats(r["players"], c)
         before = p["mmr"]
+        if status == "done" and r.get("players"):
+            try:        # the bots learn from what they did in this game (dota/tune.py)
+                learned, _notes = tune.learn(self.kv("learned", {}), c["team"] + c["enemy"], r["players"], r.get("duration_s"))
+                self.set_kv("learned", learned)
+            except Exception:
+                pass
         delta = 0.0
         placement = p.get("placements_left", 0) > 0 and not c.get("cup") and not c.get("tmatch")
         if won is not None and c.get("cup"):
@@ -695,6 +702,10 @@ class DotaLadder:
                 out["channel"] = channel
                 out["messages"] = S.chat_view(channel, after)
             return out
+
+    def tuning_view(self):
+        with self.lock:
+            return dict(bands=tune.view(self.kv("learned", {})), script=SCRIPT_VERSION)
 
     def learn_view(self):
         from . import learn

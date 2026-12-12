@@ -47,7 +47,7 @@ local LANES = { LANE_TOP, LANE_MID, LANE_BOT }
 local function safeLane(bot)
 	local best, bestD, bestLoc = nil, knob("kfarm_lane_range", 4500), nil
 	for _, lane in ipairs(LANES) do
-		if GetLaneFrontAmount(bot:GetTeam(), lane, false) <= knob("kfarm_lane_depth", 0.62) then
+		if GetLaneFrontAmount(bot:GetTeam(), lane, false) <= knob("kfarm_lane_depth", 0.62) + knob("kfarm_lane_depth_gain", 0.16) * (bot.kuroS or 0) then
 			local loc = GetLaneFrontLocation(bot:GetTeam(), lane, 0)
 			local d = GetUnitToLocationDistance(bot, loc)
 			if d < bestD then best, bestD, bestLoc = lane, d, loc end
@@ -114,7 +114,11 @@ local function onNow(bot, s)
 	local share = (s - knob("kfarm_from", 0.12)) / math.max(0.01, knob("kfarm_full", 0.95) - knob("kfarm_from", 0.12))
 	-- the carry lives in the jungle between waves; mid and offlane do it less (real games: about half and a third as many camps)
 	local pos = bot.assignedRole or 1
-	share = share * (pos == 1 and 1 or pos == 2 and knob("kfarm_pos2", 0.6) or knob("kfarm_pos3", 0.4))
+	-- at the top of the ladder mid and offlane farm between fights nearly as steadily as the carry
+	local p2, p3 = knob("kfarm_pos2", 0.6), knob("kfarm_pos3", 0.4)
+	p2, p3 = p2 + (1 - p2) * knob("kfarm_pos_gain", 0.5) * s, p3 + (1 - p3) * knob("kfarm_pos_gain", 0.5) * s
+	share = share * (pos == 1 and 1 or pos == 2 and p2 or p3)
+	if S.Learned then share = share * S.Learned("farm_mult", s, 1) end
 	if share >= 1 then return true end
 	if share <= 0 then return false end
 	local minute = math.floor(DotaTime() / 60)
@@ -140,6 +144,7 @@ function F.Desire(bot, base)
 			return knob("drift_desire", 0.6)
 		end
 	end
+	bot.kuroS = s
 	if not onNow(bot, s) then return nil end
 	local start = knob("kfarm_start_lo", 12) + (knob("kfarm_start_hi", 7) - knob("kfarm_start_lo", 12)) * s
 	if t < 60 * start or t > 60 * knob("kfarm_end", 32) then return nil end
