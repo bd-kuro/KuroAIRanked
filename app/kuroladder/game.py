@@ -12,6 +12,7 @@ import time
 from . import events as ev
 from . import replay as replay_mod
 from . import learn, roster, winutil
+from . import clans as clans_mod
 from .world import World
 from .circuit import Circuit, CIRCUIT_KINDS
 from .core import (START_MMR, GM_SIZE, is_gm, lines_from, set_lines, sr_offset, lines as league_lines, REGIONS, region_of_tz, K_BASE, LEAGUE_NAMES, LEAGUES, MAP_NAMES, MAPS, PLACEMENTS, RACE_LETTER, VERSION, Store,
@@ -304,7 +305,7 @@ class Ladder:
     def player_entry(self, p=None):
         """The player as a ladder row."""
         p = p or self.player()
-        return dict(id=0, name=p["name"], clan="", race=p["race"], mmr=p["mmr"], ranked=p.get("ranked", False),
+        return dict(id=0, name=p["name"], clan=clans_mod.my_tag(self), race=p["race"], mmr=p["mmr"], ranked=p.get("ranked", False),
                     s_wins=p["s_wins"], s_losses=p["s_losses"], streak=p["streak"], is_player=True, country="",
                     region=p.get("region") if p.get("region") in REGIONS else "NA")
 
@@ -590,7 +591,7 @@ class Ladder:
     def my_profile(self, page=0, per=25):
         p = self.player()
         pv = self.player_view()
-        out = dict(id=0, is_player=True, name=p["name"], clan="", country="", race=p["race"], ranked=pv.get("ranked", False),
+        out = dict(id=0, is_player=True, name=p["name"], clan=clans_mod.my_tag(self), country="", race=p["race"], ranked=pv.get("ranked", False),
                    region=pv.get("region", "NA"),
                    rank=pv.get("rank"), mmr=pv.get("mmr"), league=pv.get("league", "unranked"), tier=pv.get("tier", 0),
                    league_name=pv.get("league_name", "Unranked"), placements=PLACEMENTS - p.get("placements_left", PLACEMENTS),
@@ -683,7 +684,7 @@ class Ladder:
                 current=self.current_view(), event=self.event_brief(), recent=self.matches(limit=6)["rows"],
                 sc2=self.sc2_status(), feed=self.feed(), live=self.live_view(),
                 news=self.living.news(8), inbox_unread=self.living.inbox()["unread"], recap=self.living.pending_recap(),
-                rivals=self.living.rivals(),
+                rivals=self.living.rivals(), clan=clans_mod.brief(self),
             )
 
     def sc2_status(self):

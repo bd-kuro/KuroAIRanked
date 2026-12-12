@@ -1,0 +1,6 @@
+/* Clans pages (clans.js). Dark only, like the rest of the app. */
+.btn.sm { padding: 4px 10px; font-size: 13px; }
+.clan-about { white-space: normal; max-width: 520px; font-weight: 500; margin-top: 2px; }
+a.clanlink { border-color: var(--violet); color: var(--violet2); }
+a.clanlink:hover { border-color: var(--violet2); color: var(--text); }
+.feed .it { justify-content: space-between; }
