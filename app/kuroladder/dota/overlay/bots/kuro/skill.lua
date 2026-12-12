@@ -147,7 +147,11 @@ function M.TakeLastHit(bot, creep)
 	if s == nil then return creep end
 	if creep.kuroRolledLH == nil then
 		creep.kuroRolledLH = true
-		if RandomFloat(0, 1) > M.LastHitChance(s) then creep.kuroSkipLH = true end
+		bot.kuroLHSeen = (bot.kuroLHSeen or 0) + 1
+		if RandomFloat(0, 1) > M.LastHitChance(s) then
+			creep.kuroSkipLH = true
+			bot.kuroLHSkip = (bot.kuroLHSkip or 0) + 1
+		end
 	end
 	if creep.kuroSkipLH then return nil end
 	return creep
@@ -475,7 +479,10 @@ local function track(bot)
 			for i = 1, math.min(6, #list) do parts[#parts + 1] = list[i][1] .. math.floor(100 * list[i][2] / math.max(1, total) + 0.5) end
 			local hooks = 0
 			for _, c in pairs(bot.kuroHooks or {}) do hooks = hooks + 1 end
-			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0), true)
+			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0)
+				-- last hits it has / creeps it saw become killable in reach / of those, given up by its miss roll: if "seen" is
+				-- far above "lh" the timing is failing; if "seen" is low the bot was not at the wave (retreating, dead, pushed out)
+				.. " lh" .. bot:GetLastHits() .. " s" .. (bot.kuroLHSeen or 0) .. " x" .. (bot.kuroLHSkip or 0), true)
 		end
 		bot.kuroModes = {}
 		bot.kuroWindow = window

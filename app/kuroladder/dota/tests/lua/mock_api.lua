@@ -555,12 +555,15 @@ function Unit:ActionImmediate_PurchaseItem(name)
 	return K.PURCHASE_ITEM_SUCCESS
 end
 function Unit:GetCurrentMovementSpeed() return self._speed or 320 end
+function Unit:GetSecondsPerAttack() return self._attackTime or 1.3 end
+function Unit:GetAttackPoint() return self._attackPoint or 0.4 end
+function Unit:GetActualIncomingDamage(d) return type(d) == "number" and d or 0 end      -- no armour in the mock
 function Unit:GetCourierValue() return self._courierValue or 0 end
 
 -- real unit API names this mock answers with a constant of the right type (every call is counted)
 local UNIT_CONSTANTS = {
 	GetHealthRegen = 5, GetManaRegen = 2, GetArmor = 5, GetMagicResist = 0.25, GetSpellAmp = 0, GetEvasion = 0,
-	GetBaseDamage = 50, GetBaseDamageVariance = 4, GetAttackSpeed = 110, GetSecondsPerAttack = 1.3, GetAttackPoint = 0.4,
+	GetBaseDamage = 50, GetBaseDamageVariance = 4, GetAttackSpeed = 110,
 	GetLastAttackTime = 0, GetAttackProjectileSpeed = 900, GetBaseMovementSpeed = 300,
 	GetBoundingRadius = 24, GetCurrentVisionRange = 1800, GetDayTimeVisionRange = 1800, GetNightTimeVisionRange = 800,
 	GetAcquisitionRange = 800, GetAnimActivity = 1500, GetAnimCycle = 0, GetMovementDirectionStability = 1,
@@ -571,7 +574,7 @@ local UNIT_CONSTANTS = {
 	GetMostRecentPing = "ping", GetIncomingTrackingProjectiles = "list", GetModifierList = "list", NumModifiers = 0,
 	GetModifierName = "nil", GetModifierStackCount = 0, GetModifierRemainingDuration = 0, GetModifierByName = -1,
 	GetModifierAuxiliaryUnits = "list", GetNearbyAllHeroes = "list",
-	GetActualIncomingDamage = "arg1", GetEstimatedDamageToTarget = 100, GetOffensivePower = 100, GetRawOffensivePower = 100,
+	GetEstimatedDamageToTarget = 100, GetOffensivePower = 100, GetRawOffensivePower = 100,
 	GetAttackCombatProficiency = 1, GetDefendCombatProficiency = 1, GetUnitPotentialValue = 0,
 	GetNextItemPurchaseValue = 0, SetNextItemPurchaseValue = "nil", GetTalent = "nil", GetHeroLevelRequiredToUpgrade = 1,
 	IsStunned = false, IsHexed = false, IsSilenced = false, IsMuted = false, IsDisarmed = false,

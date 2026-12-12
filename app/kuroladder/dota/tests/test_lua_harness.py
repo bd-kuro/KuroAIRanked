@@ -1446,6 +1446,164 @@ def test_smoke_gank(rt):
     clean(rt, "smoke gank", ours_only=True)
 
 
+# ------------------------------------------------------------------------------------------------- the lane, simulated
+def lane_sim(rt, hero, mmr, knobs=None, seconds=300, seed=1, dt=0.1, aggr=0.5):
+    """A small model of one lane for the Radiant carry, driven by the installed laning file (Open Hyper AI's own
+    kill prediction + our overlay): waves of three melee creeps and a ranged one per side meet at a fixed point
+    every 30 s and fight (1 attack a second each, 21 / 24 damage, 550 / 300 health); the hero walks at its speed,
+    swings with a 0.4 s attack point every 1.5 s and a swing is lost if it moves first. An idle enemy ranged hero
+    stands behind its creeps. Returns (last hits, creeps that died). Not modelled: attacks in the air (the mock has
+    no animation state), harassment, the tower, denies, the lane moving."""
+    import math
+    import random
+    rng = random.Random(seed)
+    radiant = list(hz.RADIANT)
+    radiant[0] = hero
+    tr = hz.default_traits()
+    tr[hero] = dict(aggr=aggr, greed=0.5, aware=0.5, team=0.5)
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0}
+    kn.update(knobs or {})
+    sk = hz.default_skill(mmr)
+    sk[hero] = mmr
+    g = rt.game(seed=seed, skill=sk, traits=tr, knobs=kn, radiant=radiant, no_selection=True, set_assigned_role=True, start_at=60,
+                extra=dict(no_ability=True, no_purchase=True))
+    W, mock, lua = g.W, rt.mock, rt.lua
+    bot = g.bot(0)
+    env = g.env(R)
+    rec = g.g.rec(g.g, 0)
+    B = rec[0] if isinstance(rec, tuple) else rec
+    lan = B.env.laning
+    vec = env.Vector
+    lane = bot._lane
+    W.current = bot
+    mock.setWorld(W)
+    f0, f1 = env.GetLaneFrontLocation(R, lane, 0), env.GetLaneFrontLocation(R, lane, 100)
+    ux, uy = (f1.x - f0.x) / 100.0, (f1.y - f0.y) / 100.0
+    px, py = -uy, ux
+    at = lambda along, side: vec(f0.x + ux * along + px * side, f0.y + uy * along + py * side, 0)
+    for h in list(W.heroes.values()):
+        if not rt.same(h, bot):
+            h._loc = vec(-7000 if h._team == R else 7000, -6600 if h._team == R else 6500, 0)
+    g.bot(8)._loc = at(650, 0)                         # the enemy's ranged support, standing back
+    bot._loc = at(-400, 60)
+    bot._speed = 300
+    creeps = []                                        # [unit, team, next attack time, damage]
+    keep = [c for c in W.creeps.values() if c._kind != "creep"]
+    stats = dict(lh=0, died=0)
+
+    def spawn(t):
+        for c in creeps:                               # each wave is its own fight: what is left of the last one goes
+            c[0]._alive, c[0]._gone = False, True
+        del creeps[:]
+        for team, sign in ((R, -1), (D, 1)):
+            for n in range(4):
+                ranged = n == 3
+                c = mock.newUnit("creep", "npc_dota_creep_%s_%s" % ("goodguys" if team == R else "badguys", "ranged" if ranged else "melee"),
+                                 team, at(sign * (450 if ranged else 60), (n - 1) * 90 + rng.uniform(-20, 20)), 300 if ranged else 550)
+                c._lane, c._attackTime, c._damage = lane, 1.0, (24 if ranged else 21)
+                creeps.append([c, team, t + rng.uniform(0.2, 1.2), c._damage])
+
+    def sync():
+        t = lua.eval("{}")
+        i = 1
+        for c in keep:
+            t[i] = c
+            i += 1
+        for c in creeps:
+            if c[0]._alive:
+                t[i] = c[0]
+                i += 1
+        W.creeps = t
+
+    dist = lambda a, b: math.hypot(a.x - b.x, a.y - b.y)
+
+    def walk(to, stop):
+        d = dist(bot._loc, to)
+        if d <= stop:
+            return
+        step = min(bot._speed * dt, d - stop)
+        bot._loc = vec(bot._loc.x + (to.x - bot._loc.x) / d * step, bot._loc.y + (to.y - bot._loc.y) / d * step, 0)
+
+    swing, ready, order = None, 0.0, None
+    t, t_end, next_wave = W.time, W.time + seconds, W.time
+    while t < t_end:
+        if t >= next_wave:
+            spawn(t)
+            next_wave += 30
+        # the creeps fight
+        for c in creeps:
+            u = c[0]
+            if not u._alive:
+                continue
+            tg = u._attackTarget
+            if not tg or not tg._alive:
+                foes = [o[0] for o in creeps if o[1] != c[1] and o[0]._alive]
+                melee = [o for o in foes if "melee" in o._name]
+                tg = rng.choice(melee or foes) if foes else None
+                u._attackTarget = tg if tg is not None else False
+            if tg is not None and tg and t >= c[2]:
+                c[2] = t + 1.0
+                tg._hp -= c[3]
+                if tg._hp <= 0:
+                    tg._alive, tg._gone = False, True
+                    stats["died"] += tg._team == D
+        # the hero's swing lands
+        if swing is not None and t >= swing[1]:
+            tg = swing[0]
+            if tg._alive:
+                tg._hp -= bot._damage
+                if tg._hp <= 0:
+                    tg._alive, tg._gone = False, True
+                    if tg._team == D:
+                        stats["lh"] += 1
+                        stats["died"] += 1
+            swing = None
+        sync()
+        W.time = t
+        W.stamp = (W.stamp or 0) + 1
+        W.current = bot
+        mock.setWorld(W)
+        bot._lastActionAt = -1
+        lan.GetDesire()
+        lan.Think()
+        if bot._lastActionAt == t:
+            order = (bot._lastAction, bot._lastActionArg)
+        if order is not None:
+            name, arg = order
+            if name == "Action_ClearActions":
+                swing, order = None, None
+            elif name == "Action_MoveToLocation":
+                swing = None
+                walk(arg, 5)
+            elif name == "Action_MoveToUnit":
+                swing = None
+                if arg._alive:
+                    walk(arg._loc, 60)
+            elif name == "Action_AttackUnit":
+                if not arg._alive:
+                    order = None
+                elif dist(bot._loc, arg._loc) > bot._range + 40:
+                    walk(arg._loc, bot._range + 30)
+                elif swing is None and t >= ready:
+                    swing, ready = (arg, t + bot.GetAttackPoint(bot)), t + 1.5
+        t = round(t + dt, 4)
+    return stats["lh"], stats["died"]
+
+
+def test_melee_carry_last_hits_in_a_simulated_lane(jit):
+    """In the lane model a melee carry that waits in its creep line and sets off by how fast a creep is dying
+    (melee_line = 1, the default) takes more last hits than with the older rules (a fixed health margin plus
+    stepping), most of all at the bottom of the ladder, where the older rules walked in and hit early; and a
+    strong bot takes more than a weak one. (What the model leaves out is in lane_sim's note.)"""
+    jugg = "npc_dota_hero_juggernaut"
+    run = lambda mmr, kn=None: sum(lane_sim(jit, jugg, mmr, knobs=kn, seed=sd)[0] for sd in (1, 2))
+    old_hi, new_hi = run(5400, {"melee_line": 0}), run(5400)
+    old_lo, new_lo = run(600, {"melee_line": 0}), run(600)
+    assert new_hi >= old_hi + 2 and new_lo >= old_lo + 10, (old_hi, new_hi, old_lo, new_lo)
+    assert new_lo + 8 <= new_hi, (new_lo, new_hi)
+    clean(jit, "lane", ours_only=True)
+
+
 @pytest.mark.xfail(strict=True, reason="F4: Open Hyper AI replaces print() for the whole team VM (FunLib/aba_global_overrides.lua:74, "
                                        "a no-op unless Utils.DebugMode), so kuro/report.lua's [KUROLADDER] LOADED / BEAT / END "
                                        "lines never reach the console once upstream's files are loaded")
@@ -1485,7 +1643,7 @@ def test_trace_knob_reports_mode_shares(jit):
     lines = [c for c in jit.diag()["chat"] if " KL" in c]
     assert len(lines) == 18, lines
     for line in lines:
-        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+$", line), line
+        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+$", line), line
     speakers = set(line.split(" ")[2].rstrip(":") for line in lines)
     assert speakers == set(h[14:] for h in hz.RADIANT[:3] + hz.DIRE[:3]), speakers
     clean(jit, "trace")

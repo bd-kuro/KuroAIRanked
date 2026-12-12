@@ -260,7 +260,7 @@ class Runtime:
 
     def game(self, seed=1, skill="default", knobs=None, traits=None, human_role=None, lineup=True, light=False,
              set_assigned_role=False, humans=None, no_selection=False, start_at=0, radiant=None, dire=None, human_hero=None,
-             seats=None):
+             seats=None, extra=None):
         """A new game. skill="default": the spread from default_skill(); None: the lineup has no KuroSkill table.
         lineup=False: there is no game/Customize/general.lua at all."""
         if skill == "default":
@@ -271,6 +271,7 @@ class Runtime:
             cfg["humans"] = dict((int(p), True) for p in humans)
         if human_hero:
             cfg["human_hero"] = human_hero
+        cfg.update(extra or {})
         t = self.table(cfg)
         if lineup:
             r = list(radiant or RADIANT)
