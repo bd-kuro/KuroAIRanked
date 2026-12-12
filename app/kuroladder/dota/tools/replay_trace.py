@@ -1,0 +1,151 @@
+"""Read the KuroLadder bot trace back out of a Dota 2 replay (test games only).
+
+The bots can leave a trace two ways (knobs in the lineup file):
+  trace = 1       all-chat lines ("KL1 ...", "KLR ...", "KLH ...") - the replay parser shows no bot chat, so
+                  this tool also looks for the BotChat and SayText2 user messages that bot chat may travel in;
+  trace_ping = 1  each event as a danger ping off the west edge of the map, which every replay keeps with the
+                  pinging player and the exact spot (x = -8200 + 50 x kind, y = -8200 + 25 x value).
+
+usage: python3 -I replay_trace.py REPLAY.dem [--all-pings] [--json]
+Needs gem-dota (pip). A .dem.zst / zstd-compressed replay is decompressed to a temp file first.
+
+What is verified: real replays carry LocationPing user messages with player id and x, y (127 in one 40-minute
+public game). NOT verified yet: that a bot's ActionImmediate_Ping is recorded the same way, and whether bot chat
+is in the replay at all. Run this on the first test-game replay with trace_ping = 1 and trace = 1 to find out.
+"""
+import json
+import os
+import sys
+import tempfile
+
+# Must match M.PING in overlay/bots/kuro/skill.lua.
+KINDS = {1: "rosh_call", 2: "rosh_start", 3: "rosh_end", 4: "rosh_lapsed", 5: "hg_go", 6: "hg_no", 7: "hg_out",
+         8: "close_lane", 9: "end_target", 10: "group", 11: "lh10", 12: "lh20", 13: "lh30", 14: "farm_walk"}
+LANES = {1: "top", 2: "mid", 3: "bot"}
+X0, Y0, DX, DY = -8200, -8200, 50, 25
+
+
+def decode(x, y):
+    """(kind name, value) for a trace ping, or None for an ordinary ping."""
+    if x > X0 + DX * 15 + DX / 2 or x < X0 + DX / 2:
+        return None
+    kind = int(round((x - X0) / float(DX)))
+    value = int(round((y - Y0) / float(DY)))
+    if kind not in KINDS or not 0 <= value <= 599 or abs((x - X0) - kind * DX) > 2 or abs((y - Y0) - value * DY) > 2:
+        return None
+    return KINDS[kind], value
+
+
+def explain(kind, value):
+    """A readable line for one decoded event."""
+    if kind == "rosh_call":
+        return "Roshan called, alive %dv%d%s" % (value % 100 // 10, value % 10, " (misread)" if value >= 100 else "")
+    if kind == "rosh_start":
+        return "Roshan latch: %d hitting, alive %dv%d" % (value // 100, value % 100 // 10, value % 10)
+    if kind == "rosh_end":
+        return "Roshan latch ended after %d s" % value
+    if kind == "rosh_lapsed":
+        return "Roshan call lapsed (%d in a row)" % value
+    if kind in ("hg_go", "hg_no"):
+        return "high ground %s: lead %d, lasts %d s" % ("allowed" if kind == "hg_go" else "refused", value // 100, value % 100)
+    if kind == "hg_out":
+        return "high ground left: nothing taken after %d s" % value
+    if kind == "close_lane":
+        return "close-out lane %s, lead %d" % (LANES.get(value // 100, "?"), value % 100)
+    if kind == "end_target":
+        return "end: %s, %d of theirs dead" % ("ancient" if value >= 100 else "base tower", value % 100)
+    if kind == "group":
+        return "group up %s" % LANES.get(value, "?")
+    if kind in ("lh10", "lh20", "lh30"):
+        return "last hits at %s:00: %d" % (kind[2:], value)
+    if kind == "farm_walk":
+        return "share of farm-loop time walking or waiting: %d%%" % value
+    return "%s %d" % (kind, value)
+
+
+def _open(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head.startswith(b"PBDEMS2"):
+        return path, None
+    import zstandard
+    fd, tmp = tempfile.mkstemp(suffix=".dem")
+    with open(path, "rb") as f, os.fdopen(fd, "wb") as o:
+        zstandard.ZstdDecompressor().copy_stream(f, o)
+    return tmp, tmp
+
+
+def read(path, all_pings=False):
+    """Parse a replay. Returns dict(pings=[...], botchat=[...], say=[...], chat=[...], counts={...})."""
+    import gem.parser as P
+    from gem.proto import dota_usermessages_pb2 as u
+    from gem.proto import usermessages_pb2 as um
+    real, tmp = _open(path)
+    out = dict(pings=[], botchat=[], say=[], chat=[], counts={})
+    cls = P.ReplayParser
+    old = cls._dispatch_inner
+
+    def hook(self, type_id, payload):
+        try:
+            if type_id == u.DOTA_UM_LocationPing:
+                m = u.CDOTAUserMsg_LocationPing()
+                m.ParseFromString(payload)
+                lp = m.location_ping
+                d = decode(lp.x, lp.y)
+                if d is not None or all_pings:
+                    out["pings"].append(dict(tick=self.tick, player=m.player_id, x=lp.x, y=lp.y, kind=d[0] if d else None,
+                                             value=d[1] if d else None))
+                out["counts"]["LocationPing"] = out["counts"].get("LocationPing", 0) + 1
+            elif type_id == u.DOTA_UM_BotChat:
+                m = u.CDOTAUserMsg_BotChat()
+                m.ParseFromString(payload)
+                out["botchat"].append(dict(tick=self.tick, player=m.player_id, message=m.message, format=m.format))
+            elif type_id == u.DOTA_UM_ChatMessage:
+                m = u.CDOTAUserMsg_ChatMessage()
+                m.ParseFromString(payload)
+                out["chat"].append(dict(tick=self.tick, player=m.source_player_id, message=m.message_text))
+            elif type_id == um.UM_SayText2:
+                m = um.CUserMessageSayText2()
+                m.ParseFromString(payload)
+                out["say"].append(dict(tick=self.tick, text=" ".join(x for x in (m.param1, m.param2, m.messagename) if x)))
+        except Exception as e:            # one bad message must not lose the rest
+            out["counts"]["errors"] = out["counts"].get("errors", 0) + 1
+            out["counts"]["last_error"] = repr(e)
+        return old(self, type_id, payload)
+
+    cls._dispatch_inner = hook
+    try:
+        p = cls(real)
+        p.parse()
+    finally:
+        cls._dispatch_inner = old
+        if tmp:
+            os.remove(tmp)
+    return out
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    res = read(argv[1], all_pings="--all-pings" in argv)
+    if "--json" in argv:
+        print(json.dumps(res))
+        return 0
+    print("trace pings: %d (of %d pings in the replay); bot chat messages: %d; chat messages: %d; say: %d"
+          % (sum(1 for p in res["pings"] if p["kind"]), res["counts"].get("LocationPing", 0), len(res["botchat"]),
+             len(res["chat"]), len(res["say"])))
+    for p in res["pings"]:
+        if p["kind"]:
+            print("tick %7d  player %d  %s" % (p["tick"], p["player"], explain(p["kind"], p["value"])))
+    for c in res["botchat"]:
+        print("tick %7d  player %d  BOTCHAT %s" % (c["tick"], c["player"], c["message"]))
+    for c in res["chat"]:
+        print("tick %7d  player %d  CHAT %s" % (c["tick"], c["player"], c["message"]))
+    for c in res["say"]:
+        print("tick %7d  SAY %s" % (c["tick"], c["text"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -2422,6 +2422,40 @@ def test_report_lines_reach_the_console(workers):
     assert any("LOADED" in line for line in lines) and any("BEAT" in line for line in lines), lines[:3]
 
 
+def test_trace_pings_round_trip(jit):
+    """trace_ping = 1: events go out as danger pings off the west edge of the map, which tools/replay_trace.py reads
+    back. A Roshan call, a high-ground answer and the 10:00 last-hit line, encoded in Lua and decoded in Python;
+    nothing with the knob off; the ping table in skill.lua matches the reader's."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import replay_trace as RT
+    g = rosh_game(jit, knobs={"trace_ping": 1})
+    jit.reset()
+    g.desire(0, "roshan", 0.1)
+    pings = jit.diag()["pings"]
+    got = [RT.decode(p["x"], p["y"]) for p in pings]
+    assert got == [("rosh_call", 54)], (got, pings)
+    assert all(p["normal"] is False for p in pings)
+    assert RT.explain("rosh_call", 54) == "Roshan called, alive 5v4"
+    assert RT.decode(-1500, 300) is None and RT.decode(-8200 + 50 * 3 + 9, -8200) is None          # ordinary pings
+    table = dict((int(v), str(k)) for k, v in g.S(R).PING.items())
+    assert table == RT.KINDS
+    g = rosh_game(jit, knobs={"trace_ping": 0})
+    jit.reset()
+    g.desire(0, "roshan", 0.1)
+    assert jit.diag()["pings"] == []
+    # the 10 / 20 / 30 line: last hits and the farm-walk share, as pings, with trace off
+    g = jit.game(seed=15, light=True, no_selection=True, traits=hz.default_traits(), knobs={"trace_ping": 1, "calls": 0})
+    jit.reset()
+    while g.time < 700:
+        g.tick(2.0, real=False, think=False, bases=[0.3])
+    got = [RT.decode(p["x"], p["y"]) for p in jit.diag()["pings"]]
+    assert sum(1 for k in got if k and k[0] == "lh10") == 6 and sum(1 for k in got if k and k[0] == "farm_walk") == 6, got
+    assert not [c for c in jit.diag()["chat"] if " KL" in c]
+    for kind in RT.KINDS.values():
+        RT.explain(kind, 123)
+    clean(jit, "trace pings")
+
+
 def test_report_lines_are_valid_without_the_override(jit):
     """kuro/report.lua itself is sound: with only our own files loaded it prints LOADED once per team, a BEAT a
     minute, and END when an Ancient falls, each carrying valid JSON with five players."""

@@ -287,7 +287,7 @@ class Runtime:
 
     def diag(self):
         d = json.loads(self.h.diag())
-        for k in ("chat", "lines"):
+        for k in ("chat", "lines", "pings"):
             if not isinstance(d.get(k), list):
                 d[k] = []
         d["broken"] = dict(self.h.broken.items()) if self.h.broken is not None else {}

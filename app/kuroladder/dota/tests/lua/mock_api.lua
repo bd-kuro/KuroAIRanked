@@ -25,6 +25,7 @@ function Diag.reset()
 	Diag.calls = {}                -- entry point -> number of calls
 	Diag.actions = {}              -- action name -> count
 	Diag.chat = {}                 -- last chat lines (capped)
+	Diag.pings = {}                -- map pings: { pid, x, y, normal, time } (capped)
 	Diag.prints = 0
 	Diag.base = {}                 -- per hooked mode: what upstream's own GetDesire returned under the mock
 	Diag.lines = {}                -- [KUROLADDER] console lines (capped)
@@ -521,8 +522,14 @@ for _, name in ipairs({ "MoveToLocation", "MoveDirectly", "MoveToUnit", "AttackU
 end
 Unit.Action_ClearActions = action("Action_ClearActions")
 for _, name in ipairs({ "PurchaseItem", "SellItem", "DisassembleItem", "SetItemCombineLock", "SwapItems", "Courier", "Buyback", "Glyph",
-	"LevelAbility", "Ping", "SwapItems" }) do
+	"LevelAbility", "SwapItems" }) do
 	Unit["ActionImmediate_" .. name] = action("ActionImmediate_" .. name)
+end
+function Unit:ActionImmediate_Ping(x, y, normal)
+	Diag.actions.ActionImmediate_Ping = (Diag.actions.ActionImmediate_Ping or 0) + 1
+	self._lastAction, self._lastActionAt, self._lastActionArg = "ActionImmediate_Ping", World.time, x
+	local p = Diag.pings
+	if p ~= nil and #p < 2000 then p[#p + 1] = { pid = self._pid, x = x, y = y, normal = normal == true, time = World.time } end
 end
 function Unit:ActionImmediate_Chat(text, all)
 	Diag.actions.ActionImmediate_Chat = (Diag.actions.ActionImmediate_Chat or 0) + 1
