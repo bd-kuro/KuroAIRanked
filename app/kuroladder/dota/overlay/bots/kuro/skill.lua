@@ -1,24 +1,58 @@
--- KuroLadder skill layer. Each bot gets an MMR from the lineup file (by hero, else its team's average).
+-- KuroLadder skill layer. Each bot gets an MMR from the lineup file (by seat, else by hero, else its team's average).
 -- No lineup skill table = layer off, and Open Hyper AI plays as it normally does.
 local M = {}
 local C = nil
 local ok, c = pcall(require, "game/Customize/general")
 if ok and type(c) == "table" then C = c end
 
-function M.MMR(bot)
-	local t = C and C.KuroSkill
-	if type(t) ~= "table" then return nil end
-	local v = t[bot:GetUnitName()]
-	if v == nil then
-		if bot:GetTeam() == TEAM_RADIANT then v = t.radiant else v = t.dire end
-	end
-	return tonumber(v)
-end
-
 local function knob(name, default)
 	local k = C and C.KuroKnobs
 	if type(k) == "table" and tonumber(k[name]) then return tonumber(k[name]) end
 	return default
+end
+
+-- Which seat a bot sits in: its team and the position (1..5) it plays. The lineup file lists every bot's rating
+-- and leanings under that (Customize.KuroSeats), because the hero is not a safe key: when the person picks a hero
+-- the lineup had given to a bot, Open Hyper AI hands that bot another one, and a rating kept under the hero's name
+-- is lost (or, worse, found under a hero meant for someone else). Hero names are still read when no seat is listed.
+local Role = nil
+function M.Position(bot)
+	local r = tonumber(bot.assignedRole)
+	if r == nil and bot:GetTeam() == GetTeam() then
+		if Role == nil then
+			local okR, mod = pcall(require, GetScriptDirectory() .. "/FunLib/aba_role")
+			Role = (okR and type(mod) == "table") and mod or false
+		end
+		if Role and type(Role.GetPosition) == "function" then
+			local okP, v = pcall(Role.GetPosition, bot)
+			if okP then r = tonumber(v) end
+		end
+	end
+	if r == nil or r < 1 or r > 5 then return nil end
+	return math.floor(r)
+end
+function M.Seat(bot)
+	local t = C and C.KuroSeats
+	if type(t) ~= "table" or knob("seats", 1) ~= 1 then return nil end
+	local side = t[bot:GetTeam() == TEAM_RADIANT and "radiant" or "dire"]
+	if type(side) ~= "table" then return nil end
+	local okP, pos = pcall(M.Position, bot)
+	if not okP or pos == nil then return nil end
+	local seat = side[pos]
+	if type(seat) ~= "table" then return nil end
+	return seat
+end
+
+function M.MMR(bot)
+	local t = C and C.KuroSkill
+	if type(t) ~= "table" then return nil end
+	local seat = M.Seat(bot)
+	local v = seat and tonumber(seat.mmr) or nil
+	if v == nil then v = t[bot:GetUnitName()] end
+	if v == nil then
+		if bot:GetTeam() == TEAM_RADIANT then v = t.radiant else v = t.dire end
+	end
+	return tonumber(v)
 end
 
 -- Who this bot is. No two bots play the same: each has its own leanings (0..1), from the lineup file when the
@@ -29,7 +63,8 @@ local TRAITS = { "aggr", "greed", "aware", "team" }
 function M.Persona(bot)
 	local p = bot.kuroPersona
 	if p ~= nil then return p end
-	local given = C and type(C.KuroTraits) == "table" and C.KuroTraits[bot:GetUnitName()] or nil
+	local given = M.Seat(bot)
+	if given == nil or tonumber(given.aggr) == nil then given = C and type(C.KuroTraits) == "table" and C.KuroTraits[bot:GetUnitName()] or nil end
 	p = {}
 	for _, name in ipairs(TRAITS) do
 		local v = type(given) == "table" and tonumber(given[name]) or nil

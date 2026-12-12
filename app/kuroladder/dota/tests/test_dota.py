@@ -46,6 +46,32 @@ def test_install_and_lineup():
         assert c.Ban[1] == "npc_dota_hero_dark_willow"
 
 
+def test_lineup_seats():
+    """Rating and leanings by team and role go into the lineup file (the bot script reads them before the by-hero
+    tables), and ladder.lineup_seats builds them from a found match."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    from kuroladder.dota import ladder
+    team = [dict(id=11, name="a", mmr=3000, skill=3100, role=1, hero="npc_dota_hero_sven", habit="plays safe to a fault"),
+            dict(id=12, name="b", mmr=2900, role=3, hero="npc_dota_hero_axe", habit=None),
+            dict(id=13, name="c", mmr=2800, role=4, hero="npc_dota_hero_lion", habit=None),
+            dict(id=14, name="d", mmr=2700, role=5, hero="npc_dota_hero_lich", habit=None)]
+    enemy = [dict(id=20 + r, name="e%d" % r, mmr=2000 + r, skill=2500 + r, role=r, hero="h%d" % r, habit=None) for r in range(1, 6)]
+    seats = ladder.lineup_seats(dict(team=team, enemy=enemy, my_role=2))
+    assert sorted(seats["radiant"]) == [1, 3, 4, 5] and sorted(seats["dire"]) == [1, 2, 3, 4, 5]
+    assert seats["radiant"][1]["mmr"] == 3100 and seats["radiant"][3]["mmr"] == 2900 and seats["dire"][4]["mmr"] == 2504
+    assert seats["radiant"][1]["aggr"] == 0.05                                    # the habit
+    assert seats["radiant"][3] == dict(ladder.bot_traits(12, None), mmr=2900)     # the same leanings as the by-hero table
+    src = setup.render_lineup("L-7", ["a"], ["b"], seats=seats, skill={"radiant": 2900, "dire": 2500})
+    from lupa import lua51
+    c = lua51.LuaRuntime().execute(src)
+    assert c.KuroSeats.radiant[1].mmr == 3100 and abs(c.KuroSeats.radiant[1].aggr - 0.05) < 1e-9
+    assert c.KuroSeats.radiant[2] is None and c.KuroSeats.dire[5].mmr == 2505
+    assert set(c.KuroSeats.dire[2].keys()) == {"mmr", "aggr", "greed", "aware", "team"}
+    # two bots written for one role, or none: nobody is dropped and the person's role stays free
+    odd = ladder.lineup_seats(dict(team=[dict(team[0]), dict(team[1], role=1), dict(team[2], role=None)], enemy=[], my_role=2))
+    assert sorted(odd["radiant"]) == [1, 3, 4]
+
+
 def test_report_lua_prints_lineup():
     from lupa import lua51
     lua = lua51.LuaRuntime()

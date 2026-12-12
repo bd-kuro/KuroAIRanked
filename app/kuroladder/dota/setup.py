@@ -363,7 +363,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None, human_role=None, traits=None):
+                  skill=None, knobs=None, human_role=None, traits=None, seats=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -386,6 +386,17 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
         extra += "Customize.KuroSkill = {\n" + "".join("    [%s] = %d,\n" % (_lua_str(k), int(v)) for k, v in skill.items()) + "}\n"
     if traits:          # {"npc_dota_hero_x": {"aggr": 0..1, "greed": .., "aware": .., "team": ..}}: how each bot leans (kuro/skill.lua)
         extra += "Customize.KuroTraits = {\n" + "".join("    [%s] = { %s },\n" % (_lua_str(k), ", ".join("%s = %.2f" % (n, float(x)) for n, x in sorted(v.items()) if n in ("aggr", "greed", "aware", "team"))) for k, v in traits.items()) + "}\n"
+    if seats:           # {"radiant": {role 1..5: {"mmr": .., "aggr": .., ...}}, "dire": {...}}: rating and leanings by team and role.
+        # Read before the by-hero tables: a bot whose hero the person took plays another hero, but the same seat.
+        def seat(v):
+            parts = ["mmr = %d" % int(v["mmr"])] if v.get("mmr") is not None else []
+            parts += ["%s = %.2f" % (n, float(v[n])) for n in ("aggr", "greed", "aware", "team") if v.get(n) is not None]
+            return "{ " + ", ".join(parts) + " }"
+        extra += "Customize.KuroSeats = {\n"
+        for side in ("radiant", "dire"):
+            rows = seats.get(side) or {}
+            extra += "    %s = {\n" % side + "".join("        [%d] = %s,\n" % (int(r), seat(rows[r])) for r in sorted(rows, key=int) if 1 <= int(r) <= 5) + "    },\n"
+        extra += "}\n"
     if knobs:
         extra += "Customize.KuroKnobs = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), float(v)) for k, v in knobs.items()) + "}\n"
     sub(r"\nreturn Customize", "\n" + extra + "\nreturn Customize")

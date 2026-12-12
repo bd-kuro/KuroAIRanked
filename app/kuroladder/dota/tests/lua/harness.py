@@ -162,11 +162,11 @@ def knob_names():
     return names
 
 
-def lineup_text(skill=None, knobs=None, traits=None, human_role=None, radiant=None, dire=None):
+def lineup_text(skill=None, knobs=None, traits=None, human_role=None, radiant=None, dire=None, seats=None):
     """The lineup file as the app writes it (setup.render_lineup)."""
     return setup.render_lineup("L-harness", ["R%d" % i for i in range(1, 6)], ["D%d" % i for i in range(1, 6)],
                                list(radiant or RADIANT), list(dire or DIRE), skill=skill, knobs=knobs, traits=traits,
-                               human_role=human_role)
+                               human_role=human_role, seats=seats)
 
 
 def default_skill(mmr=None):
@@ -259,7 +259,8 @@ class Runtime:
         return self.lua.eval("{}")
 
     def game(self, seed=1, skill="default", knobs=None, traits=None, human_role=None, lineup=True, light=False,
-             set_assigned_role=False, humans=None, no_selection=False, start_at=0, radiant=None, dire=None, human_hero=None):
+             set_assigned_role=False, humans=None, no_selection=False, start_at=0, radiant=None, dire=None, human_hero=None,
+             seats=None):
         """A new game. skill="default": the spread from default_skill(); None: the lineup has no KuroSkill table.
         lineup=False: there is no game/Customize/general.lua at all."""
         if skill == "default":
@@ -275,7 +276,7 @@ class Runtime:
             r = list(radiant or RADIANT)
             if human_role:
                 r[human_role - 1] = "Random"
-            t["customize"] = self._mk(lineup_text(skill=skill, knobs=knobs, traits=traits, human_role=human_role, radiant=r, dire=dire))
+            t["customize"] = self._mk(lineup_text(skill=skill, knobs=knobs, traits=traits, human_role=human_role, radiant=r, dire=dire, seats=seats))
         else:
             t["customize"] = self._missing()
         g = self.h.newGame(t)

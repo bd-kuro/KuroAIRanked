@@ -55,6 +55,22 @@ def bot_traits(bot_id, habit):
     return t
 
 
+def lineup_seats(c):
+    """Every bot's rating and leanings by team and role, for the lineup file. The bot script reads this before the
+    by-hero tables: if you pick a hero a bot was going to play, that bot plays another hero in the same seat."""
+    out = {}
+    for side, bots in (("radiant", c["team"]), ("dire", c["enemy"])):
+        rows = out.setdefault(side, {})
+        for i, b in enumerate(bots):
+            role = int(b.get("role") or 0)
+            if not 1 <= role <= 5 or role in rows:
+                role = next((r for r in range(1, 6) if r not in rows and (side == "dire" or r != int(c.get("my_role") or 2))), None)
+                if role is None:
+                    continue
+            rows[role] = dict(bot_traits(b["id"], b.get("habit")), mmr=b.get("skill", b["mmr"]))
+    return out
+
+
 POOL_WEIGHTS = (0.5, 0.27, 0.15, 0.08)      # how often a bot plays its first, second, third and fourth hero
 
 HERO_NAMES = {"skeleton_king": "Wraith King", "wisp": "Io", "nevermore": "Shadow Fiend", "zuus": "Zeus",
@@ -461,7 +477,8 @@ class DotaLadder:
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
                                knobs=tune.knobs(self.kv("learned", {})) or None,
-                               traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"))) for b in c["team"] + c["enemy"]))
+                               traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"))) for b in c["team"] + c["enemy"]),
+                               seats=lineup_seats(c))
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,
                                      expected_heroes={"radiant": [b["hero"] for b in c["team"]], "dire": [b["hero"] for b in c["enemy"]]},
                                      gsi=g)

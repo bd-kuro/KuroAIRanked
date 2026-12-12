@@ -938,6 +938,67 @@ def test_human_role_hook(jit, role):
     clean(jit, "human role", ours_only=True)
 
 
+def seat_table(mmr_r, mmr_d, value=0.5):
+    """A KuroSeats table: role -> rating and leanings, per side (what ladder.lineup_seats writes)."""
+    def side(ms):
+        return dict((role, dict(mmr=m, aggr=value, greed=value, aware=value, team=round(0.1 * role, 2))) for role, m in ms.items())
+    return dict(radiant=side(mmr_r), dire=side(mmr_d))
+
+
+@pytest.mark.parametrize("role,taken", [(2, 1), (1, 3), (4, 5)])
+def test_rating_and_traits_follow_the_seat_when_the_person_takes_a_bots_hero(jit, role, taken):
+    """The person queues as `role` and picks the hero the lineup had written for the bot playing `taken`. Open Hyper
+    AI gives that bot another hero; its rating and leanings must still be its own (Customize.KuroSeats, by team and
+    role), not the team average or another bot's."""
+    mmr_r = dict((r, 1000 * r) for r in range(1, 6) if r != role)
+    mmr_d = dict((r, 500 + 1000 * r) for r in range(1, 6))
+    stolen = hz.RADIANT[taken - 1]
+    g = jit.game(seed=21, humans=[0], human_role=role, human_hero=stolen, traits=hz.default_traits(), seats=seat_table(mmr_r, mmr_d),
+                 knobs={"form_spread": 0, "tilt": 0})
+    S = g.S(R)
+    seen = {}                                             # (the by-hero tables hold other numbers: default_skill)
+    for p in range(1, 5):
+        b = g.with_bot(p)
+        pos = g.g.byTeam[R].J.GetPosition(b)
+        seen[pos] = b._name
+        assert S.Position(b) == pos
+        assert S.MMR(b) == mmr_r[pos], (pos, b._name, S.MMR(b))
+        assert abs(S.Persona(b).team - 0.1 * pos) < 1e-6
+    assert sorted(seen) == sorted(mmr_r)
+    picked = list(g.g.byTeam[R].picked.values())          # what Open Hyper AI selected, by seat (seat 1 is the person)
+    assert picked[0] == stolen and stolen not in picked[1:], "the bot should have been moved off the hero the person took: %r" % picked
+    for p in range(5, 10):
+        b = g.with_bot(p)
+        pos = g.g.byTeam[D].J.GetPosition(b)
+        assert g.S(D).MMR(b) == mmr_d[pos]
+    clean(jit, "seat keys", ours_only=True)
+
+
+def test_seat_keys_fall_back_to_hero_then_team(rt):
+    """No KuroSeats (an older lineup file, the tuning tool): the by-hero tables answer as before. A seat table that
+    lacks this bot's seat, or the knob seats=0: the same. A bot with neither gets its team's average."""
+    sk = hz.default_skill()
+    g = rt.game(seed=22, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(0.3))
+    b = g.with_bot(1)
+    assert g.S(R).MMR(b) == sk[hz.RADIANT[1]] and abs(g.S(R).Persona(b).greed - 0.3) < 1e-6
+    seats = seat_table({2: 777}, {})
+    g = rt.game(seed=22, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(0.3), seats=seats)
+    assert g.S(R).MMR(g.with_bot(1)) == 777 and abs(g.S(R).Persona(g.with_bot(1)).team - 0.2) < 1e-6
+    assert g.S(R).MMR(g.with_bot(2)) == sk[hz.RADIANT[2]] and abs(g.S(R).Persona(g.with_bot(2)).team - 0.3) < 1e-6
+    assert g.S(D).MMR(g.with_bot(6)) == sk[hz.DIRE[1]]
+    g = rt.game(seed=22, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(0.3), seats=seats, knobs={"seats": 0})
+    assert g.S(R).MMR(g.with_bot(1)) == sk[hz.RADIANT[1]]
+    only_teams = dict(radiant=2100, dire=900)
+    g = rt.game(seed=22, light=True, no_selection=True, set_assigned_role=True, skill=only_teams, seats=seat_table({2: 777}, {}))
+    assert g.S(R).MMR(g.with_bot(1)) == 777 and g.S(R).MMR(g.with_bot(3)) == 2100 and g.S(D).MMR(g.with_bot(7)) == 900
+    # no role known yet (before the base script has assigned one) and no base role module: the hero key answers, no error
+    g = rt.game(seed=22, light=True, no_selection=True, set_assigned_role=False, traits=hz.default_traits(0.3), seats=seats)
+    b = g.with_bot(1)
+    b.assignedRole = None
+    assert g.S(R).MMR(b) in (777, sk[hz.RADIANT[1]])
+    clean(rt, "seat fallbacks", ours_only=True)
+
+
 @pytest.mark.xfail(strict=True, reason="F4: Open Hyper AI replaces print() for the whole team VM (FunLib/aba_global_overrides.lua:74, "
                                        "a no-op unless Utils.DebugMode), so kuro/report.lua's [KUROLADDER] LOADED / BEAT / END "
                                        "lines never reach the console once upstream's files are loaded")
