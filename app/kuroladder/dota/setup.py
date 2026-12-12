@@ -152,6 +152,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("mode_farm_generic.lua", None, _KFARM_HOOK),
     ("mode_farm_generic.lua", "", "local okKuroC, KuroCS = pcall(require, GetScriptDirectory()..'/kuro/skill')\nlocal function KuroCamps(b) return okKuroC and KuroCS ~= nil and KuroCS.PreferCamps(b) end -- KuroLadder: camps between waves\n", "prepend"),
     ("mode_roam_generic.lua", None, _DESIRE_HOOK % "roam"),
+    ("mode_roshan_generic.lua", None, _DESIRE_HOOK % "roshan"),
     ("mode_ward_generic.lua", None, _DESIRE_HOOK % "ward"),
     ("mode_team_roam_generic.lua", "X.GetDesire = GetDesire", _DESIRE_HOOK % "fight"),
     # a weaker player misses last hits: the timed last hit is skipped for a creep that fails its roll

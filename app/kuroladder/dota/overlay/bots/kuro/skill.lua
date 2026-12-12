@@ -82,18 +82,50 @@ function M.Call(bot, text, loc)
 	if loc ~= nil then bot:ActionImmediate_Ping(loc.x, loc.y, true) end
 end
 
+function M.TeamHasAegis(bot)
+	for i = 1, 5 do
+		local mate = GetTeamMember(i)
+		if mate ~= nil and mate:IsAlive() and mate:FindItemSlot("item_aegis") >= 0 then return true end
+	end
+	return false
+end
+
+-- Roshan: after a pick (one more hero alive than the enemy), or late with the teams level, a team that can kill him
+-- goes and does it. The Aegis then counts as a lead for pushing. Never with an enemy hero close by.
+local function roshan(bot, d, s)
+	local t = DotaTime()
+	if knob("roshan", 1) ~= 1 or t < 60 * knob("roshan_from", 18) or not bot:IsAlive() then return d end
+	local killed = GetRoshanKillTime()
+	if killed ~= nil and killed > 0 and t - killed < 11 * 60 + 5 then return d end           -- he is dead
+	if M.TeamHasAegis(bot) then return d end
+	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
+	if mine < 4 or bot:GetHealth() < 0.55 * bot:GetMaxHealth() then return d end
+	local lead = mine - theirs
+	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * knob("roshan_level_from", 28))) then return d end
+	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
+	if foes ~= nil and #foes > 0 then return d end
+	local want = slope("roshan", 0.4, 0.84, s)
+	if want > d then
+		M.Call(bot, "roshan", nil)
+		return want
+	end
+	return d
+end
+
 -- Objectives: with a clear numbers lead after the laning stage, a better team goes for a tower instead of drifting.
 local function objective(kind, bot, d, s)
 	local lane = PUSH_LANE[kind]
 	if lane == nil or DotaTime() < 60 * knob("objective_from", 10) or not bot:IsAlive() then return d end
 	if bot:GetHealth() < 0.5 * bot:GetMaxHealth() then return d end
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
-	-- Late on, nobody waits for a pick-off any more: first any lead will do, then being level, so games end when
-	-- real ones do (about 33 minutes at the top of the ladder, about 40 at the bottom).
+	if M.TeamHasAegis(bot) then lead = lead + 1 end                       -- a second life is worth a hero
+	-- Early in the mid game a team waits for two kills before it goes for a tower; later one is enough (sooner for
+	-- better teams). Level teams do not group up: they split push, look for a pick or take Roshan (below). Only
+	-- very late, so that no game lasts forever, does a level team walk down mid together.
 	local t, need = DotaTime() / 60, knob("objective_lead", 2)
+	if t > knob("one_lo", 20) + (knob("one_hi", 14) - knob("one_lo", 20)) * s then need = 1 end
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
-	if t > late then need = 1 end
-	if t > late + knob("late_all", 4) then need = 0 end
+	if t > late + knob("late_all", 14) then need = 0 end
 	if lead < need then return d end
 	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
 	if bot.laneToPush == nil and lead < 2 and lane ~= LANE_MID then return d end      -- no agreed lane: go mid together
@@ -112,10 +144,10 @@ local function split(kind, bot, d, s)
 	local lane = PUSH_LANE[kind]
 	if lane == nil or lane == LANE_MID or not bot:IsAlive() then return d end
 	local t = DotaTime()
-	if t < 60 * knob("split_from", 15) then return d end
+	if t < 60 * knob("split_from", 14) then return d end
 	local pos = bot.assignedRole or 1
 	if not (pos == 3 or (pos == 1 and s >= knob("split_carry_from", 0.6))) then return d end
-	local share = (s - knob("split_skill", 0.3)) * knob("split_share", 0.7)
+	local share = (s - knob("split_skill", 0.2)) * knob("split_share", 0.9)
 	if share <= 0 then return d end
 	local minute = math.floor(t / 60)
 	if ((minute * 6007 + bot:GetPlayerID() * 7919 + 3) % 100) / 100 >= share then return d end
@@ -201,6 +233,11 @@ function M.Desire(kind, bot, d)
 	if type(d) ~= "number" or d >= 0.9 then return d end
 	local s = M.Skill(bot)
 	if s == nil then return d end
+	if kind == "roshan" then
+		local ok, v = pcall(roshan, bot, d, s)
+		if ok and type(v) == "number" then return v end
+		return d
+	end
 	local base = PUSH_LANE[kind] and "push" or kind
 	local def = DESIRE[base]
 	if def == nil then return d end
@@ -209,7 +246,7 @@ function M.Desire(kind, bot, d)
 		local ok, v = pcall(objective, kind, bot, d, s)
 		if ok and type(v) == "number" then d = v end
 	end
-	if PUSH_LANE[kind] and knob("split", 0) == 1 then
+	if PUSH_LANE[kind] and knob("split", 1) == 1 then
 		local ok, v = pcall(split, kind, bot, d, s)
 		if ok and type(v) == "number" then d = v end
 	end

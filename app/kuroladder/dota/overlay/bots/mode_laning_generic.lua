@@ -210,6 +210,34 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 			end
 		end
 
+		-- KuroLadder: melee stepping. A melee hero cannot wait at arm's length like a ranged one: by the time a creep is
+		-- low enough to kill it has to already be standing next to it. So it walks up to the enemy creep that is
+		-- dying soonest and waits there for the kill, then drops back. A better player commits earlier (and so lands
+		-- more of them); a weak one steps in late. Not with low health, never under the enemy tower.
+		if kuroSkill and botAttackRange <= 310 and Kuro.Knob("step", 1) == 1
+		and bot:GetHealth() > Kuro.Knob("step_hp", 0.45) * bot:GetMaxHealth()
+		and (J.GetPosition(bot) <= 3) then
+			local lo = Kuro.Knob("step_lo", 0.25)
+			local frac = lo + (Kuro.Knob("step_hi", 0.6) - lo) * kuroSkill
+			local low, lowHp = nil, 2
+			for _, c in pairs(nEnemyCreeps) do
+				if J.IsValid(c) and J.CanBeAttacked(c) and not c.kuroSkipLH then
+					local hp = c:GetHealth() / math.max(1, c:GetMaxHealth())
+					if hp < frac and hp < lowHp then low, lowHp = c, hp end
+				end
+			end
+			if low ~= nil then
+				local towers = bot:GetNearbyTowers(1200, true)
+				local underTower = towers ~= nil and towers[1] ~= nil and GetUnitToUnitDistance(low, towers[1]) < 800
+				if not underTower then
+					if GetUnitToUnitDistance(bot, low) > botAttackRange + 40 then
+						bot:Action_MoveToUnit(low)
+					end
+					return
+				end
+			end
+		end
+
 		local denyCreep = GetBestDenyCreep(nAllyCreeps)
 		if J.IsValid(denyCreep) then
 			bot:SetTarget(denyCreep)

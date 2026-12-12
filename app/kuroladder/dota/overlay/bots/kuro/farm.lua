@@ -155,6 +155,25 @@ function F.Desire(bot, base)
 		end
 	end
 	bot.kuroS = s
+	-- Overextending: a weak core sometimes walks up the lane that is pushed furthest and farms there alone, without
+	-- looking at the map. It is the mistake that gets low-rank players picked off (and gives the other team its
+	-- numbers lead). Most at the bottom of the ladder, gone by about Ancient. Stops short of the enemy tower.
+	local careless = knob("careless_lo", 0.25) * (1 - s / math.max(0.01, knob("careless_until", 0.6)))
+	if careless > 0 and t > 60 * knob("careless_from", 12) and (bot.assignedRole or 1) <= 3
+	and bot:IsAlive() and bot:GetHealth() > 0.4 * bot:GetMaxHealth() then
+		local minute = math.floor(t / 60)
+		if ((minute * 3571 + bot:GetPlayerID() * 9973 + 29) % 100) / 100 < careless then
+			local best, bestA = nil, 0
+			for _, lane in ipairs(LANES) do
+				local a = GetLaneFrontAmount(bot:GetTeam(), lane, false)
+				if a > bestA and a <= knob("careless_depth", 0.82) then best, bestA = lane, a end
+			end
+			if best ~= nil then
+				bot.kuroFarm = { kind = "deep", loc = GetLaneFrontLocation(bot:GetTeam(), best, 0) }
+				return knob("careless_desire", 0.66)
+			end
+		end
+	end
 	if not onNow(bot, s) then return nil end
 	local start = knob("kfarm_start_lo", 12) + (knob("kfarm_start_hi", 7) - knob("kfarm_start_lo", 12)) * s
 	if t < 60 * start or t > 60 * knob("kfarm_end", 32) then return nil end
@@ -193,6 +212,19 @@ function F.Think(bot)
 		if bot.kuroIdleAt == nil or DotaTime() - bot.kuroIdleAt > 3 then
 			bot.kuroIdleAt = DotaTime()
 			bot:Action_MoveToLocation(bot:GetLocation() + RandomVector(180))
+		end
+		return
+	end
+	if target.kind == "deep" then
+		local towers = bot:GetNearbyTowers(900, true)
+		if towers ~= nil and #towers > 0 then return end                     -- waits outside tower range
+		local creeps = bot:GetNearbyLaneCreeps(900, true)
+		local u = creeps and weakest(creeps) or nil
+		if u ~= nil then
+			bot:SetTarget(u)
+			bot:Action_AttackUnit(u, true)
+		else
+			bot:Action_MoveToLocation(target.loc)
 		end
 		return
 	end
