@@ -396,6 +396,10 @@ function Unit:IsRooted() return self._rooted == true end
 -- (Whether Dota says false for a dead ally is not known. With false, Open Hyper AI's own utils.lua:1698 takes the
 -- length of nil inside the roshan, ward and laning GetDesire; see the report.)
 function Unit:CanBeSeen()
+	if self._hidden then
+		local c = World.current
+		if c ~= nil and c._team ~= self._team then return false end       -- out of the other team's sight
+	end
 	if self._alive then return true end
 	local cur = World.current
 	if World.dead_allies_unseen then return false end
@@ -428,7 +432,7 @@ function Unit:GetNearbyHeroes(radius, bEnemies, mode)
 	radius = min(radius or 1600, 1600)                 -- the real API caps this at 1600
 	local team = self._team
 	return nearby(self, World.heroes, radius, function(u)
-		if bEnemies then return u._team ~= team end
+		if bEnemies then return u._team ~= team and not u._hidden end
 		return u._team == team
 	end)
 end
@@ -530,23 +534,47 @@ function Unit:ActionImmediate_Chat(text, all)
 	if #c < 400 then c[#c + 1] = string.format("%.0f %s %s: %s", World.time, self._team == RAD and "R" or "D", self._name:sub(15), tostring(text)) end
 	World.chatCount = (World.chatCount or 0) + 1
 end
-function Unit:ActionImmediate_PurchaseItem() Diag.actions.ActionImmediate_PurchaseItem = (Diag.actions.ActionImmediate_PurchaseItem or 0) + 1 return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+-- Buying: the mock has a shop only for what a test stocks (World.stock[name] = count, World.cost[name]); anything
+-- else is refused the way it always was (not enough gold). A bought item lands in the first empty slot.
+function Unit:ActionImmediate_PurchaseItem(name)
+	Diag.actions.ActionImmediate_PurchaseItem = (Diag.actions.ActionImmediate_PurchaseItem or 0) + 1
+	local W = World
+	local stock = W.stock and W.stock[name]
+	if stock == nil then return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+	if stock <= 0 then return K.PURCHASE_ITEM_OUT_OF_STOCK end
+	local cost = (W.cost and W.cost[name]) or 500
+	if (self._gold or 0) < cost then return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+	self._gold = self._gold - cost
+	W.stock[name] = stock - 1
+	W.bought = W.bought or {}
+	W.bought[#W.bought + 1] = { pid = self._pid, name = name, time = W.time }
+	self._items = self._items or {}
+	for slot = 0, 8 do
+		if self._items[slot] == nil then self._items[slot] = newAbility(self, name, slot, true) break end
+	end
+	return K.PURCHASE_ITEM_SUCCESS
+end
+function Unit:GetCurrentMovementSpeed() return self._speed or 320 end
+function Unit:GetSecondsPerAttack() return self._attackTime or 1.3 end
+function Unit:GetAttackPoint() return self._attackPoint or 0.4 end
+function Unit:GetActualIncomingDamage(d) return type(d) == "number" and d or 0 end      -- no armour in the mock
+function Unit:GetCourierValue() return self._courierValue or 0 end
 
 -- real unit API names this mock answers with a constant of the right type (every call is counted)
 local UNIT_CONSTANTS = {
 	GetHealthRegen = 5, GetManaRegen = 2, GetArmor = 5, GetMagicResist = 0.25, GetSpellAmp = 0, GetEvasion = 0,
-	GetBaseDamage = 50, GetBaseDamageVariance = 4, GetAttackSpeed = 110, GetSecondsPerAttack = 1.3, GetAttackPoint = 0.4,
-	GetLastAttackTime = 0, GetAttackProjectileSpeed = 900, GetCurrentMovementSpeed = 320, GetBaseMovementSpeed = 300,
+	GetBaseDamage = 50, GetBaseDamageVariance = 4, GetAttackSpeed = 110,
+	GetLastAttackTime = 0, GetAttackProjectileSpeed = 900, GetBaseMovementSpeed = 300,
 	GetBoundingRadius = 24, GetCurrentVisionRange = 1800, GetDayTimeVisionRange = 1800, GetNightTimeVisionRange = 800,
 	GetAcquisitionRange = 800, GetAnimActivity = 1500, GetAnimCycle = 0, GetMovementDirectionStability = 1,
 	GetStunDuration = 0, GetSlowDuration = 0, GetRemainingLifespan = 0, GetRespawnTime = 0, GetBuybackCost = 9999,
-	GetBuybackCooldown = 0, HasBuyback = false, GetStashValue = 0, GetCourierValue = 0, GetBountyXP = 0,
+	GetBuybackCooldown = 0, HasBuyback = false, GetStashValue = 0, GetBountyXP = 0,
 	GetBountyGoldMin = 0, GetBountyGoldMax = 0, GetXPNeededToLevel = 100, GetAbilityPoints = 0, GetAbilityTarget = "nil",
 	GetCurrentActionType = 1, NumQueuedActions = 0, GetQueuedActionType = 0, GetCurrentActiveAbility = "nil",
 	GetMostRecentPing = "ping", GetIncomingTrackingProjectiles = "list", GetModifierList = "list", NumModifiers = 0,
 	GetModifierName = "nil", GetModifierStackCount = 0, GetModifierRemainingDuration = 0, GetModifierByName = -1,
 	GetModifierAuxiliaryUnits = "list", GetNearbyAllHeroes = "list",
-	GetActualIncomingDamage = "arg1", GetEstimatedDamageToTarget = 100, GetOffensivePower = 100, GetRawOffensivePower = 100,
+	GetEstimatedDamageToTarget = 100, GetOffensivePower = 100, GetRawOffensivePower = 100,
 	GetAttackCombatProficiency = 1, GetDefendCombatProficiency = 1, GetUnitPotentialValue = 0,
 	GetNextItemPurchaseValue = 0, SetNextItemPurchaseValue = "nil", GetTalent = "nil", GetHeroLevelRequiredToUpgrade = 1,
 	IsStunned = false, IsHexed = false, IsSilenced = false, IsMuted = false, IsDisarmed = false,
@@ -879,7 +907,7 @@ local GLOBAL_CONSTANTS = {
 	GetLinearProjectileByHandle = "nil", GetAvoidanceZones = "list", AddAvoidanceZone = 0, RemoveAvoidanceZone = "nil",
 	GetAllTrees = "list", GetTreeLocation = "origin", GetRuneStatus = 0, GetRuneType = -1, GetRuneTimeSinceSeen = 0,
 	GetRuneSpawnLocation = "origin", GetShopLocation = "origin", GetShrine = "nil", GetShrineCooldown = 0, IsShrineHealing = false,
-	GetItemCost = 500, GetItemStockCount = 1, GetItemComponents = "list", IsItemPurchasedFromSecretShop = false,
+	GetItemComponents = "list", IsItemPurchasedFromSecretShop = false,
 	IsItemPurchasedFromSideShop = false, GetDefendLaneDesire = 0, GetPushLaneDesire = 0, GetFarmLaneDesire = 0,
 	GetRoamDesire = 0, GetRoamTarget = "nil", GetRoshanDesire = 0, GetWorldBounds = "bounds", GetHeroPickState = 1,
 	GetCMPhaseTimeRemaining = 0, IsInCMBanPhase = false, IsInCMPickPhase = false, GetCMCaptain = -1, IsCMPickedHero = false,
@@ -890,7 +918,7 @@ local GLOBAL_CONSTANTS = {
 	InstallAncientDeathCallback = "nil", InstallHPChangeCallback = "nil", InstallOutpostCallback = "nil", InstallTeamPlayerCallback = "nil",
 	DebugDrawCircle = "nil", DebugDrawLine = "nil", DebugDrawText = "nil", DebugPause = "nil",
 	GetUnitPotentialValue = 0, GetBotAbilityByHandle = "nil", GetBotByHandle = "nil", IsTeamPlayer = true,
-	GetHeroLastSeenInfo = "seen", GetDroppedItems = "list", GetLaneFrontProgress = 0.5, GetTowerAttackTarget = "nil",
+	GetDroppedItems = "list", GetLaneFrontProgress = 0.5, GetTowerAttackTarget = "nil",
 	GetTimeOfDay = 0.3, GetItemDamage = 0, GetTeamPlayerCount = 5, GetOutposts = "list", GetWatchers = "list",
 	SetNextItemPurchaseValue = "nil", GetPlayerName = "bot",
 }
@@ -976,6 +1004,15 @@ function Mock.newTeamEnv(W, team)
 		return { closest_point = c, within = f >= 0 and f <= 1, distance = dist(p, c) }
 	end
 	function G.GetRoshanKillTime() return W.roshanKill end
+	-- where an enemy hero was last seen by this team, and how long ago (0 while it is in sight)
+	function G.GetHeroLastSeenInfo(pid)
+		local h = W.byPid[pid]
+		if h == nil or h._team == team then return {} end
+		if h._hidden then return { { location = h._seenLoc or h._loc, time_since_seen = W.time - (h._hiddenAt or W.time) } } end
+		return { { location = h._loc, time_since_seen = 0 } }
+	end
+	function G.GetItemStockCount(name) return (W.stock and W.stock[name]) or 1 end
+	function G.GetItemCost(name) return (W.cost and W.cost[name]) or 500 end
 	function G.GetNeutralSpawners()
 		local out = {}
 		for i, c in ipairs(CAMPS) do out[i] = { idx = i, team = c[1], type = c[2], location = c[3], speed = "normal", min = c[3], max = c[3] } end
@@ -995,7 +1032,7 @@ function Mock.newTeamEnv(W, team)
 		listCache[kind] = out
 		local function add(list, pred) for _, u in ipairs(list) do if not u._gone and pred(u) then out[#out + 1] = u end end end
 		local mine = function(u) return u._team == team end
-		local theirs = function(u) return u._team == other and u._alive end
+		local theirs = function(u) return u._team == other and u._alive and not u._hidden end
 		if kind == K.UNIT_LIST_ALLIED_HEROES then add(W.heroes, mine)
 		elseif kind == K.UNIT_LIST_ENEMY_HEROES then add(W.heroes, theirs)
 		elseif kind == K.UNIT_LIST_ALLIED_CREEPS then add(W.creeps, function(u) return u._team == team and u._alive end)

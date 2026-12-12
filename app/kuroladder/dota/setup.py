@@ -153,6 +153,71 @@ do
 	end
 end
 """
+_SUPPORT_HOOK = """
+-- KuroLadder: what supports do between fights, by rank: stacking a camp before the minute (kuro/support.lua)
+do
+	local okKS, KSup = pcall(require, GetScriptDirectory()..'/kuro/support')
+	if okKS and type(KSup) == 'table' and GetDesire and Think then
+		local ksDesire, ksThink = GetDesire, Think
+		function GetDesire()
+			local d = ksDesire()
+			local ok, k = pcall(KSup.Desire, GetBot(), d)
+			if ok and k ~= nil then return k end
+			return d
+		end
+		function Think()
+			if KSup.Active(GetBot()) then
+				local ok = pcall(KSup.Think, GetBot())
+				if ok then return end
+			end
+			return ksThink()
+		end
+	end
+end
+"""
+_GANK_HOOK = """
+-- KuroLadder: pick-offs after the lanes: two or three collapse on a hero seen alone (kuro/gank.lua)
+do
+	local okKG, KGank = pcall(require, GetScriptDirectory()..'/kuro/gank')
+	if okKG and type(KGank) == 'table' and GetDesire and Think then
+		local kgDesire, kgThink = GetDesire, Think
+		function GetDesire()
+			local d = kgDesire()
+			local ok, k = pcall(KGank.Desire, GetBot(), d)
+			if ok and k ~= nil then return k end
+			return d
+		end
+		function Think()
+			if KGank.Active(GetBot()) then
+				local ok = pcall(KGank.Think, GetBot())
+				if ok then return end
+			end
+			return kgThink()
+		end
+	end
+end
+"""
+_SMOKE_HOOK = """
+-- KuroLadder: Smoke of Deceit by rank: how many a game, when the first one comes, and for a called gank (kuro/support.lua)
+do
+	local okKS, KSup = pcall(require, GetScriptDirectory()..'/kuro/support')
+	if okKS and type(KSup) == 'table' and KSup.Smoke and X and type(X.ConsiderItemDesire) == "table" and X.ConsiderItemDesire["item_smoke_of_deceit"] then
+		local kuroSmoke = X.ConsiderItemDesire["item_smoke_of_deceit"]
+		X.ConsiderItemDesire["item_smoke_of_deceit"] = function(hItem)
+			local a, b, c, d = kuroSmoke(hItem)
+			local okU, r1, r2, r3, r4 = pcall(KSup.Smoke, GetBot(), a, b, c, d)
+			if okU and r1 ~= nil then return r1, r2, r3, r4 end
+			return a, b, c, d
+		end
+	end
+end
+
+"""
+_SUPBUY_HOOK = ("local okKuroSup, KuroSupM = pcall(require, GetScriptDirectory()..'/kuro/support')\n"
+                "local function KuroSmokeBuy() if okKuroSup and type(KuroSupM) == 'table' and KuroSupM.SmokeBuy then local ok, v = pcall(KuroSupM.SmokeBuy, GetBot()) if ok and v == false then return false end end return true end"
+                " -- KuroLadder: smokes by rank\n"
+                "local function KuroSupBuy() if okKuroSup and type(KuroSupM) == 'table' and KuroSupM.BuyThink then pcall(KuroSupM.BuyThink, GetBot()) end end"
+                " -- KuroLadder: the wards the base script never buys\n")
 _ROLE_HOOK = """
 -- KuroLadder: the person plays the role they queued as (Customize.KuroHumanRole). Open Hyper AI gives roles by seat
 -- (first seat = carry), so the bot holding that role swaps with the person's seat, and every bot then takes the hero
@@ -241,7 +306,14 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("item_purchase_generic.lua", "if J.GetPosition(bot) == 4 and DotaTime() > 300 and botWorth < 25000", "if J.GetPosition(bot) == 4 and DotaTime() > 300 and botWorth < 25000 and KuroBuy('sentry')", "replace"),
     ("item_purchase_generic.lua", "if J.GetPosition(bot) == 5 and botWorth < 25000", "if J.GetPosition(bot) == 5 and botWorth < 25000 and KuroBuy('obs')", "replace"),
     ("item_purchase_generic.lua", "and buyBootsStatus == true", "and buyBootsStatus == true and KuroBuy('dust')", "replace"),
+    ("item_purchase_generic.lua", "", _SUPBUY_HOOK, "prepend"),
     ("item_purchase_generic.lua", "", _BUY_HOOK, "prepend"),
+    # supports by rank (kuro/support.lua): stacking, smokes, and the other ward type for each support
+    ("mode_farm_generic.lua", None, _SUPPORT_HOOK),
+    ("mode_roam_generic.lua", None, _GANK_HOOK),
+    ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
+    ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
+    ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),
 ]
 
 
@@ -363,7 +435,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None, human_role=None, traits=None):
+                  skill=None, knobs=None, human_role=None, traits=None, seats=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -386,6 +458,17 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
         extra += "Customize.KuroSkill = {\n" + "".join("    [%s] = %d,\n" % (_lua_str(k), int(v)) for k, v in skill.items()) + "}\n"
     if traits:          # {"npc_dota_hero_x": {"aggr": 0..1, "greed": .., "aware": .., "team": ..}}: how each bot leans (kuro/skill.lua)
         extra += "Customize.KuroTraits = {\n" + "".join("    [%s] = { %s },\n" % (_lua_str(k), ", ".join("%s = %.2f" % (n, float(x)) for n, x in sorted(v.items()) if n in ("aggr", "greed", "aware", "team"))) for k, v in traits.items()) + "}\n"
+    if seats:           # {"radiant": {role 1..5: {"mmr": .., "aggr": .., ...}}, "dire": {...}}: rating and leanings by team and role.
+        # Read before the by-hero tables: a bot whose hero the person took plays another hero, but the same seat.
+        def seat(v):
+            parts = ["mmr = %d" % int(v["mmr"])] if v.get("mmr") is not None else []
+            parts += ["%s = %.2f" % (n, float(v[n])) for n in ("aggr", "greed", "aware", "team") if v.get(n) is not None]
+            return "{ " + ", ".join(parts) + " }"
+        extra += "Customize.KuroSeats = {\n"
+        for side in ("radiant", "dire"):
+            rows = seats.get(side) or {}
+            extra += "    %s = {\n" % side + "".join("        [%d] = %s,\n" % (int(r), seat(rows[r])) for r in sorted(rows, key=int) if 1 <= int(r) <= 5) + "    },\n"
+        extra += "}\n"
     if knobs:
         extra += "Customize.KuroKnobs = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), float(v)) for k, v in knobs.items()) + "}\n"
     sub(r"\nreturn Customize", "\n" + extra + "\nreturn Customize")

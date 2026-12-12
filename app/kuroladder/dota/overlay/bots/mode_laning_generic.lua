@@ -140,12 +140,39 @@ function GetFurthestEnemyAttackRange(enemyList)
 	return attackRange
 end
 
+-- KuroLadder: melee last hitting. Open Hyper AI decides a creep can be killed from its health, the hero's damage and
+-- the attacks already in the air, which is right for a hero that hits from where it stands. A melee hero has to
+-- walk first, and the creep keeps losing health to the wave for the whole walk: started on that rule it arrives
+-- after the creep is dead. So a melee hero works out how fast each creep is dying (the damage per second of the
+-- friendly creeps hitting it) and sets off when the walk plus the swing would land just as the creep can be
+-- killed, takes the one dying soonest, and waits beside it for the hit. A weaker player sets off later.
+-- (melee_line = 0 puts back the older rule: a fixed health margin and the stepping below.)
+local function KuroMeleeLine()
+	return kuroSkill ~= nil and botAttackRange <= 310 and Kuro.Knob("melee_line", 1) == 1
+end
+local function KuroDyingRate(creep)
+	local dps = 0
+	for _, c in pairs(nAllyCreeps or {}) do
+		if J.IsValid(c) and c:GetAttackTarget() == creep then
+			dps = dps + c:GetAttackDamage() / math.max(0.5, c:GetSecondsPerAttack())
+		end
+	end
+	if dps <= 0 then return 0 end
+	return creep:GetActualIncomingDamage(dps, DAMAGE_TYPE_PHYSICAL)
+end
+local function KuroMeleeLead()
+	-- seconds of slack on setting off: early at the top (arrive and wait), late at the bottom (arrive as it dies)
+	local late = Kuro.Knob("melee_late", 0.7) * (1 - kuroSkill)
+	return Kuro.Knob("melee_lead", 0.45) - late
+end
+
 function GetBestLastHitCreep(hCreepList)
 	local dmgDelta = attackDamage * 0.7
+	local line = KuroMeleeLine()
 	-- KuroLadder: a melee hero has to walk to the creep, so it starts earlier (it was arriving after the creep died)
 	if kuroSkill and botAttackRange <= 310 then dmgDelta = attackDamage * Kuro.Knob("melee_delta", 1.6) end
 
-	local moveToCreep = nil
+	local moveToCreep, soonest = nil, 1e9
 	for _, creep in pairs(hCreepList) do
 		if J.IsValid(creep) and J.CanBeAttacked(creep) and not creep.kuroSkipLH then
 			local nDelay = J.GetAttackProDelayTime(bot, creep)
@@ -153,9 +180,22 @@ function GetBestLastHitCreep(hCreepList)
 				-- KuroLadder: one roll per creep; a failed roll means this bot misses that last hit
 				if kuroSkill and creep.kuroRolledLH == nil then
 					creep.kuroRolledLH = true
-					if RandomFloat(0, 1) > Kuro.LastHitChance(kuroSkill) then creep.kuroSkipLH = true end
+					bot.kuroLHSeen = (bot.kuroLHSeen or 0) + 1                  -- for the trace line: chances it saw
+					if RandomFloat(0, 1) > Kuro.LastHitChance(kuroSkill) then
+						creep.kuroSkipLH = true
+						bot.kuroLHSkip = (bot.kuroLHSkip or 0) + 1
+					end
 				end
 				if not creep.kuroSkipLH then return creep, false end
+			elseif line then
+				local rate = KuroDyingRate(creep)
+				if rate > 0 then
+					local walk = math.max(0, GetUnitToUnitDistance(bot, creep) - botAttackRange - 30) / math.max(100, bot:GetCurrentMovementSpeed())
+					local untilKill = (creep:GetHealth() - creep:GetActualIncomingDamage(attackDamage, DAMAGE_TYPE_PHYSICAL)) / rate
+					if untilKill <= walk + bot:GetAttackPoint() + KuroMeleeLead() and untilKill < soonest then
+						moveToCreep, soonest = creep, untilKill
+					end
+				end
 			elseif J.WillKillTarget(creep, attackDamage + dmgDelta, DAMAGE_TYPE_PHYSICAL, nDelay) then
 				moveToCreep = creep
 			end
@@ -214,7 +254,7 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 		-- low enough to kill it has to already be standing next to it. So it walks up to the enemy creep that is
 		-- dying soonest and waits there for the kill, then drops back. A better player commits earlier (and so lands
 		-- more of them); a weak one steps in late. Not with low health, never under the enemy tower.
-		if kuroSkill and botAttackRange <= 310 and Kuro.Knob("step", 1) == 1
+		if kuroSkill and botAttackRange <= 310 and Kuro.Knob("step", 1) == 1 and not KuroMeleeLine()
 		and bot:GetHealth() > Kuro.Knob("step_hp", 0.45) * bot:GetMaxHealth()
 		and (J.GetPosition(bot) <= 3) then
 			local lo = Kuro.Knob("step_lo", 0.25)
@@ -256,6 +296,22 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 		-- KuroLadder: melee waits closer to the wave than the enemy's full attack range (still out of melee reach)
 		if kuroSkill and botAttackRange <= 310 then
 			nLongestAttackRange = math.max(250, math.min(nLongestAttackRange, Kuro.Knob("melee_stand_max", 430), nFurthestEnemyAttackRange * Kuro.Knob("melee_stand", 0.65)))
+			-- A melee core waits in its own creep line, a step from the enemy creeps, the way melee carries lane:
+			-- from there every last hit is a short step instead of a run. Closer the better and the bolder it is.
+			-- It drops back to the distance above when it is hurt, is being hit by a hero, or the wave is at the
+			-- enemy tower.
+			if KuroMeleeLine() and J.GetPosition(bot) <= 3 then
+				local hp = bot:GetHealth() / math.max(1, bot:GetMaxHealth())
+				local pressed = bot:WasRecentlyDamagedByAnyHero(2.0) and hp < Kuro.Knob("melee_line_press", 0.75)
+				local towers = bot:GetNearbyTowers(1100, true)
+				if hp > Kuro.Knob("step_hp", 0.45) and not pressed and (towers == nil or #towers == 0) then
+					local lo = Kuro.Knob("melee_line_lo", 260)
+					local stand = lo + (Kuro.Knob("melee_line_hi", 140) - lo) * kuroSkill
+					local okP, p = pcall(Kuro.Persona, bot)
+					if okP and type(p) == "table" and Kuro.Knob("persona", 1) == 1 then stand = stand + (0.5 - p.aggr) * Kuro.Knob("melee_line_aggr", 80) end
+					nLongestAttackRange = math.max(100, math.min(nLongestAttackRange, stand))
+				end
+			end
 		end
 
 		local target_loc = GetLaneFrontLocation(GetTeam(), botAssignedLane, -nLongestAttackRange)
