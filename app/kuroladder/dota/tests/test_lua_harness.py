@@ -2508,6 +2508,34 @@ def test_farm_loop_starts_by_position(rt):
     clean(rt, "farm start")
 
 
+def test_farm_loop_walks_less(rt):
+    """N1 (6000): 57-89% of the farm loop's time at 30:00 was walking or waiting. With no creeps where it stands, a
+    core now takes a camp that is nearer than the lane's wave even when its rhythm says the camp is not due (it used
+    to walk up to 3200 to the lane), and from minute 15 a better core (skill 0.55+) also takes a camp on their side
+    near its own half with no hero of theirs seen near it."""
+    def first(mmr, knobs=None, at=(300, -2000), due=False):
+        g = farm_game(rt, mmr=mmr, minute=16, knobs=knobs)
+        no_lane_creeps(g)
+        for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+            g.event("front", lane=lane, amount=0.3)
+        g.event("place", pid=0, x=at[0], y=at[1], seconds=999)
+        for pid in (1, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        g.bot(0).kuroCampDone = g.time - (100 if due else 1)
+        d, kind, tgt = farm_pick(g, 0)
+        return kind, (g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None)
+    # 400 from a camp, the mid wave 2300 away, camp not due: the camp now, the walk before
+    assert first(5400)[0] == "camp"
+    assert first(5400, {"kfarm_nearer": 0})[0] == "walk"
+    # their medium camp at (3500, -700) is 700 away, the nearest own one about 3000
+    assert first(6000, at=(3000, -1200), due=True) == ("camp", 14)
+    assert first(1500, at=(3000, -1200), due=True)[1] != 14
+    assert first(6000, {"kfarm_theirs": 0}, at=(3000, -1200), due=True)[1] != 14
+    clean(rt, "farm walks less")
+
+
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
     """The wave is fighting under the enemy tier-1 and the core's last camp was a moment ago. Before: an enemy
     tower within 1300 meant "no creeps", the lane still counted as the place to be, and the core stood at it. Now

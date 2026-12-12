@@ -25,8 +25,24 @@ local function ownCamps(bot)
 	return camps
 end
 
+-- Their jungle: from minute 15 a better core also takes the camps on their side that lie near its own half and
+-- that no hero of theirs has been seen near lately (real pos 1: 3-16% of creep kills from the enemy jungle from 15:00,
+-- rising with rank). N1 (6000): 57-89% of the farm loop's time at 30:00 was walking or waiting, with the own jungle
+-- shared by three cores.
+local function theirCampOk(bot, c)
+	if knob("kfarm_theirs", 1) ~= 1 or DotaTime() < 60 * knob("kfarm_theirs_from", 15) then return false end
+	if (bot.kuroS or 0) < knob("kfarm_theirs_skill", 0.55) then return false end
+	if GetUnitToLocationDistance(GetAncient(GetOpposingTeam()), c.location) < knob("kfarm_theirs_base", 5500) then return false end
+	local okI, seen = pcall(GetUnitList, UNIT_LIST_ENEMY_HEROES)
+	if okI and type(seen) == "table" then
+		for _, u in pairs(seen) do
+			if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() and GetUnitToLocationDistance(u, c.location) < knob("kfarm_theirs_clear", 2500) then return false end
+		end
+	end
+	return true
+end
 local function campOk(bot, c)
-	if c.team ~= bot:GetTeam() then return false end
+	if c.team ~= bot:GetTeam() and not theirCampOk(bot, c) then return false end
 	local lvl = bot:GetLevel()
 	if c.type == "ancient" and lvl < 12 then return false end
 	if c.type == "large" and lvl < 7 then return false end
@@ -111,7 +127,8 @@ end
 local function nearestCamp(bot, range)
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
-		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) then
+		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
+		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) and not gaveUp then
 			local d = GetUnitToLocationDistance(bot, c.location)
 			if d < bestD then best, bestD = i, d end
 		end
@@ -140,6 +157,7 @@ local function pick(bot)
 			campClaim[kc.idx] = { pid = bot:GetPlayerID(), at = t }
 			return { kind = "camp", idx = kc.idx, loc = camps[kc.idx].location }
 		end
+		if not inTime then bot.kuroCampSkip = { idx = kc.idx, at = t } end      -- out of time there: not that one again at once
 		bot.kuroCamp, bot.kuroCampDone = nil, t
 	end
 	local pos = bot.assignedRole or 1
@@ -159,11 +177,17 @@ local function pick(bot)
 		end
 		return { kind = "lane", creeps = creeps }
 	end
-	if due then
-		local near = nearestCamp(bot, knob("kfarm_near", 3000))
+	local lane, loc, d = safeLane(bot)
+	-- No creeps here: whatever is nearer, the camp or the lane's wave. (Before, a camp that was not "due" by the
+	-- seat's rhythm was passed for a walk of up to 3200 to a lane, and the wave was often gone when it got there.)
+	local nearMax = 0
+	if knob("kfarm_nearer", 1) == 1 and not due then
+		nearMax = math.min(knob("kfarm_near", 3000), (lane ~= nil and d >= knob("kfarm_at_lane", 800)) and d or 0)
+	end
+	if due or nearMax > 0 then
+		local near = nearestCamp(bot, due and knob("kfarm_near", 3000) or nearMax)
 		if near ~= nil then return startCamp(bot, near, t) end
 	end
-	local lane, loc, d = safeLane(bot)
 	-- Standing at a lane with no wave: a good player does not wait for the next one, it takes the camp beside the
 	-- lane now (whatever its usual rhythm) and is back for the wave. A weak one stands and waits.
 	if knob("kfarm_fix", 1) == 1 then
