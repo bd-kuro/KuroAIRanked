@@ -313,6 +313,8 @@ class OnlineLadder(Ladder):
             if not self.account().get("token"):
                 import re
                 name = re.sub(r"[^\w\- ]", "", str(name or "")).strip()[:16]
+                if len(name) < 2:
+                    raise ValueError("Type the name you want on the shared ladder first (2 letters or more).")
                 race = race if race in ("terran", "zerg", "protoss", "random") else "terran"
                 try:
                     r = self.net.call("/register", dict(name=name, race=race, league=league, region=p.get("region") or "NA"))

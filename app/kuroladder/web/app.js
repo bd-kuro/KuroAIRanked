@@ -961,7 +961,10 @@ function showOnboarding() {
     if ($("#oback")) $("#oback").onclick = async () => { try { await api("mode", { online: false }); } catch (e) { toast(e.message); } location.reload(); };
     $("#orace").onclick = (e) => { if (e.target.dataset.v) { race = e.target.dataset.v; draw(); } };
     $("#oregion").onclick = (e) => { if (e.target.dataset.v) { region = e.target.dataset.v; draw(); } };
-    $("#ogo").onclick = async () => { try { S.state = await api("onboard", { name: $("#oname").value || "Player", race, league, region }); S.race = race; $("#modal").classList.remove("show"); render(); } catch (e) { toast(e.message); } };
+    $("#ogo").onclick = async () => { const nm = $("#oname").value.trim();
+      // on the shared ladder the name is for good: never join under a default one because the box was left empty
+      if (shared && nm.replace(/[^\w\- ]/g, "").trim().length < 2) { toast("Type the name you want on the shared ladder first (2 letters or more)."); $("#oname").focus(); return; }
+      try { S.state = await api("onboard", { name: nm || "Player", race, league, region }); S.race = race; $("#modal").classList.remove("show"); render(); } catch (e) { toast(e.message); } };
   };
   $("#modal").classList.add("show"); draw();
 }

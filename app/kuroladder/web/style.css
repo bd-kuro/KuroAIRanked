@@ -339,3 +339,10 @@ tr.dropzone td { color: var(--mute); }
   .panel { overflow-x: auto; }
   .row { flex-wrap: wrap; }
 }
+
+/* a column of a grid may shrink below its widest line (a long map or player name): the line gives way, not the page.
+   With the friends bar open the page area is 248px narrower than the window, so the same holds at the default size. */
+.grid > * { min-width: 0; }
+.feed div.it { flex-wrap: wrap; row-gap: 2px; }          /* in a narrow column the map and time drop to a second line; names stay whole */
+table.steps td { white-space: normal; }
+.panel { max-width: 100%; }

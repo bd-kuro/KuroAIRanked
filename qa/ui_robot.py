@@ -388,6 +388,9 @@ def run(mode, quick=False):
                             break
                     pg.wait_for_timeout(700)
                     W.drain("first run with name %r" % t[:20], allow_api=".")
+                    if len(t.strip()) < 2:
+                        sh = a.get("state")["shared"]
+                        R.ok(not sh.get("registered"), "joining the shared ladder with the name box left as %r registered an account named %r (the name is for good)" % (t, sh.get("name")))
                     if not pg.evaluate("() => document.getElementById('modal').classList.contains('show') || document.getElementById('overlay').classList.contains('show')"):
                         break
                 st = a.get("state")
