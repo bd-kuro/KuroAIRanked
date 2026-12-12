@@ -207,7 +207,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("hero_selection.lua", None, _ROLE_HOOK),
     ("mode_roam_generic.lua", None, _DESIRE_HOOK % "roam"),
     ("mode_roshan_generic.lua", None, _DESIRE_HOOK % "roshan"),
-    ("mode_retreat_generic.lua", None, _DESIRE_HOOK % "retreat"),
+    ("mode_retreat_generic.lua", "\nreturn X", _DESIRE_HOOK % "retreat"),      # this file ends in "return X": the addition has to go before it
     ("mode_ward_generic.lua", None, _DESIRE_HOOK % "ward"),
     ("mode_team_roam_generic.lua", "X.GetDesire = GetDesire", _DESIRE_HOOK % "fight"),
     # a weaker player misses last hits: the timed last hit is skipped for a creep that fails its roll
