@@ -279,7 +279,9 @@ class Teams:
                 raise ValueError("Your seat on %s is %s. Change your role back on the Play page, or leave and rejoin." % (mine["name"], ["carry", "mid", "offlane", "soft support", "hard support"][m["seat"]]))
             fx = L.kv("fixtures") or []
             if fixture is not None:
-                f = fx[int(fixture)]
+                if not isinstance(fixture, int) or not 0 <= fixture < len(fx):
+                    raise ValueError("That match is not on this week's list.")
+                f = fx[fixture]
                 if f["done"]:
                     raise ValueError("That match has been played.")
                 opp, league = self.team(f["opp"]), f["tier"]

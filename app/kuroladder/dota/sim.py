@@ -227,7 +227,7 @@ class Sim:
             if b["skill"] > b["pot"]:
                 b["skill"] -= (b["skill"] - b["pot"]) * 0.05
             if 0 < b["last"] < ts - 3 * 86400 and b["skill"] > 0.85 * b["pot"]:      # rust
-                b["skill"] *= 0.996
+                b["skill"] = max(SKILL_MIN, b["skill"] * 0.996)
             if r.random() < 0.015:
                 b["trend"] = round(r.choice([0.0, 0.0, 0.0, r.uniform(1.0, 5.0), r.uniform(-4.0, -1.0)]), 2)
             if r.random() < 0.01:

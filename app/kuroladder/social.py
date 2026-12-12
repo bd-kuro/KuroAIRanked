@@ -66,6 +66,7 @@ class DB:
 
 
 KEEP = 400                    # messages kept per channel
+PARTY_AWAY = 3600             # a party found this long after it last did anything (the app was closed) has broken up
 MAX_PARTY = 4
 CONVO_FIRST = (20, 60)        # seconds after the app starts before the first conversation between bots
 CONVO_GAP = (180, 540)        # seconds of quiet between two conversations
@@ -97,6 +98,12 @@ class SocialBase:
         self._convo_fetch_at = 0.0
         self._convo_fetching = False
         self.party = [i for i in (self.kv("party") or []) if i in self.bots]
+        if self.party and time.time() - (self.kv("party_touch") or 0) > PARTY_AWAY:
+            # the app was closed for a while: nobody waits in a party that long. They went back to their own games.
+            for bid in list(self.party):
+                self.post("party", bid, self.bots[bid]["name"], self.rng.choice(self.PARTY["leave"]))
+                self._leave(bid)
+            self.db.commit()
         self.last = time.time()
         self.next_general = 0.0
 
@@ -185,7 +192,7 @@ class SocialBase:
                 self.post("w:%d" % b["id"], b["id"], b["name"], self._fmt(r.choice(self.WHISPER["open"]), b))  # a friend says something now and then
         # party members drift off after a long time with no game
         idle = now - (self.kv("party_touch") or now)
-        if self.party and idle > 3600 and r.random() < gap / 900.0:
+        if self.party and idle > 3600 and not self.in_match() and r.random() < gap / 900.0:       # never in the middle of your game
             bid = r.choice(self.party)
             self.post("party", bid, self.bots[bid]["name"], r.choice(self.PARTY["leave"]))
             self._leave(bid)
@@ -434,6 +441,14 @@ class SocialBase:
         if bid in self.party:
             self.party.remove(bid)
             self._save_party()
+            self.release(bid)
+
+    def release(self, bid):
+        """A bot left your party: the game's ladder may let it queue for its own games again."""
+
+    def in_match(self):
+        """True while you have a match found or running (the lineup is already set)."""
+        return False
 
     def invite(self, bid):
         bid = int(bid)
@@ -443,6 +458,8 @@ class SocialBase:
             raise ValueError("You can only invite friends.")
         if bid in self.party:
             return
+        if self.in_match():
+            raise ValueError("Your match is already set. Invite %s after this game." % b["name"])
         if len(self.party) >= self.MAX_PARTY:
             raise ValueError("Your party is full.")
         st, ch = self.state_of(bid), "w:%d" % bid

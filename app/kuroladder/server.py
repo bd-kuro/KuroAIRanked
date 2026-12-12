@@ -28,14 +28,18 @@ LAST_PING = time.time()
 STARTED = time.time()
 BRAND = "not tried"
 DOTA = None
+DOTA_LOCK = threading.Lock()      # making the Dota ladder or a chat store: one at a time
 
 
 def dota():
-    """The Dota 2 ladder, made on first use (its own save file, dota.db)."""
+    """The Dota 2 ladder, made on first use (its own save file, dota.db). Only ever one: two pages asking at the
+    same moment must not each start a ladder on the same save."""
     global DOTA
     if DOTA is None:
-        from .dota.ladder import DotaLadder
-        DOTA = DotaLadder()
+        with DOTA_LOCK:
+            if DOTA is None:
+                from .dota.ladder import DotaLadder
+                DOTA = DotaLadder()
     return DOTA
 
 
@@ -71,6 +75,59 @@ def dev_call(path, body):
         raise ValueError("Could not reach the shared ladder: %s" % str(e)[:120])
 
 
+# ---------------------------------------------------------------------- what a request may carry
+# Everything the window sends is checked here once, so a wrong or broken value is refused in plain words
+# (a 400 the page shows as a toast) and never reaches the ladder code as the wrong type.
+MAX_NUM = 2 ** 53
+INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture")
+TEXT_FIELDS = ("name", "league", "race", "region", "matchup", "build", "mode", "which", "code", "where", "mime", "data", "kind",
+               "start", "what", "channel", "text", "q", "medal", "around")
+
+
+def num(v, default=0):
+    """A whole number from a request (an id, a page). Missing or empty gives the default."""
+    if v is None or v == "":
+        return default
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ValueError("That is not a number.")
+    try:
+        n = int(v.strip()) if isinstance(v, str) else int(v)
+    except (ValueError, OverflowError):
+        raise ValueError("That is not a number.")
+    if abs(n) > MAX_NUM:
+        raise ValueError("That number is too big.")
+    return n
+
+
+def clean(fields, route=""):
+    """Check a request's fields in place: numbers are whole numbers, text is text."""
+    if not isinstance(fields, dict):
+        return {}
+    for k in INT_FIELDS:
+        if k == "id" and route == "title":             # a title's id is its name (text), not a number
+            if fields.get(k) is not None and not isinstance(fields[k], str):
+                raise ValueError("That is not text.")
+            continue
+        if k in fields:
+            fields[k] = num(fields[k], None)
+    for k in TEXT_FIELDS:
+        v = fields.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            fields[k] = str(v)
+        elif v is not None and not isinstance(v, str):
+            raise ValueError("That is not text.")
+    return fields
+
+
+def channel_ok(ch):
+    """general, party, or a whisper thread w:<player id>."""
+    if ch in (None, "", "general", "party"):
+        return ch or None
+    if isinstance(ch, str) and ch.startswith("w:") and ch[2:].isdigit() and len(ch) < 14:
+        return ch
+    raise ValueError("Unknown channel.")
+
+
 SC2_SOCIAL = {}
 
 
@@ -78,12 +135,14 @@ def sc2_social():
     """Chat and bot friends for the StarCraft II ladder that is open right now (private and shared keep separate files)."""
     L = LADDER
     if id(L) not in SC2_SOCIAL:
-        from .social_sc2 import Sc2Social
-        SC2_SOCIAL.clear()
-        s = Sc2Social(L, bool(getattr(L, "online", False)))
-        L.on_ranked_result = s.result
-        SC2_SOCIAL[id(L)] = s
-    return SC2_SOCIAL[id(L)]
+        with DOTA_LOCK:                                  # (one at a time, like the Dota ladder below)
+            if id(L) not in SC2_SOCIAL:
+                from .social_sc2 import Sc2Social
+                s = Sc2Social(L, bool(getattr(L, "online", False)))
+                L.on_ranked_result = s.result
+                SC2_SOCIAL.clear()
+                SC2_SOCIAL[id(L)] = s
+    return SC2_SOCIAL.get(id(L)) or sc2_social()
 
 
 def log(*a):
@@ -165,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             LAST_PING = time.time()
             try:
-                return self.send_json(self.api_get(path[5:], q))
+                return self.send_json(self.api_get(path[5:], clean(q)))
             except ValueError as e:
                 return self.send_json(dict(error=str(e)), 400)
             except Exception as e:
@@ -202,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         path = urllib.parse.urlparse(self.path).path
         try:
-            out = self.api_post(path[5:] if path.startswith("/api/") else path, body)
+            route = path[5:] if path.startswith("/api/") else path
+            out = self.api_post(route, clean(body, route))
             update_presence()
             return self.send_json(out)
         except ValueError as e:
@@ -232,10 +292,10 @@ class Handler(BaseHTTPRequestHandler):
                 return dict(current=L.current_view())
         if name == "ladder":
             L.tick()
-            return L.ladder_view(league=q.get("league", ""), q=q.get("q", ""), page=int(q.get("page", 0)),
+            return L.ladder_view(league=q.get("league", ""), q=q.get("q", ""), page=max(0, q.get("page") or 0),
                                  around=q.get("around") == "1", region=q.get("region", ""))
         if name == "profile":
-            out = L.profile_view(int(q.get("id", 0)), page=int(q.get("page", 0)))
+            out = L.profile_view(q.get("id") or 0, page=max(0, q.get("page") or 0))
             if not out:
                 raise ValueError("Player not found.")
             if out.get("is_player"):
@@ -249,11 +309,11 @@ class Handler(BaseHTTPRequestHandler):
                 L.living.mark_read()
             return out
         if name == "news":
-            return dict(items=L.living.news(int(q.get("limit", 40))))
+            return dict(items=L.living.news(min(200, max(1, q.get("limit") or 40))))
         if name == "matches":
-            return L.matches(limit=int(q.get("limit", 30)), offset=int(q.get("offset", 0)), kind=q.get("kind", ""))
+            return L.matches(limit=min(500, max(1, q.get("limit") or 30)), offset=max(0, q.get("offset") or 0), kind=q.get("kind", ""))
         if name == "match":
-            out = L.match(int(q.get("id", 0)))
+            out = L.match(q.get("id") or 0)
             if not out:
                 raise ValueError("Match not found.")
             return out
@@ -264,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "learn_me":
             return L.learn_view()
         if name == "build_check":
-            m = L.match(int(q.get("id", 0)))
+            m = L.match(q.get("id") or 0)
             if not m:
                 raise ValueError("Match not found.")
             out = L.learn_check(m["score"], q.get("build", ""))
@@ -274,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "events":
             return L.events_view()
         if name == "event":
-            out = L.event_view(int(q.get("id", 0)))
+            out = L.event_view(q.get("id") or 0)
             if not out:
                 raise ValueError("Tournament not found.")
             return out
@@ -296,27 +356,27 @@ class Handler(BaseHTTPRequestHandler):
                 D.poll()
                 return D.view()
         if name == "dota_match":
-            out = dota().match(int(q.get("id", 0)))
+            out = dota().match(q.get("id") or 0)
             if not out:
                 raise ValueError("Match not found.")
             return out
         if name == "dota_matches":
-            return dict(matches=dota().matches(int(q.get("limit", 50))))
+            return dict(matches=dota().matches(min(500, max(1, q.get("limit") or 50))))
         if name == "dota_ladder":
-            return dota().ladder_view(int(q.get("page", 0) or 0), medal=q.get("medal") or None, q=q.get("q") or None, region=q.get("region") or None)
+            return dota().ladder_view(max(-1, q.get("page") or 0), medal=q.get("medal") or None, q=q.get("q") or None, region=q.get("region") or None)
         if name == "dota_bot":
-            out = dota().bot_view(int(q.get("id", 0)))
+            out = dota().bot_view(q.get("id") or 0)
             if not out:
                 raise ValueError("Player not found.")
             return out
         if name == "dota_stats":
             return dota().stats_view()
         if name == "dota_social":
-            return dota().social_view(q.get("channel") or None, int(q.get("after", 0) or 0))
+            return dota().social_view(channel_ok(q.get("channel")), max(0, q.get("after") or 0))
         if name == "dota_cup":
             return dota().cups.view()
         if name == "dota_teams":
-            out = dota().teams.view(int(q["id"]) if q.get("id") else None)
+            out = dota().teams.view(q["id"] if q.get("id") else None)
             if out is None:
                 raise ValueError("Team not found.")
             return out
@@ -329,8 +389,8 @@ class Handler(BaseHTTPRequestHandler):
             return Orgs(L).view()
         if name == "sc2_social":
             if q.get("bot"):
-                return sc2_social().bot_state(int(q["bot"]))
-            return sc2_social().view(q.get("channel") or None, int(q.get("after", 0) or 0))
+                return sc2_social().bot_state(q["bot"])
+            return sc2_social().view(channel_ok(q.get("channel")), max(0, q.get("after") or 0))
         if name == "meta":
             return dict(regions=REGION_NAMES, leagues=LEAGUE_NAMES, maps=[dict(key=m, name=MAP_NAMES[m]) for m in MAPS], styles=STYLE_NAMES,
                         version=VERSION)
@@ -341,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
         if name.startswith("dota") and not dev_cfg().get("dota"):
             raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "dev_void":
-            out = dev_call("/admin/void", dict(id=int(b.get("id") or 0)))
+            out = dev_call("/admin/void", dict(id=b.get("id") or 0))
             if not out.get("ok"):
                 raise ValueError(out.get("error") or "Nothing was changed.")
             return out
@@ -359,7 +419,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "queue":
             if DOTA and DOTA.current and DOTA.current["phase"] in ("launching", "playing"):
                 raise ValueError("Finish your Dota 2 game first.")
-            return dict(current=L.find_match(b.get("mode", "ranked"), b.get("race"), b.get("opts") or {}))
+            return dict(current=L.find_match(b.get("mode") or "ranked", b.get("race"), b.get("opts") if isinstance(b.get("opts"), dict) else {}))
         if name == "launch":
             return dict(current=L.launch())
         if name == "cancel":
@@ -369,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "close_sc2":
             return dict(current=L.close_sc2())
         if name == "show_replay":
-            return dict(ok=L.show_replay(int(b.get("id", 0))))
+            return dict(ok=L.show_replay(b.get("id") or 0))
         if name == "open_folder":
             which = {"replays": os.path.join(data_dir(), "replays"), "logs": os.path.join(data_dir(), "logs"),
                      "data": data_dir()}.get(b.get("which"), data_dir())
@@ -394,9 +454,15 @@ class Handler(BaseHTTPRequestHandler):
         if name == "friend_add":
             return L.add_friend(b.get("name"), b.get("league", "unsure"))
         if name == "friend_remove":
-            return L.remove_friend(int(b.get("id", 0)))
+            return L.remove_friend(b.get("id") or 0)
         if name == "friend_mmr":
-            return L.set_friend_mmr(int(b.get("id", 0)), b.get("mmr"))
+            try:
+                mmr = float(b.get("mmr"))
+                if mmr != mmr:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("Type an MMR, like 3200.")
+            return L.set_friend_mmr(b.get("id") or 0, mmr)
         if name == "friend_scan":
             return L.scan_friend_replays(force=True)
         if name == "shortcut":
@@ -430,9 +496,9 @@ class Handler(BaseHTTPRequestHandler):
             T = dota().teams
             what = b.get("what")
             if what == "join":
-                return T.join(int(b.get("id")))
+                return T.join(b.get("id") or 0)
             if what == "decline":
-                return T.decline(int(b.get("id")))
+                return T.decline(b.get("id") or 0)
             if what == "leave":
                 T.leave()
                 return T.view()
@@ -460,11 +526,11 @@ class Handler(BaseHTTPRequestHandler):
                 return O.leave()
             raise ValueError("Unknown action.")
         if name == "sc2_social":
-            return sc2_social().do(b.get("what"), channel=b.get("channel"), text=b.get("text"), id=b.get("id"))
+            return sc2_social().do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
         if name == "dota_social":
-            return dota().social_do(b.get("what"), channel=b.get("channel"), text=b.get("text"), id=b.get("id"))
+            return dota().social_do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
         if name == "dota_role":
-            return dota().set_role(b.get("role"))
+            return dota().set_role(b.get("role") or 0)
         if name == "dota_find":
             c = L.current
             if c and c["phase"] in ("found", "launching", "playing"):
@@ -477,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "dota_void":
             if not dev_cfg().get("admin_key"):
                 raise ValueError("Dev tools are not turned on in this copy.")
-            return dota().void_match(int(b.get("id") or 0))
+            return dota().void_match(b.get("id") or 0)
         if name == "dota_cancel":
             dota().cancel(force=bool(b.get("force")) and bool(dev_cfg().get("admin_key")))
             return dota().view()
@@ -618,6 +684,43 @@ def already_running():
     return None
 
 
+def starting_file():
+    return os.path.join(data_dir(), "app.starting")
+
+
+def other_copy_starting(limit=120):
+    """Another copy began starting a moment ago and has no address yet (after days away, working out what the ladder
+    did takes a while, and a second double-click is easy). Wait for it and return its URL, so two copies never run a
+    ladder on the same save. Returns None to go ahead: no such copy, it died, or anything here went wrong."""
+    try:
+        with open(starting_file(), "r") as f:
+            pid, ts = f.read().split()
+        pid, ts = int(pid), float(ts)
+        if pid == os.getpid() or not 0 <= time.time() - ts < limit or not winutil.pid_alive(pid):
+            return None
+        for _ in range(limit * 4):
+            url = already_running()
+            if url:
+                return url
+            if not winutil.pid_alive(pid):
+                return None
+            time.sleep(0.25)
+    except Exception:
+        pass
+    return None
+
+
+def mark_starting(on=True):
+    try:
+        if on:
+            with open(starting_file(), "w") as f:
+                f.write("%d %f" % (os.getpid(), time.time()))
+        elif os.path.exists(starting_file()):
+            os.remove(starting_file())
+    except Exception:
+        pass
+
+
 def free_port(preferred=47815):
     for port in [preferred] + list(range(preferred + 1, preferred + 30)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -646,10 +749,15 @@ def main(open_window=True, port=None):
     if url and not restarted and retire_old_copy(url):
         url = None
         log("an older copy was still running; it was stopped so the new code loads")
+    if not url and not restarted:
+        url = other_copy_starting()
+        if url:
+            log("another copy was already starting; using it")
     if url:
         if open_window:
             winutil.open_app_window(url, profile)
         return 0
+    mark_starting()
     # our own identity on the Windows taskbar instead of "Python"
     try:
         if sys.platform == "win32":
@@ -681,6 +789,7 @@ def main(open_window=True, port=None):
     httpd.daemon_threads = True
     with open(port_file(), "w") as f:
         f.write(str(port))
+    mark_starting(False)
     threading.Thread(target=background, daemon=True, name="kl-bg").start()
 
     def updates():

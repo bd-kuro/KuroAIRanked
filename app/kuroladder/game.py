@@ -219,7 +219,18 @@ class Ladder:
         s = self.settings()
         for k, v in (patch or {}).items():
             if k in DEFAULT_SETTINGS:
-                s[k] = type(DEFAULT_SETTINGS[k])(v) if not isinstance(DEFAULT_SETTINGS[k], str) else str(v).strip()
+                d = DEFAULT_SETTINGS[k]
+                if isinstance(d, str):
+                    if not isinstance(v, (str, int, float)) or isinstance(v, bool):
+                        raise ValueError("That setting is not text.")
+                    s[k] = str(v).strip()[:1000]
+                elif isinstance(d, bool):
+                    s[k] = bool(v) and v not in ("false", "0", "off", "no")
+                else:
+                    try:
+                        s[k] = type(d)(v)
+                    except (TypeError, ValueError, OverflowError):
+                        raise ValueError("That setting is not a number.")
         if "display_mode" in (patch or {}):
             s["fullscreen"] = s["display_mode"] != "windowed"
         self.store.set("settings", s)
@@ -366,7 +377,7 @@ class Ladder:
             n = self.sim.advance(now, on_month=self.on_month)
             self.refresh_lines()
             cur = season_bounds(now)[0]
-            if self.store.get("season") != cur:
+            if (self.store.get("season") or "") < cur:          # never for a clock that was set back into an earlier month
                 self.on_month(self.store.get("season"), cur, now)
             return n
 
@@ -758,7 +769,7 @@ class Ladder:
             p = self.player()
             if not p.get("onboarded"):
                 raise ValueError("Set up your profile first.")
-            opts = opts or {}
+            opts = {k: v for k, v in (opts if isinstance(opts, dict) else {}).items() if isinstance(v, (str, int, float)) and not isinstance(v, bool)}
             race = race if race in RACE_KEYS else p["race"]
             if race != p["race"]:
                 # the race you queue as is the rating the game counts for: it becomes your active race
@@ -791,7 +802,11 @@ class Ladder:
                 fresh = [x for x in maps if x not in used]
                 maps = fresh or maps
             elif mode == "unranked":
-                want = int(clamp(float(opts.get("mmr") or p["mmr"]), 1200, 6500))
+                try:
+                    want = float(opts.get("mmr") or p["mmr"])
+                    want = int(clamp(want if want == want else p["mmr"], 1200, 6500))
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("Type an MMR, like 3200.")
                 everyone = self.bot_pool()
                 pool = sorted(everyone, key=lambda x: abs(x["mmr"] - want))[:25]
                 if opts.get("race") in ("terran", "zerg", "protoss"):
@@ -801,7 +816,10 @@ class Ladder:
                              if x["style"] == opts["style"] and (not opts.get("race") or x["race"] == opts.get("race"))][:10]
                     pool = pool2 or pool
                 if opts.get("bot_id"):
-                    b = self.sim.bots.get(int(opts["bot_id"]))
+                    try:
+                        b = self.sim.bots.get(int(opts["bot_id"]))
+                    except (TypeError, ValueError, OverflowError):
+                        b = None
                     if not b:
                         raise ValueError("That player is no longer on the ladder.")
                 else:
@@ -1123,6 +1141,8 @@ class Ladder:
                     replay = new
                 except Exception:
                     pass
+            if counted and mode == "ranked":
+                self.refresh_lines(force=True)       # the top of the ladder just moved: who is Grandmaster is worked out again now, not within the hour
             rank_after = self.sim.rank_of(p["mmr"]) if p.get("ranked") else None
             gm = bool(rank_after and is_gm(rank_after))
             score["rating"] = dict(before=round(before), after=round(p["mmr"]), delta=round(delta, 1), placement=bool(placement),
@@ -1695,7 +1715,10 @@ class Ladder:
 
     def set_friend_mmr(self, fid, mmr):
         with self.lock:
-            mmr = float(clamp(float(mmr), 800, 7500))
+            try:
+                mmr = float(clamp(float(mmr), 800, 7500))
+            except (TypeError, ValueError):
+                raise ValueError("Type an MMR, like 3200.")
             self.store.run("UPDATE friends SET rating=? WHERE id=?", (mmr, int(fid)))
             return self.friends_view()
 

@@ -133,7 +133,7 @@ class DotaLadder:
         threading.Thread(target=self._check_reader, daemon=True).start()
         if self.kv("world_start") is None and not os.environ.get("KL_NO_WORLD"):
             threading.Thread(target=self._fetch_world_start, daemon=True).start()
-        self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
+        self._ticker = threading.Thread(target=self._tick_loop, daemon=True, name="kl-dota-clock")
         self._ticker.start()
 
     def _tick_loop(self):
@@ -199,17 +199,22 @@ class DotaLadder:
         if have is None:
             self.set_kv("season_key", key)
             self.set_kv("season_no", int(self.kv("season_no") or 0))
-        elif have != key:
-            no = int(self.kv("season_no") or 0) + 1
-            pull = 1.0 if hard_act(no) else SOFT_PULL
-            for b in self.sim.bots.values():
-                b["mmr"] = round(b["mmr"] + (dsim.START_MMR - b["mmr"]) * pull, 1)
-                self.sim.dirty.add(b["id"])
+        elif key > have:
+            # one act for every month that went by (the app may have been closed for more than one); a clock that
+            # was set back into an earlier month changes nothing
+            (y0, m0), (y1, m1) = [[int(x) for x in k.split("-")] for k in (have, key)]
+            no = int(self.kv("season_no") or 0)
+            for _ in range(min(36, (y1 - y0) * 12 + (m1 - m0))):
+                no += 1
+                pull = 1.0 if hard_act(no) else SOFT_PULL
+                for b in self.sim.bots.values():
+                    b["mmr"] = round(b["mmr"] + (dsim.START_MMR - b["mmr"]) * pull, 1)
+                    self.sim.dirty.add(b["id"])
+                p = self.player()
+                if p and not p.get("placements_left"):
+                    p["mmr"] = round(p["mmr"] + (dsim.START_MMR - p["mmr"]) * pull, 1)
+                    self.set_kv("player", p)
             self.sim._rank = None
-            p = self.player()
-            if p and not p.get("placements_left"):
-                p["mmr"] = round(p["mmr"] + (dsim.START_MMR - p["mmr"]) * pull, 1)
-                self.set_kv("player", p)
             self.set_kv("season_key", key)
             self.set_kv("season_no", no)
             self.sim.save()
@@ -276,7 +281,7 @@ class DotaLadder:
 
     # ------------------------------------------------------------------ profile
     def onboard(self, name, start):
-        if start not in START:
+        if not isinstance(start, str) or start not in START:
             raise ValueError("Pick how much Dota you have played.")
         name = (str(name or "").strip() or "Player")[:24]
         p = self.player() or {}
@@ -289,7 +294,6 @@ class DotaLadder:
         p = self.player()
         if not p:
             raise ValueError("Set up your Dota profile first.")
-        role = int(role)
         if role not in ROLES:
             raise ValueError("Unknown role.")
         p["role"] = role
@@ -333,6 +337,7 @@ class DotaLadder:
                 raise ValueError("You're in a cup. Play your cup game from the Tournaments page, or leave the cup.")
             party = [self.sim.bots[i] for i in (fixed["team"] if fixed else self.social.hold()) if i in self.sim.bots]
             foes = [self.sim.bots[i] for i in fixed["enemy"] if i in self.sim.bots] if fixed else []
+            in_party = set(self.social.hold())
             mmr = (p["mmr"] + sum(b["mmr"] for b in party)) / (1 + len(party))          # a party is matched on its average
             used, heroes = {b["id"] for b in party + foes}, set()
             team, enemy = [], []
@@ -355,7 +360,7 @@ class DotaLadder:
                 hero = rng.choice(pool)
                 heroes.add(hero)
                 side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=hero,
-                                 habit=b["habit"], skill=round(self.sim.play_skill(b))))
+                                 habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party))
             for role in sorted(ROLES):
                 if role != p.get("role", 2):
                     pick(role, team)
@@ -569,7 +574,7 @@ class DotaLadder:
     def _side_view(self, side):
         return [dict(id=b["id"], name=b["name"], medal=medal_label(b["mmr"]) if b.get("ranked", True) else "Uncalibrated",
                      medal_key=medal_of(b["mmr"])[0] if b.get("ranked", True) else "uncalibrated", role=b["role"],
-                     role_name=ROLES[b["role"]], hero=b["hero"], hero_name=hero_name(b["hero"]), habit=b["habit"]) for b in side]
+                     role_name=ROLES[b["role"]], hero=b["hero"], hero_name=hero_name(b["hero"]), habit=b["habit"], party=bool(b.get("party"))) for b in side]
 
     def current_view(self):
         c = self.current
@@ -613,7 +618,8 @@ class DotaLadder:
                     replay=res.get("replay"), medal_after=medal_label(r["mmr_after"]), cup=lineup.get("cup"), tmatch=lineup.get("tmatch"))
 
     def view(self):
-        return dict(social=dict(unread=self.social.unread(), party=len(self.social.party)), profile=self.profile_view(), dota=self.dota_status(), current=self.current_view(), recent=self.matches(10),
+        return dict(social=dict(unread=self.social.unread(), party=len(self.social.party), max_party=self.social.MAX_PARTY,
+                                party_names=[self.sim.bots[i]["name"] for i in self.social.party if i in self.sim.bots]), profile=self.profile_view(), dota=self.dota_status(), current=self.current_view(), recent=self.matches(10),
                     roles=ROLES, start_options=[["new", "Brand new to Dota"], ["some", "Played a little"], ["experienced", "Played a lot"]])
 
     # ------------------------------------------------------------------ the ladder pages

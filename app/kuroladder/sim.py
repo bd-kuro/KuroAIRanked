@@ -358,8 +358,16 @@ class Sim:
             self.store.set("sim_time", now)
             return 0
         if now - last > MAX_CATCHUP_DAYS * 86400:
+            away_from = last
             last = now - MAX_CATCHUP_DAYS * 86400
             self.live, self.busy, self.sessions, self.ready = [], set(), {}, {}
+            # the months that are not played out still went by: one act for each of them
+            k, upto, n = season_bounds(away_from)[0], season_bounds(last)[0], 0
+            while on_month and k < upto and n < 36:
+                y, m = int(k[:4]), int(k[5:])
+                nk = "%04d-%02d" % ((y + 1, 1) if m == 12 else (y, m + 1))
+                on_month(k, nk, last)
+                k, n = nk, n + 1
         if now - last < STEP:
             return 0
         games = 0

@@ -313,6 +313,8 @@ class OnlineLadder(Ladder):
             if not self.account().get("token"):
                 import re
                 name = re.sub(r"[^\w\- ]", "", str(name or "")).strip()[:16]
+                if len(name) < 2:
+                    raise ValueError("Type the name you want on the shared ladder first (2 letters or more).")
                 race = race if race in ("terran", "zerg", "protoss", "random") else "terran"
                 try:
                     r = self.net.call("/register", dict(name=name, race=race, league=league, region=p.get("region") or "NA"))
@@ -659,7 +661,8 @@ class OnlineLadder(Ladder):
         return super().roll_race(b)
 
     def find_match(self, mode="ranked", race=None, opts=None):
-        if opts and opts.get("bot_id") and int(opts["bot_id"]) < 0:
+        opts = opts if isinstance(opts, dict) else {}
+        if isinstance(opts.get("bot_id"), (int, float)) and opts["bot_id"] < 0:
             raise ValueError("That is a real player. Ranked games against friends are coming to the shared ladder.")
         self.queued = None
         self._test_pick = mode == "test"

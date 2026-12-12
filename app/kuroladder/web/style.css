@@ -329,3 +329,20 @@ tr.dropzone td { color: var(--mute); }
 .dbracket .bt.won { color: var(--text); background: #ffffff08; }
 .dbracket .bt.mine.won { color: var(--red2); }
 .dbracket .bt.lost { opacity: .45; }
+
+/* narrow windows: long text in a table wraps instead of pushing its buttons off the side, and wide tables scroll inside their panel */
+@media (max-width: 1000px) {
+  .page { padding: 22px 18px 50px; }
+  td { white-space: normal; padding-left: 7px; padding-right: 7px; }
+  td.num, td:first-child { white-space: nowrap; }
+  td .btn { padding: 6px 10px; font-size: 13px; margin: 2px 0; }
+  .panel { overflow-x: auto; }
+  .row { flex-wrap: wrap; }
+}
+
+/* a column of a grid may shrink below its widest line (a long map or player name): the line gives way, not the page.
+   With the friends bar open the page area is 248px narrower than the window, so the same holds at the default size. */
+.grid > * { min-width: 0; }
+.feed div.it { flex-wrap: wrap; row-gap: 2px; }          /* in a narrow column the map and time drop to a second line; names stay whole */
+table.steps td { white-space: normal; }
+.panel { max-width: 100%; }
