@@ -962,6 +962,78 @@ def test_the_ancient_once_three_are_dead(rt):
     clean(rt, "end target")
 
 
+def test_high_rank_teams_take_buildings_together(rt):
+    """J3 (6000, script 1.2): the five scattered over three lanes, because each bot pushes the lane of its own last
+    push (bot.laneToPush). Real building damage by one or two heroes away from the team at 20-30 is 64% at Herald and
+    27% at Immortal. Now with a pick (or the Aegis), in a minute the team's roll says "together" (20% of minutes at
+    the bottom, 95% at the top), every bot answers the team's lane; the other minutes, and a lead on the scoreboard
+    alone, stay as before. Also: the base towers only once a T3 is down
+    and the Ancient only once both base towers are (M1: 'end: ancient' with every T3 and T4 standing); and after the
+    late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
+    def setup(mmr, minute, pick=True):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
+              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0}
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
+        g.set_time(minute * 60)
+        g.event("kills", pid=1, n=12)                       # ahead on the scoreboard
+        if pick:
+            g.event("dead_for", pid=9, seconds=40)          # and one of theirs dead
+        quiet(g, 0)
+        for pid, lane in zip(range(5), (1, 2, 3, 1, 3)):
+            g.bot(pid).laneToPush = lane
+        return g
+    def together(mmr):
+        n = 0
+        for minute in range(20, 30):
+            g = setup(mmr, minute)
+            lane = g.S(R).TeamLane(g.with_bot(0))
+            if all(g.desire(pid, PUSH[lane], 0.3) >= 0.76 for pid in range(5)):
+                n += 1
+        return n
+    top, bottom = together(6000), together(600)
+    assert top >= 8 and bottom <= 4, (top, bottom)
+    g = setup(600, 24)
+    with_own = [g.desire(pid, PUSH[g.bot(pid).laneToPush], 0.3) for pid in range(5)]
+    assert sum(1 for v in with_own if v >= 0.76) >= 1
+    # ahead on the scoreboard with nobody of theirs dead: each keeps its own lane, also at the top
+    g = setup(6000, 24, pick=False)
+    lanes = [g.bot(pid).laneToPush for pid in range(5)]
+    assert all(g.desire(pid, PUSH[lanes[pid]], 0.3) >= 0.76 for pid in range(5))
+    # the end target follows the game's rules
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
+    g.set_time(34 * 60)
+    anc = g.W.ancient[D]._loc
+    g.event("place", pid=0, x=anc.x - 1500, y=anc.y - 1500, seconds=999)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    assert g.S(R).EndTarget(g.with_bot(0)) is None                     # all three T3s up: nothing in the base to hit
+    g.event("tower", team=D, id=5, gone=True)                          # their mid tier-3
+    quiet(g, 0)
+    u = g.S(R).EndTarget(g.with_bot(0))
+    assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
+    g.event("tower", team=D, id=9, gone=True)
+    quiet(g, 0)
+    assert rt.same(g.S(R).EndTarget(g.with_bot(0)), g.W.towers[D][10])  # one base tower up: not the Ancient yet
+    g.event("tower", team=D, id=10, gone=True)
+    quiet(g, 0)
+    assert rt.same(g.S(R).EndTarget(g.with_bot(0)), g.W.ancient[D])
+    # very late: level goes up, outnumbered does not
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(1500),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
+    g.set_time(50 * 60)
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_MID, 0.25)[:2]
+    assert ok and why == "late"
+    g.event("dead_for", pid=2, seconds=60)
+    g.W.time = g.W.time + 2
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_MID, 0.25)[:2]
+    assert not ok and why != "late", why
+    clean(rt, "together, end rules, late")
+
+
 def test_the_ancient_through_the_installed_push_think(jit):
     g = jit.game(seed=3, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), no_selection=True,
                  knobs={"form_spread": 0, "tilt": 0, "calls": 0})

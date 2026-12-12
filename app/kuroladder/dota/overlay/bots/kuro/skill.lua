@@ -447,10 +447,13 @@ function M.MayGoUp(bot, lane, s)
 			latched = false
 		end
 	end
-	if st.outUntil ~= nil and t < st.outUntil and t / 60 <= late + knob("late_all", 14) then
+	-- (the lockout used to end at the late minute, so after it a team told "out: outnumbered" was let back in the same
+	-- second, every second: M1 48:02-48:05. Now it holds then too, and "late" does not send an outnumbered team up.)
+	local lockLate = knob("hg_late_lock", 1) == 1
+	if st.outUntil ~= nil and t < st.outUntil and (lockLate or t / 60 <= late + knob("late_all", 14)) then
 		why = "just left"
 	elseif M.TeamHasAegis(bot) then ok, why = true, "aegis"
-	elseif t / 60 > late + knob("late_all", 14) then ok, why = true, "late"
+	elseif t / 60 > late + knob("late_all", 14) and not (lockLate and aliveCount(team) < aliveCount(GetOpposingTeam())) then ok, why = true, "late"
 	else
 		local open = anyRaxOpen()
 		local need = open and knob("hg_need_open", 1) or knob("hg_need", 2)
@@ -661,15 +664,22 @@ function M.EndTarget(bot)
 	if not standing(anc) or GetUnitToUnitDistance(bot, anc) > knob("end_range", 3600) then return nil end
 	if missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
 	if aliveCount(bot:GetTeam()) < 2 then return nil end
-	local best, bestD = nil, 1e9
+	-- The game's own rules, which every player knows: the base towers can be hit once a tier-3 tower of theirs is
+	-- down, the Ancient once both base towers are. (M1 37:47: "end: ancient" with every T3 and T4 standing; the
+	-- engine's IsInvulnerable is not to be trusted for this, so it is only an extra check.)
+	local best, bestD, t4up = nil, 1e9, 0
+	local open = knob("end_rules", 1) ~= 1 or t3Down()
 	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
 		local tw = id ~= nil and GetTower(GetOpposingTeam(), id) or nil
-		if standing(tw) and not tw:IsInvulnerable() then
-			local dd = GetUnitToUnitDistance(bot, tw)
-			if dd < bestD then best, bestD = tw, dd end
+		if standing(tw) then
+			t4up = t4up + 1
+			if open and not tw:IsInvulnerable() then
+				local dd = GetUnitToUnitDistance(bot, tw)
+				if dd < bestD then best, bestD = tw, dd end
+			end
 		end
 	end
-	if best == nil and not anc:IsInvulnerable() then best = anc end
+	if best == nil and (t4up == 0 or knob("end_rules", 1) ~= 1) and not anc:IsInvulnerable() then best = anc end
 	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
 		endNoted[bot:GetTeam()] = t
 		note(bot, "KLA end: " .. (best == anc and "ancient" or "base tower") .. ", " .. (5 - aliveCount(GetOpposingTeam())) .. " of theirs dead", M.PING.end_target, (best == anc and 100 or 0) + 5 - aliveCount(GetOpposingTeam()))
@@ -973,6 +983,7 @@ local function objective(kind, bot, d, s)
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
 	local aegis = M.TeamHasAegis(bot)
 	if aegis then lead = lead + 1 end                                     -- a second life is worth a hero
+	local numbers = lead                                                  -- (heroes and the Aegis only)
 	if M.Ahead(bot) then lead = lead + 1 end                              -- so is a clear lead on the scoreboard
 	local mis, p = M.Misread(bot, s), M.Persona(bot)
 	if mis == "under" then return d end                                   -- hangs back from a push that was on
@@ -999,8 +1010,24 @@ local function objective(kind, bot, d, s)
 		if okPos and pos ~= nil and pos <= knob("objective_core_pos", 2)
 		and GetUnitToLocationDistance(bot, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("objective_core_range", 3500) then return d end
 	end
-	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
-	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
+	-- Which lane. The base script keeps each bot on the lane of its own last push (bot.laneToPush), so five bots can
+	-- hold five answers and a tower is hit by whoever is there. That is low-rank play (building damage by one or two
+	-- heroes away from the team, minutes 20-30: 64% at Herald, 27% at Immortal). A better team takes the building
+	-- together: with a pick or the Aegis (not on the scoreboard alone: then each keeps its lane and its farm, which
+	-- is how real ahead teams spend most of the time), in a minute the team's roll says so, everyone answers for the
+	-- team's lane (M.TeamLane) instead.
+	local together = false
+	if knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then
+		local m = math.floor(DotaTime() / 60)
+		local roll = ((m * 3571 + bot:GetTeam() * 197 + 7) % 100) / 100        -- the team's roll, the same for all five
+		together = roll < slope("obj_team", 0.2, 0.95, s)
+	end
+	if together then
+		if lane ~= M.TeamLane(bot) then return d end
+	else
+		if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
+		if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
+	end
 	-- (was 0.55 at the bottom to 0.86 at the top: below the farm loop's 0.70 under about 3000 MMR, so low-rank teams
 	-- with the numbers farmed instead; real towers fall on the same clock at every rank)
 	local want = slope("objective", 0.76, 0.86, s)
