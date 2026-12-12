@@ -1058,7 +1058,7 @@ local function objective(kind, bot, d, s)
 	if not together and knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then
 		local m = math.floor(DotaTime() / 60)
 		local roll = ((m * 3571 + bot:GetTeam() * 197 + 7) % 100) / 100        -- the team's roll, the same for all five
-		together = roll < slope("obj_team", 0.2, 0.95, s)
+		together = roll < slope("obj_team", 0.5, 0.95, s)
 	end
 	if together then
 		if lane ~= M.TeamLane(bot) then return d end

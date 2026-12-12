@@ -965,9 +965,9 @@ def test_the_ancient_once_three_are_dead(rt):
 def test_high_rank_teams_take_buildings_together(rt):
     """J3 (6000, script 1.2): the five scattered over three lanes, because each bot pushes the lane of its own last
     push (bot.laneToPush). Real building damage by one or two heroes away from the team at 20-30 is 64% at Herald and
-    27% at Immortal. Now with a pick (or the Aegis), in a minute the team's roll says "together" (20% of minutes at
+    27% at Immortal. Now with a pick (or the Aegis), in a minute the team's roll says "together" (50% of minutes at
     the bottom, 95% at the top), every bot answers the team's lane; the other minutes, and a lead on the scoreboard
-    alone, stay as before. Also: the base towers only once a T3 is down
+    alone, stay as before. (The bottom was 20% until Will asked for coherent low ranks: now about half.) Also: the base towers only once a T3 is down
     and the Ancient only once both base towers are (M1: 'end: ancient' with every T3 and T4 standing); and after the
     late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
     def setup(mmr, minute, pick=True, ahead=True, knobs=None):
@@ -993,7 +993,7 @@ def test_high_rank_teams_take_buildings_together(rt):
                 n += 1
         return n
     top, bottom = together(6000), together(600)
-    assert top >= 8 and bottom <= 4, (top, bottom)
+    assert top >= 8 and 2 <= bottom <= 7 and bottom < top, (top, bottom)
     g = setup(600, 24)
     with_own = [g.desire(pid, PUSH[g.bot(pid).laneToPush], 0.3) for pid in range(5)]
     assert sum(1 for v in with_own if v >= 0.76) >= 1

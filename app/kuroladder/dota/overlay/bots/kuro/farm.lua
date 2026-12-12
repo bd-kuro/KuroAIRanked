@@ -250,7 +250,7 @@ function F.Desire(bot, base)
 	local t = DotaTime()
 	-- Drifting: after the lanes break up a weak player spends stretches doing nothing useful (stands, wanders a
 	-- little). Most of it at the bottom of the ladder, none from about Crusader up. Never with an enemy in sight.
-	local drift = knob("drift_lo", 0.2) * (1 - s / math.max(0.01, knob("drift_until", 0.3)))
+	local drift = knob("drift_lo", 0.08) * (1 - s / math.max(0.01, knob("drift_until", 0.3)))
 	if drift > 0 and t > 600 and t < 60 * knob("kfarm_end", 32) then
 		local chunk = math.floor(t / 6)
 		if ((chunk * 7919 + bot:GetPlayerID() * 104729 + 7) % 100) / 100 < drift and safe(bot) then
