@@ -317,7 +317,7 @@ def run(mode, quick=False):
             R.ok(bool(code), "a registered player should have a friend code")
             if code:
                 a.post("net_friend", dict(code=code))
-                R.ok(any(f.get("name") == "Buddy" for f in a.get("net_friends")["friends"]), "adding a friend by code should list them")
+                R.ok(any(f.get("name") == buddy.name for f in a.get("net_friends")["friends"]), "adding a friend by code should list them")
         routes = SC2_ROUTES + (DOTA_ROUTES + ["dev"] if mode == "owner" else [])
         if mode != "unregistered":
             try:

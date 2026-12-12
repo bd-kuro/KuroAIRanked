@@ -115,7 +115,7 @@ class DotaLadder:
         threading.Thread(target=self._check_reader, daemon=True).start()
         if self.kv("world_start") is None and not os.environ.get("KL_NO_WORLD"):
             threading.Thread(target=self._fetch_world_start, daemon=True).start()
-        self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
+        self._ticker = threading.Thread(target=self._tick_loop, daemon=True, name="kl-dota-clock")
         self._ticker.start()
 
     def _tick_loop(self):

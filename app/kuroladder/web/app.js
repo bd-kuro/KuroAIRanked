@@ -113,7 +113,9 @@ async function render() {
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
     const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
-    await fn(arg);
+    // a page that takes long to answer (the ladder is working out the days the app was closed) says so instead of sitting silent
+    const slow = setTimeout(() => toast("Catching up on what happened while the app was closed. One moment."), 1800);
+    try { await fn(arg); } finally { clearTimeout(slow); }
     if (S.state && S.state.recap && !S.recapShown) showRecap(S.state.recap);
     else maybeTurnedPro();
     $("#main").scrollTop = 0;

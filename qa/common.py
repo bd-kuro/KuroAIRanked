@@ -165,6 +165,9 @@ class App:
             return ""
 
     def onboard(self, name="Tester", league="gold", race="zerg", region="NA"):
+        if self.mode == "shared":                          # names are unique on the (possibly long-running) local service
+            name = name[:10] + "%05d" % __import__("random").randrange(100000)
+        self.name = name
         return self.post("onboard", dict(name=name, league=league, race=race, region=region))
 
 

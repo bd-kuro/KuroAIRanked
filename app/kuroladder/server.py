@@ -28,14 +28,18 @@ LAST_PING = time.time()
 STARTED = time.time()
 BRAND = "not tried"
 DOTA = None
+DOTA_LOCK = threading.Lock()      # making the Dota ladder or a chat store: one at a time
 
 
 def dota():
-    """The Dota 2 ladder, made on first use (its own save file, dota.db)."""
+    """The Dota 2 ladder, made on first use (its own save file, dota.db). Only ever one: two pages asking at the
+    same moment must not each start a ladder on the same save."""
     global DOTA
     if DOTA is None:
-        from .dota.ladder import DotaLadder
-        DOTA = DotaLadder()
+        with DOTA_LOCK:
+            if DOTA is None:
+                from .dota.ladder import DotaLadder
+                DOTA = DotaLadder()
     return DOTA
 
 
@@ -127,12 +131,14 @@ def sc2_social():
     """Chat and bot friends for the StarCraft II ladder that is open right now (private and shared keep separate files)."""
     L = LADDER
     if id(L) not in SC2_SOCIAL:
-        from .social_sc2 import Sc2Social
-        SC2_SOCIAL.clear()
-        s = Sc2Social(L, bool(getattr(L, "online", False)))
-        L.on_ranked_result = s.result
-        SC2_SOCIAL[id(L)] = s
-    return SC2_SOCIAL[id(L)]
+        with DOTA_LOCK:                                  # (one at a time, like the Dota ladder below)
+            if id(L) not in SC2_SOCIAL:
+                from .social_sc2 import Sc2Social
+                s = Sc2Social(L, bool(getattr(L, "online", False)))
+                L.on_ranked_result = s.result
+                SC2_SOCIAL.clear()
+                SC2_SOCIAL[id(L)] = s
+    return SC2_SOCIAL.get(id(L)) or sc2_social()
 
 
 def log(*a):

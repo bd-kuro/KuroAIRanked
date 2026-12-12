@@ -333,8 +333,9 @@ tr.dropzone td { color: var(--mute); }
 /* narrow windows: long text in a table wraps instead of pushing its buttons off the side, and wide tables scroll inside their panel */
 @media (max-width: 1000px) {
   .page { padding: 22px 18px 50px; }
-  td { white-space: normal; }
-  td.r, td.num, td:first-child { white-space: nowrap; }
+  td { white-space: normal; padding-left: 7px; padding-right: 7px; }
+  td.num, td:first-child { white-space: nowrap; }
+  td .btn { padding: 6px 10px; font-size: 13px; margin: 2px 0; }
   .panel { overflow-x: auto; }
   .row { flex-wrap: wrap; }
 }
