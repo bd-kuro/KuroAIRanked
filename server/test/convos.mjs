@@ -83,7 +83,7 @@ function fakeAI(answer) {
   assert.equal(meta(env, "convos_sc2"), null); assert.equal(meta(env, "convos_dota"), null);
   assert.equal(meta(env, "convo_state").n, answers.length, "failed calls count against the daily cap");
   assert.deepEqual(ai.calls.slice(0, 7).map((c) => MODELS.indexOf(c.model)), [0, 0, 0, 1, 1, 1, 0], "after three failures in a row the next model is tried");
-  assert.ok("max_completion_tokens" in ai.calls.find((c) => c.model === MODELS[1]).input);
+  assert.ok("max_completion_tokens" in ai.calls.find((c) => /gemma/.test(c.model)).input);
   t += EVERY; const ok = await tick(env, t);
   assert.equal(ok.data.convo.did, "made");
   assert.equal((meta(env, "convos_sc2") || []).length + (meta(env, "convos_dota") || []).length, 1);

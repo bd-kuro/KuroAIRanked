@@ -12,7 +12,8 @@
 // models were retired on 2026-11-20 (calls now fail with HTTP 410), so the default is the smallest current instruct
 // model and the second is the fallback the service moves to by itself when the first keeps failing.
 // A Worker variable CONVO_MODEL overrides both.
-export const MODELS = ["@cf/ibm-granite/granite-4.0-h-micro", "@cf/google/gemma-4-26b-a4b-it"];
+// The larger model goes first: the small one runs out of game knowledge (it gave Dota players League items).
+export const MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/ibm-granite/granite-4.0-h-micro"];
 const CHAT_COMPLETIONS = /gemma-4|qwen3|glm-|gpt-oss|deepseek|kimi/;     // models that answer in the OpenAI shape and think first
 
 export const EVERY = 240;          // seconds between model calls (the two games take turns: one script per game every 8 minutes)
