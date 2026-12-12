@@ -3,7 +3,7 @@ finished Dota game, start the shared-ladder service locally. Nothing here touche
 import json, os, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(REPO, "app")
+APP = os.environ.get("QA_APP") or os.path.join(REPO, "app")          # QA_APP=/other/checkout/app runs the suite against another copy of the app
 SERVICE_PORT = int(os.environ.get("QA_SERVICE_PORT", "8799"))
 SERVICE = "http://127.0.0.1:%d" % SERVICE_PORT
 DEAD = "http://127.0.0.1:9"          # nothing listens here: used so tests never reach the internet
