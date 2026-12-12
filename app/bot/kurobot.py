@@ -550,10 +550,16 @@ STATIC_VALUE = {"PHOTONCANNON": 150, "SHIELDBATTERY": 100, "BUNKER": 300, "SPINE
                 "PLANETARYFORTRESS": 550}
 
 
+# League bounds, US ladder season 69 (SC2Pulse, 2026-11): EU is the same up to Platinum, then 3160 /
+# 4400 / 5157; Korea runs 300-500 higher. Grandmaster is the top 200 of a region, not an MMR line: above
+# Master's top it is called Grandmaster here.
+LEAGUE_BOUNDS = [(1680, "Bronze"), (2320, "Silver"), (2720, "Gold"), (3120, "Platinum"),
+                 (4240, "Diamond"), (4954, "Masters")]
+
+
 def league_for(mmr: int) -> str:
-    """Approximate league for a given MMR (varies by region and season)."""
-    for top, name in [(1700, "Bronze"), (2300, "Silver"), (2800, "Gold"), (3300, "Platinum"),
-                      (4400, "Diamond"), (5300, "Masters")]:
+    """League for a given MMR (US season 69 bounds; varies by region and season)."""
+    for top, name in LEAGUE_BOUNDS:
         if mmr < top:
             return name
     return "Grandmaster"

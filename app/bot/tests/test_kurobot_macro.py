@@ -287,3 +287,15 @@ def test_upgrade_tiers_follow_the_plan_one_step_at_a_time():
 def test_every_bot_gets_its_own_plan():
     plans = [FakeBot(3050).upgrade_plan for _ in range(50)]
     assert len({p["first"] for p in plans}) > 40
+
+
+def test_league_for_uses_season_69_bounds():
+    lf = kb.league_for
+    assert [lf(m) for m in (1679, 1680, 2319, 2320, 2719, 2720, 3119, 3120, 4239, 4240, 4953, 4954)] == [
+        "Bronze", "Silver", "Silver", "Gold", "Gold", "Platinum", "Platinum", "Diamond", "Diamond", "Masters",
+        "Masters", "Grandmaster"]
+    assert lf(3050) == "Platinum" and lf(2800) == "Platinum" and lf(3200) == "Diamond"   # old bounds said Gold / Platinum
+    # the league anchors sit inside their leagues
+    for league, mmr in kb.LEAGUE_ANCHORS[:6]:
+        assert lf(mmr).startswith(league[:6])
+    assert FakeBot(3050).level_name == "3050 MMR (Platinum)"
