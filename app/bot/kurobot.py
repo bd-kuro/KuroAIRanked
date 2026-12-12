@@ -86,6 +86,16 @@ MAX_BASES_FLOOR = [(1350, 4), (2919, 4), (2920, 5), (5499, 5), (5500, 6)]
 # the Factory, Protoss Forge before the Robotics Facility, Zerg pool before the natural. Engineering
 # Bay / Forge openers start their first upgrade by OFFBUILD_FIRST_UPGRADE (E).
 OFFBUILD_FIRST_UPGRADE = 330
+# Expanding (headless runs 2026-12-12: bots stuck on one or two bases for minutes). The library's
+# next-expansion pick only skips its own bases, so it kept ordering a town hall onto a base the enemy
+# held. Now: never a spot with a known enemy building within EXPAND_ENEMY_CLEAR, never a mined-out one,
+# and a spot where no town hall appeared EXPAND_FAIL_S after the order is skipped for EXPAND_RETRY_S.
+EXPAND_ENEMY_CLEAR = 15
+EXPAND_FAIL_S = 30
+EXPAND_RETRY_S = 120
+# Long-distance mining: workers with no mineral line at any of its bases (all mined out or lost) mine
+# the nearest field that has no known enemy building within EXPAND_ENEMY_CLEAR, so it can afford a
+# new base (one game sat 8 minutes on a mined-out base with 0-35 minerals and 3,048 gas).
 # Cheese: the measured share of the race's games with no natural by 4:30 x the data lane's split of
 # those into cheese vs passive one-base (E). Zerg's one-base share is 0-3%.
 # Closing out. Calibrated on what real players do after a decisive fight (LEAGUE_CLOSING, measured:
@@ -1640,6 +1650,12 @@ class KuroBot(BotAI):
             self.gas_glut = True
         elif self.vespene < 0.4 * glut_at or self.minerals > self.vespene:
             self.gas_glut = False
+        if getattr(self, "gas_glut", False) and not mineral_tags and gas_buildings:
+            # nothing to mine at home: gas workers go long-distance mining (see far_minerals)
+            far = self.far_minerals(self.start_location)
+            if far:
+                for w in self.workers.filter(lambda u: u.order_target in set(gas_buildings.tags) and not u.is_carrying_vespene):
+                    w.gather(far.first)
         if getattr(self, "gas_glut", False) and mineral_tags:
             keep_gas = gas_buildings.closest_n_units(self.start_location, 1) if gas_buildings else gas_buildings
             for g in gas_buildings:
@@ -1747,6 +1763,11 @@ class KuroBot(BotAI):
             elif worker.is_idle and all_minerals_near_base:
                 target_mineral = min(all_minerals_near_base, key=lambda mineral: mineral.distance_to(worker))
                 worker.gather(target_mineral)
+            elif worker.is_idle and not mineral_tags:
+                # every mineral line at its bases is gone: long-distance mining
+                far = self.far_minerals(worker.position)
+                if far:
+                    worker.gather(far.first)
             else:
                 # there are no deficit mining places and worker is not idle
                 # so dont move him
@@ -2221,10 +2242,69 @@ class KuroBot(BotAI):
 
     async def expand(self):
         th_type = {Race.Terran: T.COMMANDCENTER, Race.Zerg: T.HATCHERY, Race.Protoss: T.NEXUS}[self.race]
+        self.check_expansion_order()
         if self.already_pending(th_type) or self.live_bases() >= self.cfg["max_bases"]:
             return
         if self.can_afford(th_type):
-            await self.expand_now()
+            spot = await self.pick_expansion()
+            if spot is None:
+                return
+            await self.expand_now(location=spot)
+            if getattr(self, "exp_order", None) is None:
+                self.exp_order = (spot, self.time)
+
+    def check_expansion_order(self):
+        """A town hall order that produced nothing within EXPAND_FAIL_S: that spot is skipped for a while."""
+        order = getattr(self, "exp_order", None)
+        if order is None:
+            return
+        spot, t = order
+        if self.townhalls.closer_than(6, spot) or self.structures.of_type(TOWNHALLS).closer_than(6, spot):
+            self.exp_order = None
+        elif self.time - t > EXPAND_FAIL_S:
+            self.__dict__.setdefault("exp_failed", {})[spot] = self.time
+            self.exp_order = None
+            self.log(f"{self.time_formatted} expansion at {spot.rounded} did not go down, trying elsewhere")
+
+    def expansion_candidates(self) -> list:
+        """Free expansion spots: none of ours, no known enemy building near, minerals left, not failed lately."""
+        failed = getattr(self, "exp_failed", {})
+        out = []
+        for spot in self.expansion_locations_list:
+            if any(th.distance_to(spot) < self.EXPANSION_GAP_THRESHOLD for th in self.townhalls):
+                continue
+            if self.enemy_structures and self.enemy_structures.closer_than(EXPAND_ENEMY_CLEAR, spot):
+                continue
+            if self.mineral_field.closer_than(10, spot).amount < 3:
+                continue
+            if self.time - failed.get(spot, -999) < EXPAND_RETRY_S:
+                continue
+            out.append(spot)
+        return out
+
+    async def pick_expansion(self):
+        """The free spot closest to its main by ground (path lengths asked once per spot and kept)."""
+        cache = self.__dict__.setdefault("exp_path", {})
+        best, best_d = None, float("inf")
+        for spot in self.expansion_candidates():
+            if spot not in cache:
+                try:
+                    cache[spot] = await self.client.query_pathing(self.start_location, spot)
+                except Exception:
+                    cache[spot] = None
+            d = cache[spot]
+            if d is None:
+                d = self.start_location.distance_to(spot) * 1.4
+            if d < best_d:
+                best, best_d = spot, d
+        return best
+
+    def far_minerals(self, near):
+        """Mineral fields anywhere with no known enemy building close, nearest to `near` first."""
+        fields = self.mineral_field
+        if self.enemy_structures:
+            fields = fields.filter(lambda m: not self.enemy_structures.closer_than(EXPAND_ENEMY_CLEAR, m))
+        return fields.sorted_by_distance_to(near) if fields else fields
 
     def live_bases(self) -> int:
         """Bases that still have minerals to mine. A mined-out base must not count toward max_bases:

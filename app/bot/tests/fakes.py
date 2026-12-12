@@ -82,6 +82,13 @@ class FakeUnits(list):
     def subgroup(self, units):
         return FakeUnits(units)
 
+    def sorted_by_distance_to(self, pos):
+        return FakeUnits(sorted(self, key=lambda u: u.distance_to(pos)))
+
+    @property
+    def first(self):
+        return self[0]
+
 
 HOME, RALLY, ENEMY_NATURAL, ENEMY_MAIN = (20, 20), (30, 30), (150, 150), (170, 170)
 
@@ -108,9 +115,21 @@ class FakeBot(kurobot.KuroBot):
         self.supply_used, self.supply_workers = 100, 50
         self.score = SimpleNamespace(killed_minerals_army=0, killed_vespene_army=0,
                                      lost_minerals_army=0, lost_vespene_army=0)
-        self.state = SimpleNamespace(score=self.score, chat=[])
+        self.state = SimpleNamespace(score=self.score, chat=[], game_loop=0)     # one frame: cached library properties stay as set
         self.scout_targets = [Point2(ENEMY_MAIN)]
         self.pending_upgrades = {}
+        self.mineral_field = FakeUnits()
+        self.expansion_locations_list = []
+        self.client = SimpleNamespace(query_pathing=self._path)
+        self.path_calls = 0
+
+    async def _path(self, a, b):
+        self.path_calls += 1
+        return a.distance_to(b) * 1.2
+
+    @property
+    def start_location(self):
+        return Point2(HOME)
 
     # --- the clock and the library calls the decision code makes
     @property
