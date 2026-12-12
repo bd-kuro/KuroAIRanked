@@ -13,7 +13,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 BANDS = 7
 # the medal whose real players each band is held against (band = int(skill / 6000 * 7), about 860 MMR each)
-BAND_MEDALS = (("herald",), ("guardian",), ("crusader",), ("archon",), ("archon", "ancient"), ("divine",), ("immortal",))
+BAND_MEDALS = (("herald",), ("guardian",), ("crusader",), ("archon",), ("legend", "ancient"), ("divine",), ("immortal",))
 LH_STEP, LH_MIN, LH_MAX = 0.05, -0.25, 0.15
 FARM_STEP, FARM_MIN, FARM_MAX = 0.08, 0.6, 1.6
 _ref = None
@@ -76,7 +76,7 @@ def knobs(state):
 
 
 def view(state):
-    names = ("Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient / Divine", "Immortal")
+    names = ("Herald", "Guardian", "Crusader", "Archon", "Legend / Ancient", "Ancient / Divine", "Immortal")
     rows = []
     for k in range(BANDS):
         s = (state or {}).get(str(k)) or {}

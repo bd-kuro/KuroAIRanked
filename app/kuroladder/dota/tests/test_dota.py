@@ -198,3 +198,30 @@ def test_teamplay_grows_with_skill():
     assert all(0 <= v <= 1 for t in (bot_traits(i, None, s) for i in range(1, 200) for s in (0, 9000)) for v in t.values())
     assert bot_traits(7, "splits a lane and never groups", 6000)["team"] == 0.05
     assert bot_traits(7, None) == bot_traits(7, None)       # no skill given: the old leanings, unchanged
+
+
+def test_reference_has_every_medal_and_feeds_learn_and_tune():
+    """reference.json (dota-laning, 487 clean ranked 7.42 games, 12 Dec 2026): eight medals with Legend, the same
+    17 keys per position as before; learn.benchmarks shows all eight; tune holds band 4 against Legend and Ancient
+    and finds a target for every band, role and key it uses."""
+    from dota import learn, tune
+    ref = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reference.json"), encoding="utf-8"))
+    medals = ["herald", "guardian", "crusader", "archon", "legend", "ancient", "divine", "immortal"]
+    assert sorted(ref["medals"]) == sorted(medals)
+    keys = set(ref["medals"]["archon"]["pos"]["1"])
+    assert {"lh10", "gpm", "lane_per_min", "neutral_per_min", "d_per10", "k", "a"} <= keys
+    for m in medals:
+        assert sorted(ref["medals"][m]["pos"]) == ["1", "2", "3", "4", "5"], m
+        for r in "12345":
+            assert set(ref["medals"][m]["pos"][r]) == keys, (m, r)
+    for role in range(1, 6):
+        rows = learn.benchmarks(role)
+        assert [x["medal"] for x in rows] == medals
+    assert tune.BAND_MEDALS[4] == ("legend", "ancient")
+    for b in range(tune.BANDS):
+        for role in range(1, 6):
+            for key in ("lh10", "lane_per_min", "neutral_per_min"):
+                assert tune._target(b, role, key) is not None, (b, role, key)
+    # the rank signal is in it: a pos 1 at Immortal last hits more at 10:00 than one at Herald
+    assert tune._target(6, 1, "lh10") > tune._target(0, 1, "lh10") + 10
+
