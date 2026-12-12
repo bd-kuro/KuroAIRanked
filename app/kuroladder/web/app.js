@@ -1288,7 +1288,7 @@ async function pageDotaBot(id) {
 }
 
 /* ---------------------------------------------------------------- chat, friends, party: one set of pages for both games.
-   Everyone in them is a bot from that game's ladder; it is all kept on this PC. */
+   Everyone in them is a bot from that game's ladder; the chat is kept on this PC (social.py says where the bots' conversations come from). */
 const SOC = {
   dota: { api: "dota_social", chat: "dchat", friends: "dfriends", prof: "dbot/", title: "Dota 2", party: true, unread: 0, requests: 0, channel: "general", last: 0 },
   sc2: { api: "sc2_social", chat: "chat", friends: "bfriends", prof: "profile/", title: "StarCraft II", party: false, unread: 0, requests: 0, channel: "general", last: 0 },
@@ -1315,7 +1315,7 @@ async function pageChat(G, arg) {
   const chan = (k, label, n) => `<a class="chan ${G.channel === k ? "on" : ""}" href="#/${G.chat}/${encodeURIComponent(k)}">${label}${n ? `<span class="tag">${n}</span>` : ""}</a>`;
   const whisperable = v.friends.filter((f) => !v.threads.some((t) => t.id === f.id));
   $("#page").innerHTML = `<div class="row spread"><h1>${G.title} chat</h1><button class="btn" onclick="go('${G.friends}')">${G === SOC.sc2 ? "Bot friends" : "Friends"}${v.incoming.length ? ` <span class="badge red">${v.incoming.length}</span>` : ""}</button></div>
-    <p class="sub">Everyone here is a bot from your ${G.title} ladder. What they say is scripted from their mood and record, and it all stays on this PC${G === SOC.sc2 ? ": your real friends on the shared ladder don't see it" : ""}.</p>
+    <p class="sub">Everyone here is a bot from your ${G.title} ladder. Their one-liners are scripted from their mood and record. The short conversations they have with each other in General are written by an AI model on the ladder service and downloaded when you have internet. Nothing you type leaves this PC${G === SOC.sc2 ? ", and your real friends on the shared ladder don't see this chat" : ""}.</p>
     <div class="chat"><div class="chans">${chan("general", "General")}${G.party ? chan("party", "Party" + (v.party.length ? " (" + v.party.length + ")" : "")) : ""}
       <div class="navh" style="padding-left:12px">Whispers</div>${v.threads.map((t) => chan(t.channel, stateDot(t.state) + esc(t.name), t.unread)).join("") || ""}${whisperable.map((f) => chan("w:" + f.id, stateDot(f.state) + esc(f.name))).join("")}
       ${v.threads.length + whisperable.length ? "" : `<div class="small muted" style="padding:6px 12px">Add a friend to whisper them.</div>`}</div>

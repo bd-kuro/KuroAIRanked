@@ -10,6 +10,7 @@
 import SEED from "./seed.js";
 import SEED2 from "./seed2.js";
 import SEED3 from "./seed3.js";
+import { convoTick, convosView } from "./convos.js";
 
 const VERSION = 1;
 const STEP = 60, SLOT = 900, SLOTS_PER_DAY = 96, MAX_CATCHUP = 45 * 86400;
@@ -254,6 +255,8 @@ const all = async (env, sql, ...p) => { const res = await run(env, sql, ...p).al
 const first = async (env, sql, ...p) => (await all(env, sql, ...p))[0] ?? null;
 const batch = async (env, stmts) => { const res = await env.DB.batch(stmts); for (const r of res) count(r.meta); return res; };
 const go = async (stmt) => { const res = await stmt.run(); count(res.meta); return res; };
+// the database, as server/src/convos.js uses it (so its rows are counted with everything else)
+const convoDb = (env) => ({ all: (sql, ...p) => all(env, sql, ...p), run: (sql, ...p) => run(env, sql, ...p), go, batch: (stmts) => batch(env, stmts) });
 
 // ------------------------------------------------------------------ database
 const SCHEMA = [
@@ -1596,7 +1599,8 @@ async function friend(env, p, body, now) {
 // ------------------------------------------------------------------ entry points
 export default {
   async scheduled(event, env, ctx) {
-    await tick(env, Date.now() / 1000);
+    const now = Date.now() / 1000;
+    try { await tick(env, now); } finally { await convoTick(env, now, convoDb(env)); }      // bot conversations for general chat: does nothing without the AI binding
   },
 
   async fetch(req, env, ctx) {
@@ -1622,6 +1626,7 @@ export default {
         if (path === "/profile") return await profile(env, Number(url.searchParams.get("id")) || 0);
         if (path === "/catalog") return json({ achievements: ACHIEVEMENTS, level_max: LEVEL_MAX, level_base: 400, level_step: 100 });
         if (path === "/avatar") return await avatarGet(env, Number(url.searchParams.get("id")) || 0);
+        if (path === "/convos") return json(await convosView(env, url, now, convoDb(env)));
         return fail(404, "Not found.");
       }
       if (req.method !== "POST") return fail(405, "Use GET or POST.");
@@ -1697,7 +1702,11 @@ async function admin(env, req, path, body, now) {
       won: g.winner === g.a, called_off: g.winner === 0 || g.note === "called off", delta: g.delta, before: g.a_mmr, after: g.a_after, note: g.note })) });
   }
   if (path === "/admin/void") return json(await voidGame(env, Number(body.id) || 0));
-  if (path === "/admin/tick") return json(await tick(env, Number(body.now) || now, Number(body.steps) || 10));
+  if (path === "/admin/tick") {
+    const r = await tick(env, Number(body.now) || now, Number(body.steps) || 10);
+    const convo = await convoTick(env, Number(body.now) || now, convoDb(env));
+    return json(convo.did === "off" ? r : { ...r, convo });
+  }
   if (path === "/admin/procup") return json({ ran: await runProCup(env, now, seasonKey(now), String(body.week || "test-" + Math.floor(now))) });
   if (path === "/admin/ban") { await run(env, "UPDATE players SET banned=?1 WHERE name_l=?2", body.undo ? 0 : 1, String(body.name || "").toLowerCase()).run(); return json({ ok: true }); }
   if (path === "/admin/sql" && env.ALLOW_SQL) return json(await all(env, String(body.sql)));
