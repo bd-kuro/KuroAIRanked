@@ -1,160 +1,205 @@
-"""Spending a bank, worker saturation, production above the curve and the upgrade timeline.
+"""Macro targets drawn inside the league's real range, the one bank rule, workers, production.
 No StarCraft II needed:  python3 -m pytest -q app/bot/tests"""
 import json
 import os
+import random
+import statistics
 
 import pytest
+from sc2.data import Race
 from sc2.ids.unit_typeid import UnitTypeId as T
 from sc2.ids.upgrade_id import UpgradeId as U
 
 import kurobot as kb
 from fakes import FakeBot, FakeUnit, FakeUnits
 
-LEVELS = [1500, 2400, 2900, 3050, 3600, 4800, 6500]
-REPLAY = json.load(open(os.path.join(os.path.dirname(__file__), "data", "replay_3050_terran.json")))
+HERE = os.path.dirname(__file__)
+REPLAY = json.load(open(os.path.join(HERE, "data", "replay_3050_terran.json")))
+EXTRACT = json.load(open(os.path.join(HERE, "data", "sc2_data_extract.json")))
+ANCHORS = dict(kb.LEAGUE_ANCHORS)
 
 
-def level_cfg(mmr):
-    return kb.add_decision_tiers(kb.make_level(mmr), mmr)
+def test_league_data_block_matches_the_data_lane_numbers():
+    """The block in kurobot.py is exactly what tools/league_tables.py makes from the lane's extract."""
+    import subprocess
+    import sys
+    tool = os.path.join(HERE, "..", "tools", "league_tables.py")
+    made = subprocess.run([sys.executable, tool, os.path.join(HERE, "data", "sc2_data_extract.json")],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    src = open(kb.__file__).read()
+    a = src.index("# --- BEGIN LEAGUE DATA")
+    b = src.index("# --- END LEAGUE DATA ---") + len("# --- END LEAGUE DATA ---")
+    assert src[a:b] == made
+    # and a few numbers straight from the lane's report
+    assert kb.LEAGUE_MACRO["Platinum"]["T"][10][:2] == (84, 132)                 # Platinum Terran supply 10:00
+    assert EXTRACT["Platinum"]["macro_by_race"]["T"]["10"]["supply_med"] == 112
+    assert kb.LEAGUE_CLOSING["Diamond"][:2] == (0.566, 0.748)
+    assert kb.LEAGUE_UPGRADES["Bronze"][0] == 0.223
 
 
-def test_knob_interpolates_and_is_flat_past_the_ends():
-    table = [(1000, 1.0), (2000, 3.0)]
-    assert kb.knob(table, 500) == 1.0 and kb.knob(table, 9000) == 3.0
-    assert kb.knob(table, 1500) == pytest.approx(2.0)
+def test_league_weights():
+    assert kb.league_weights(1000) == [("Bronze", 1.0)]
+    assert kb.league_weights(9000) == [("Pro", 1.0)]
+    w = dict(kb.league_weights(3300))
+    assert set(w) == {"Platinum", "Diamond"} and abs(sum(w.values()) - 1) < 1e-9
+    assert dict(kb.league_weights(ANCHORS["Gold"]))["Gold"] == pytest.approx(1.0)
 
 
-def test_bank_line_falls_with_level_and_is_never_zero():
-    for t in (360, 600, 840, 1200):
-        lines = [kb.spend_threshold(m, t) for m in LEVELS]
-        assert lines == sorted(lines, reverse=True), (t, lines)     # lower levels float more
-        assert lines[-1] >= 300                                     # even a pro has some money unspent
-    assert 1150 < kb.spend_threshold(3050, 600) < 1350
-    assert kb.spend_threshold(1500, 600) > 2500
+@pytest.mark.parametrize("league", [name for name, _ in kb.LEAGUE_ANCHORS])
+@pytest.mark.parametrize("race", "TPZ")
+def test_targets_span_the_leagues_p25_to_p75(league, race):
+    mmr = ANCHORS[league]
+    for minute in (6, 10, 15):
+        s25, s75, w25, w75, pm = kb.macro_row(league, race, minute * 60)
+        lo, hi = kb.macro_targets(mmr, race, minute * 60, 0.0), kb.macro_targets(mmr, race, minute * 60, 1.0)
+        assert lo[0] == pytest.approx(s25) and hi[0] == pytest.approx(s75)
+        assert lo[1] == pytest.approx(w25) and hi[1] == pytest.approx(w75)
+        assert lo[2] == pytest.approx(pm - kb.PROD_SPREAD / 2) and hi[2] == pytest.approx(pm + kb.PROD_SPREAD / 2)
+        # the raw (non-monotone) rows bound them
+        raw = kb.LEAGUE_MACRO[league][race][minute]
+        assert s25 >= raw[0] and s75 >= raw[1]
+    # never shrinks over a game
+    seq = [kb.macro_targets(mmr, race, t, 0.5) for t in range(180, 1500, 30)]
+    for col in range(3):
+        assert [x[col] for x in seq] == sorted(x[col] for x in seq)
 
 
-def test_extra_production_steps_with_the_bank():
-    line = kb.spend_threshold(3050, 720)
-    assert kb.extra_production(3050, 720, line - 1) == 0
-    assert kb.extra_production(3050, 720, line + 1) == 1
-    assert kb.extra_production(3050, 720, line + 401) == 2
-    assert kb.extra_production(3050, 720, 50000) == 4               # capped for the level
-    assert kb.extra_production(3050, 200, 50000) == 0               # the opener is left alone
-    caps = [kb.extra_production(m, 900, 99999) for m in LEVELS]
-    assert caps == sorted(caps) and caps[0] == 1 and caps[-1] == 6
+def test_platinum_terran_middle_draw_is_near_the_real_median():
+    sup, wrk, prod = kb.macro_targets(ANCHORS["Platinum"], "T", 600, 0.5)
+    assert 100 <= sup <= 115                      # real median 112 (the old curve: 91 at 3050)
+    assert 55 <= wrk <= 62                        # real median 58 SCVs trained
+    assert 6.5 <= prod <= 8                       # real mean 7.2
 
 
-def test_worker_goal_normal_play_is_unchanged():
-    # not sitting on money: exactly the old rule, min(max, saturation, real players by this minute)
-    for mmr in LEVELS:
-        cfg = level_cfg(mmr)
-        for t, by_time in ((400, 40), (720, 50), (900, 66)):
-            for sat in (36, 52, 86):
-                old = min(min(cfg["max_workers"], max(22, sat)), by_time)
-                assert kb.worker_goal(mmr, t, sat, cfg["max_workers"], by_time, 0) == old
+def test_macro_draw():
+    rng = random.Random(1)
+    us = [kb.draw_macro_u("standard", rng) for _ in range(4000)]
+    assert min(us) >= 0.3 - 1e-9 and max(us) <= 0.7 + 1e-9
+    assert statistics.mean(us) == pytest.approx(0.5, abs=0.02)
+    assert statistics.mean(kb.draw_macro_u("macro", rng) for _ in range(2000)) == pytest.approx(0.7, abs=0.02)
+    assert statistics.mean(kb.draw_macro_u("allin", rng) for _ in range(2000)) == pytest.approx(0.3, abs=0.02)
+    b1, b2 = FakeBot(3050), FakeBot(3050)
+    assert 0 <= b1.macro_u <= 1 and (b1.macro_u != b2.macro_u)     # drawn per game
 
 
-def test_worker_goal_on_a_bank():
-    sat4 = 16 * 4 + 3 * 6 + 4                                       # four bases, six gases
-    want = {1500: (36, 36), 2400: (44, 44), 2900: (66, 66), 3050: (66, 68), 3600: (70, 70), 4800: (75, 80), 6500: (80, 80)}
-    for mmr, (lo, hi) in want.items():
-        cfg = level_cfg(mmr)
-        g = kb.worker_goal(mmr, 720, sat4, cfg["max_workers"], 49, 50000)
-        assert lo <= g <= hi, (mmr, g)
-    # never more than its bases hold: two bases, two gases
-    assert kb.worker_goal(3600, 720, 16 * 2 + 6 + 4, 66, 49, 50000) == 42
-    # and never before 5:00
-    assert kb.worker_goal(3600, 280, sat4, 66, 30, 50000) == 30
+def test_worker_goal():
+    assert kb.worker_goal(300, 40, 86, 80) == 40                 # no losses counted yet
+    assert kb.worker_goal(720, 70, 86, 80) == int(70 * 0.88)     # 12% dead by 12:00 (E)
+    assert kb.worker_goal(720, 70, 38, 80) == 38                 # not more than two bases hold
+    assert kb.worker_goal(720, 99, 120, 68) == 68                # league cap
+    assert kb.worker_goal(720, 90, 120, 90, consumed=14) == int(90 * 0.88 - 14)   # zerg drones in buildings
 
 
-def test_upgrade_plan_by_level():
-    plan = lambda mmr, t: kb.upgrade_plan(mmr, level_cfg(mmr)["upgrade_level"], t)
-    assert plan(1500, 600) == (0, 0) and plan(1500, 900) == (1, 1) and plan(1500, 3000) == (1, 1)
-    assert plan(2400, 600) == (1, 0) and plan(2400, 700) == (1, 1) and plan(2400, 1100) == (2, 2)
-    assert plan(3050, 300) == (1, 0)                                # what the replay bot had all game
-    assert plan(3050, 460) == (1, 1) and plan(3050, 730) == (2, 2) and plan(3050, 1150) == (3, 3)
-    assert plan(3600, 300) == (2, 2) and plan(3600, 850) == (3, 3)
-    assert plan(4800, 0) == (3, 3) and plan(6500, 0) == (3, 3)
-    for mmr in LEVELS:                                              # never goes down over a game
-        seq = [plan(mmr, t) for t in range(0, 1500, 30)]
-        assert seq == sorted(seq)
-
-
-def test_replay_bot_would_not_have_sat_on_52_workers_and_8_buildings():
-    """The numbers the 3050 bot actually had, fed to the new rules."""
-    over = [s for s in REPLAY["bot"] if 640 <= s["t"] <= 960]
-    assert len(over) > 30
-    for s in over:
-        # it had 49-54 workers on four command centers and 1,600-3,700 minerals at every sample
-        assert s["min"] > kb.spend_threshold(3050, s["t"])
-        assert kb.worker_goal(3050, s["t"], 16 * 4 + 3 * 6 + 4, 53, 52, s["min"]) >= 66
-        assert kb.extra_production(3050, s["t"], s["min"]) >= 1
-    assert max(kb.extra_production(3050, s["t"], s["min"]) for s in over) == 4
-    assert kb.upgrade_plan(3050, 1, 1000) == (2, 2)
+def test_bank_rule():
+    trig = [kb.bank_trigger(ANCHORS[lg]) for lg, _ in kb.LEAGUE_ANCHORS]
+    assert [x[0] for x in trig] == sorted((x[0] for x in trig), reverse=True)     # lower leagues float more
+    assert trig[0] == (1200, 60) and trig[3] == (650, 30) and trig[-1] == (250, 5)
+    since, banked = kb.bank_state(None, 600, 700, 650, 30)
+    assert since == 600 and not banked
+    since, banked = kb.bank_state(since, 629, 900, 650, 30)
+    assert not banked
+    since, banked = kb.bank_state(since, 631, 900, 650, 30)
+    assert banked
+    assert kb.bank_state(since, 640, 600, 650, 30) == (None, False)              # spent it: starts over
+    for mmr in (1500, 3050, 6500):
+        assert kb.float_ceiling(mmr, 720) == pytest.approx(1.5 * kb.curve_at(kb.FLOAT_CURVES, mmr, 720, grow=150))
 
 
 # ---- through the bot's own methods, with the game faked
 
-def bot_on_four_bases(mmr, minerals, t=720.0):
+def bot_on_four_bases(mmr, minerals, t=720.0, race=Race.Terran, u=0.5):
     b = FakeBot(mmr, t=t)
-    b.townhalls = FakeUnits(FakeUnit(T.HATCHERY) for _ in range(4))
-    b.gas_buildings = FakeUnits(FakeUnit(T.EXTRACTOR) for _ in range(6))
+    b.race = race
+    b.macro_u = u
+    th = {Race.Terran: T.COMMANDCENTER, Race.Zerg: T.HATCHERY, Race.Protoss: T.NEXUS}[race]
+    b.townhalls = FakeUnits(FakeUnit(th) for _ in range(4))
+    b.gas_buildings = FakeUnits(FakeUnit(T.REFINERY) for _ in range(6))
     b.minerals = minerals
     return b
 
 
 def test_worker_target_method():
-    assert bot_on_four_bases(3050, 300).worker_target() <= 57       # as before (zerg x1.15 on the curve)
-    assert 66 <= bot_on_four_bases(3050, 3000).worker_target() <= 68
-    assert bot_on_four_bases(1500, 3000, t=600).worker_target() <= 36
+    terran = bot_on_four_bases(3050, 300)
+    assert 57 <= terran.worker_target() <= 62               # Organost had 49 at 12:00
+    assert bot_on_four_bases(3050, 300, u=1.0).worker_target() >= 62
+    assert bot_on_four_bases(3050, 300, u=0.0).worker_target() <= 50
+    zerg = bot_on_four_bases(3050, 300, race=Race.Zerg)
+    plain = zerg.worker_target()
+    zerg.structures = FakeUnits([FakeUnit(T.HATCHERY)] + [FakeUnit(T.EXTRACTOR) for _ in range(6)]
+                                + [FakeUnit(T.SPAWNINGPOOL), FakeUnit(T.CREEPTUMORBURROWED)])
+    assert zerg.worker_target() == plain - 7                 # 6 extractors + pool; not the tumor or the first hatch
     allin = FakeBot(3050, style="allin")
-    allin.townhalls = FakeUnits(FakeUnit(T.HATCHERY) for _ in range(2))
-    allin.minerals = 5000
-    assert allin.worker_target() <= 40                              # an all-in keeps its cut economy
-    cheeser = bot_on_four_bases(3050, 5000)
-    cheeser.cheese = "pool12"
-    assert cheeser.worker_target() <= 57
+    allin.race = Race.Terran
+    allin.townhalls = FakeUnits(FakeUnit(T.COMMANDCENTER) for _ in range(2))
+    allin._t = 720
+    assert allin.worker_target() <= 40
 
 
-def test_prod_room_opens_with_the_bank_and_closes_again():
-    b = bot_on_four_bases(3050, 300)
-    b.structures = FakeUnits(FakeUnit(T.GATEWAY) for _ in range(8))     # the 8 the curve allows at 12:00
-    assert not b.prod_room(T.GATEWAY)
-    b.minerals = 3000
-    assert b.prod_room(T.GATEWAY)
-    b.structures = FakeUnits(FakeUnit(T.GATEWAY) for _ in range(12))    # curve + 4 is the most at this level
-    assert not b.prod_room(T.GATEWAY)
-    low = bot_on_four_bases(1500, 3000)
-    low.structures = FakeUnits(FakeUnit(T.GATEWAY) for _ in range(6))
-    assert not low.prod_room(T.GATEWAY)                                 # 3,000 is normal money for bronze at 12:00
+def test_league_worker_cap_set_from_the_data():
+    assert FakeBot(1350).cfg["max_workers"] == 58
+    assert FakeBot(2920).cfg["max_workers"] == 68
+    assert FakeBot(6500).cfg["max_workers"] == 84
+    assert FakeBot(2920, style="macro").cfg["max_workers"] == 74
 
 
-def test_float_cap_above_the_supply_curve(monkeypatch):
-    monkeypatch.setattr(kb.random, "random", lambda: 0.99)
+def test_supply_target_slows_production_instead_of_stopping_it(monkeypatch):
     b = bot_on_four_bases(3050, 0)
-    b.supply_used, b.supply_workers = 140, 50                       # above the 3050 supply curve at 12:00
-    b.minerals, b.vespene = 900, 500                                # under the mineral "always spend" line
-    assert not b.wants_army()                                       # still floats like a real player
-    b.minerals, b.vespene = 800, 1500                               # 2,300: over 1.57 x 1,325, was 2.5 x
-    assert b.wants_army()
-    b.minerals, b.vespene = 900, 500
-    b.attacking = b.closing = True
-    assert b.wants_army()                                           # closing out: never holds back
-
-
-def test_extra_workers_do_not_shrink_the_army_allowance(monkeypatch):
-    monkeypatch.setattr(kb.random, "random", lambda: 0.99)
-    b = bot_on_four_bases(3050, 600)
-    b.vespene = 200
-    assert kb.supply_target(3050, 720) == pytest.approx(102, abs=1)
-    b.supply_used, b.supply_workers = 100, 49                       # just under the supply curve
-    assert b.wants_army()
-    b.supply_used, b.supply_workers = 100 + 18, 49 + 18             # same army, 18 more workers (saturating)
-    assert b.wants_army()                                           # (the old rule stopped army here)
-    b.supply_used = 100 + 18 + 6                                    # a bigger army than the curve: floats again
+    b.supply_used = 160                                     # far above this game's target
+    b.minerals, b.vespene = 400, 300
+    monkeypatch.setattr(kb.random, "random", lambda: 0.9)
     assert not b.wants_army()
+    monkeypatch.setattr(kb.random, "random", lambda: kb.ABOVE_TARGET_KEEP - 0.01)
+    assert b.wants_army()                                   # still produces now and then
+    monkeypatch.setattr(kb.random, "random", lambda: 0.9)
+    b.minerals, b.vespene = 1500, 600                       # over 1.5 x the real median unspent
+    assert b.wants_army()
+    b.minerals, b.vespene = 400, 300
+    b.attacking = b.closing = True
+    assert b.wants_army()                                   # closing out: never holds back
 
 
+def test_bank_state_through_the_bot_and_production_room():
+    b = bot_on_four_bases(3050, 300)
+    b.structures = FakeUnits(FakeUnit(T.BARRACKS) for _ in range(9))       # this game's target at 12:00
+    b.update_bank()
+    assert not b.banked and not b.prod_room(T.BARRACKS)
+    b.minerals = 1000
+    b.update_bank()
+    assert not b.banked                                     # not for long enough yet
+    b._t += 29
+    b.update_bank()
+    assert b.banked and not b.banked_big
+    assert b.prod_room(T.BARRACKS)                          # up to two more
+    b.structures = FakeUnits(FakeUnit(T.BARRACKS) for _ in range(11))
+    assert not b.prod_room(T.BARRACKS)
+    b.minerals = 1400
+    b.update_bank()
+    assert b.banked_big
+    b.minerals = 100
+    b.update_bank()
+    assert not b.banked and not b.banked_big
+    early = bot_on_four_bases(3050, 5000, t=200)
+    early.update_bank()
+    early._t = 239
+    early.update_bank()
+    assert not early.banked                                 # the opener is left alone
+
+
+def test_replay_bot_would_not_have_floated_like_that():
+    """The numbers the 3050 bot actually had, fed to the new rules (middle draw)."""
+    trig, delay = kb.bank_trigger(3050)
+    since, banked_at = None, []
+    for s in REPLAY["bot"]:
+        since, banked = kb.bank_state(since, s["t"], s["min"], trig, delay)
+        if banked:
+            banked_at.append(s["t"])
+    assert banked_at and banked_at[0] < 660                 # banked from before 11:00 ...
+    assert all(t in banked_at for t in [s["t"] for s in REPLAY["bot"] if 700 <= s["t"] <= 1000])   # ... and all the way
+    sup, wrk, prod = kb.macro_targets(3050, "T", 600, 0.5)
+    at10 = next(s for s in REPLAY["bot"] if s["t"] >= 600)
+    assert sup - at10["sup"] >= 15                          # it was 91 at 10:00
+    assert kb.worker_goal(720, kb.macro_targets(3050, "T", 720, 0.5)[1], 86, 68) >= 58   # it had 49
+    assert kb.macro_targets(3050, "T", 720, 0.5)[2] + kb.BANK_EXTRA_PROD >= 10           # it had 8 production buildings
 def test_upgrade_tiers_one_step_at_a_time():
     b = FakeBot(3050, t=300)
     w1, a1 = U.TERRANINFANTRYWEAPONSLEVEL1, U.TERRANINFANTRYARMORSLEVEL1

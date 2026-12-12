@@ -24,30 +24,39 @@ from sc2.position import Point2
 from sc2.unit import Unit
 
 # ---------------------------------------------------------------------------
-# KNOBS: spending a bank, worker saturation, upgrade timeline, closing out a won game.
-# Added after the 2026-12 "Organost" replay (a ~3050 MMR Terran stayed on 52 SCVs, 8 production
-# buildings, 3,500 minerals and +1 weapons, won a fight and then let the game go).
-# A "level" is the MMR the bot plays at this game (the app passes it; there are no named
-# difficulties). Tables are (MMR, value) rows, interpolated between rows and flat past the ends.
-# Nothing here makes any level perfect: lower rows float more, saturate less, upgrade later, need a
-# bigger lead before they go for the kill and notice it less often. League for orientation:
-# 1500 bronze, 2400 gold, 2900 plat, 3600 diamond, 4800 masters, 6500 pro.
+# KNOBS. A "level" is the MMR the bot plays at this game (the app passes it; there are no named
+# difficulties). (MMR, value) tables are interpolated between rows and flat past the ends.
+# League for orientation (US season 69 bounds, see league_for): Bronze <1680, Silver <2320,
+# Gold <2720, Platinum <3120, Diamond <4240, Master <4954, Grandmaster above.
+# Measured numbers come from the LEAGUE DATA block below (sc2-data lane, 2026-12-12: 4,119 real
+# player-games from spawningtool build orders on 12-worker patches, SC2Pulse season 69). Values marked
+# (E) are estimates, by the data lane or by this file. Nothing here makes any level perfect.
 # ---------------------------------------------------------------------------
-# "Sitting on money" = minerals above OVERBANK x the median unspent of real players at this MMR and
-# minute (FLOAT_CURVES). At 10:00 that is about 2,900 at 1500, 1,770 at 2400, 1,240 at 3050,
-# 1,100 at 3600, 890 at 4800, 570 at 6500. Past it the bot keeps making workers and adds production.
-OVERBANK = [(1500, 1.6), (2400, 1.4), (2900, 1.1), (3600, 1.0), (4800, 0.9), (6500, 0.8)]
-OVERBANK_FROM = 300          # seconds; before 5:00 the opener decides, not the bank
-# Workers it will go up to while sitting on money (never above 16 per base + 3 per gas + 4).
-# Rows at or below the level's normal max_workers change nothing (1500 and 2400 are unchanged).
-SAT_WORKERS = [(1500, 36), (2400, 44), (2900, 66), (3600, 70), (4800, 75), (6500, 80)]
-# Production buildings it may add above the real-player curve (PROD_CURVES) while sitting on money:
-# one as soon as it is over the line, one more per EXTRA_PROD_STEP minerals above it, up to this many.
-EXTRA_PROD_MAX = [(1500, 1), (2400, 2), (2900, 4), (3600, 5), (4800, 6), (6500, 6)]
-EXTRA_PROD_STEP = 400
-# Above the real-player supply curve a bot stops making army and floats, up to this multiple of the
-# median unspent (minerals + gas). Was 2.5 at every level, which let a plat bot sit on ~4,800.
-FLOAT_CAP = [(1500, 2.5), (2400, 2.5), (2900, 1.6), (3600, 1.4), (4800, 1.2), (6500, 1.0)]
+# Macro targets. Each game the bot draws u once, around MACRO_CENTRE[style] (0.5 otherwise) +- MACRO_SPREAD,
+# and aims its supply and workers at p25 + u x (p75 - p25) of real players of its league, race and
+# minute, and its production buildings at the league's mean + (u - 0.5) x PROD_SPREAD. Between two
+# league anchors (LEAGUE_ANCHORS) the targets are blended by MMR. So a bot has good and bad games
+# inside its league's real range instead of always playing the 25th percentile.
+LEAGUE_ANCHORS = [("Bronze", 1350), ("Silver", 2000), ("Gold", 2520), ("Platinum", 2920),
+                  ("Diamond", 3680), ("Master", 4600), ("Grandmaster", 5500), ("Pro", 6500)]   # MMR of the league's middle (GM, Pro: E)
+MACRO_CENTRE = {"macro": 0.7, "allin": 0.3, "timing": 0.4, "cheese": 0.4, "turtle": 0.45}
+MACRO_SPREAD = 0.2
+PROD_SPREAD = 2.0            # (E) production mean +-1 building across the draw (only means were measured)
+WORKER_LOSS = [(360, 0.0), (720, 0.12)]   # (E) share of trained workers dead by this game second ("8-15% by 12:00")
+ZERG_CAP_EXTRA = 12          # (E) Zerg live-drone cap above the league's Terran/Protoss cap
+# Above its supply target it slows army production instead of stopping it: this is the chance per
+# macro check that it still produces (E). The supply target is no longer a production stop.
+ABOVE_TARGET_KEEP = 0.35
+# Bank. One rule for every league: "banked" = minerals above the league's bank trigger for its bank
+# delay (LEAGUE_MISC, E: Bronze 1,200 for 60 s ... Platinum 650 / 30 s ... Pro 250 / 5 s). Banked, it may
+# have BANK_EXTRA_PROD production buildings above its target (about the 75th percentile) and builds
+# them; at BANK_BIG x the trigger it also takes its next base and pulls its upgrade plan forward
+# BANK_UPGRADE_PULL seconds. Above BANK_CEILING x the median unspent of real players at its MMR and
+# minute (FLOAT_CURVES, minerals + gas) it always makes army.
+BANK_EXTRA_PROD = 2
+BANK_BIG = 2.0
+BANK_UPGRADE_PULL = 120
+BANK_CEILING = 1.5
 # Upgrade timeline on top of the level's upgrade_level. From this MMR up: earliest game second for
 # (+1 armor and a second upgrade building, +2/+2, +3/+3). None = never. 0 = as soon as it can.
 UPGRADE_TIMELINE = [
@@ -85,6 +94,112 @@ APM_DEBT_S = 3.0             # economy orders can put the hands at most this man
 # far the economy has overdrawn the budget. That is 2 actions per ARMY_WAIT: about a third of the
 # level's APM (30 of 60 at 1500, 40 of 110 at 3000, 80 of 180 at 4800, 120 of 300 at 6500).
 ARMY_WAIT = [(1500, 4.0), (2400, 3.5), (2900, 3.0), (3600, 2.5), (4800, 1.5), (6500, 1.0)]
+
+# --- BEGIN LEAGUE DATA (generated by tools/league_tables.py; do not edit by hand) ---
+# Per league, per race, per minute: supply p25, supply p75, workers trained p25, p75, production buildings
+# (mean). Workers by race = race median x the pooled p25/median and p75/median of that minute.
+LEAGUE_MACRO = {
+    'Bronze': {
+        'T': {3: (23, 28, 20, 25, 2.5), 4: (29, 38, 22, 30, 3.2), 5: (37, 48, 25, 37, 3.9), 6: (44, 61, 27, 41, 4.3), 7: (51, 78, 30, 46, 4.8), 8: (59, 92, 34, 52, 5.3), 9: (67, 105, 38, 59, 5.7), 10: (75, 112, 37, 62, 6.1), 11: (76, 131, 37, 63, 6.4), 12: (83, 138, 39, 68, 6.8), 15: (100, 157, 47, 74, 7.6), 20: (114, 170, 55, 92, 9.2)},
+        'P': {3: (24, 30, 21, 26, 1.9), 4: (28, 41, 26, 34, 2.9), 5: (37, 52, 30, 46, 3.6), 6: (42, 66, 33, 51, 4.8), 7: (51, 83, 35, 53, 6.2), 8: (56, 100, 37, 57, 7.4), 9: (69, 107, 40, 63, 8.4), 10: (83, 128, 44, 74, 9.3), 11: (81, 140, 46, 78, 10.2), 12: (83, 149, 45, 78, 11.2), 15: (83, 167, 50, 79, 13.3), 20: (93, 152, 60, 101, 15.7)},
+        'Z': {3: (28, 32, 25, 31, 2.2), 4: (35, 42, 32, 42, 2.3), 5: (44, 58, 36, 55, 2.6), 6: (51, 76, 40, 60, 2.9), 7: (64, 97, 42, 65, 3.1), 8: (79, 121, 49, 75, 3.3), 9: (80, 131, 56, 89, 3.6), 10: (76, 143, 57, 95, 4), 11: (89, 153, 60, 101, 4.3), 12: (92, 161, 65, 112, 4.6), 15: (110, 170, 70, 112, 5.4), 20: (93, 165, 82, 137, 7.2)},
+    },
+    'Silver': {
+        'T': {3: (23, 26, 20, 24, 2.6), 4: (29, 36, 21, 30, 3.2), 5: (35, 48, 21, 33, 3.9), 6: (42, 61, 24, 38, 4.4), 7: (49, 71, 27, 44, 4.9), 8: (55, 86, 30, 49, 5.4), 9: (59, 97, 34, 53, 5.8), 10: (61, 109, 35, 56, 6.3), 11: (59, 119, 37, 59, 6.6), 12: (69, 129, 39, 64, 7.0), 15: (78, 160, 44, 71, 7.5), 20: (89, 160, 54, 85, 8.7)},
+        'P': {3: (23, 29, 22, 26, 1.9), 4: (29, 38, 25, 34, 2.9), 5: (36, 50, 26, 40, 4.0), 6: (41, 63, 29, 45, 4.8), 7: (45, 77, 32, 51, 5.5), 8: (50, 91, 34, 55, 6.4), 9: (53, 100, 36, 55, 7.0), 10: (58, 115, 38, 60, 8.0), 11: (64, 124, 39, 63, 9.1), 12: (59, 129, 39, 64, 9.9), 15: (79, 150, 47, 75, 11.5), 20: (74, 148, 56, 89, 13.2)},
+        'Z': {3: (24, 32, 25, 29, 2.1), 4: (33, 43, 30, 41, 2.4), 5: (40, 58, 33, 51, 2.6), 6: (46, 71, 38, 60, 3.0), 7: (55, 86, 40, 64, 3.4), 8: (62, 102, 49, 80, 3.7), 9: (69, 117, 54, 84, 4), 10: (75, 137, 59, 94, 4.3), 11: (74, 151, 57, 93, 4.5), 12: (82, 148, 60, 97, 4.9), 15: (72, 151, 64, 103, 5.6), 20: (110, 173, 88, 140, 7.3)},
+    },
+    'Gold': {
+        'T': {3: (23, 27, 21, 26, 2.7), 4: (29, 37, 22, 31, 3.4), 5: (37, 49, 23, 35, 4.1), 6: (44, 61, 26, 40, 4.7), 7: (49, 72, 30, 46, 5.2), 8: (55, 86, 35, 52, 5.7), 9: (60, 100, 37, 56, 6.3), 10: (70, 112, 38, 59, 6.8), 11: (78, 122, 41, 62, 7.1), 12: (87, 131, 44, 65, 7.6), 15: (104, 153, 52, 80, 8.7), 20: (105, 168, 58, 92, 11.3)},
+        'P': {3: (24, 29, 22, 27, 2.2), 4: (30, 39, 25, 34, 3.1), 5: (36, 51, 28, 42, 3.9), 6: (43, 63, 31, 47, 4.9), 7: (50, 77, 35, 53, 6.0), 8: (55, 93, 38, 57, 6.8), 9: (65, 107, 40, 61, 7.6), 10: (61, 116, 41, 63, 8.5), 11: (73, 127, 45, 69, 9.2), 12: (74, 142, 46, 68, 9.6), 15: (87, 148, 50, 77, 11.6), 20: (59, 157, 52, 83, 11.9)},
+        'Z': {3: (26, 31, 25, 30, 2.2), 4: (33, 42, 29, 40, 2.4), 5: (39, 54, 33, 51, 2.6), 6: (47, 68, 40, 60, 2.9), 7: (56, 84, 43, 65, 3.2), 8: (68, 102, 51, 75, 3.5), 9: (75, 119, 55, 84, 3.8), 10: (76, 125, 58, 89, 4.0), 11: (85, 138, 62, 94, 4.5), 12: (96, 142, 67, 98, 4.8), 15: (113, 172, 80, 123, 5.7), 20: (107, 171, 91, 146, 7)},
+    },
+    'Platinum': {
+        'T': {3: (24, 27, 22, 26, 2.6), 4: (31, 39, 23, 33, 3.3), 5: (39, 55, 27, 38, 4.0), 6: (49, 70, 31, 44, 4.8), 7: (59, 84, 37, 53, 5.4), 8: (70, 102, 41, 59, 6.1), 9: (81, 116, 43, 63, 6.6), 10: (84, 132, 47, 71, 7.2), 11: (93, 148, 50, 76, 7.8), 12: (92, 157, 53, 79, 8.4), 15: (99, 167, 60, 90, 9.4), 20: (98, 164, 67, 102, 10.8)},
+        'P': {3: (25, 30, 24, 28, 2.1), 4: (31, 41, 26, 36, 3.0), 5: (39, 53, 31, 44, 4.3), 6: (47, 67, 34, 49, 5.3), 7: (55, 82, 38, 56, 6.3), 8: (63, 98, 42, 61, 7.6), 9: (70, 112, 45, 65, 8.4), 10: (87, 124, 46, 70, 9.2), 11: (81, 132, 48, 72, 10.4), 12: (81, 140, 48, 72, 11.1), 15: (92, 148, 58, 87, 13.1), 20: (95, 175, 60, 91, 13.3)},
+        'Z': {3: (27, 32, 27, 32, 2.3), 4: (34, 43, 30, 42, 2.5), 5: (42, 57, 36, 52, 2.7), 6: (52, 74, 41, 59, 3.0), 7: (66, 91, 50, 72, 3.4), 8: (72, 104, 59, 85, 3.7), 9: (78, 119, 60, 88, 4.1), 10: (81, 136, 66, 99, 4.5), 11: (90, 141, 69, 104, 4.8), 12: (104, 155, 71, 105, 5.3), 15: (108, 170, 82, 122, 6.2), 20: (83, 165, 100, 152, 7.7)},
+    },
+    'Diamond': {
+        'T': {3: (24, 28, 21, 26, 2.6), 4: (34, 40, 24, 34, 3.3), 5: (43, 57, 29, 41, 4.1), 6: (55, 72, 35, 50, 4.9), 7: (62, 90, 41, 57, 5.9), 8: (69, 106, 43, 62, 6.6), 9: (83, 127, 46, 66, 7.4), 10: (93, 143, 50, 72, 8.2), 11: (101, 157, 58, 81, 8.9), 12: (109, 164, 59, 84, 9.4), 15: (116, 176, 64, 91, 10.5), 20: (134, 189, 76, 103, 12.6)},
+        'P': {3: (26, 31, 23, 28, 2.3), 4: (32, 41, 27, 38, 3.3), 5: (41, 53, 30, 44, 4.4), 6: (48, 65, 35, 50, 5.4), 7: (59, 81, 40, 56, 6.5), 8: (66, 99, 44, 63, 7.2), 9: (75, 118, 48, 69, 8.2), 10: (87, 133, 52, 74, 9.4), 11: (88, 148, 60, 83, 10.4), 12: (108, 152, 62, 87, 10.9), 15: (110, 179, 68, 96, 12.4), 20: (142, 181, 74, 99, 16.3)},
+        'Z': {3: (28, 32, 27, 32, 2.5), 4: (38, 46, 35, 49, 2.7), 5: (48, 64, 41, 59, 2.9), 6: (56, 78, 48, 68, 3.2), 7: (60, 97, 55, 78, 3.7), 8: (72, 114, 60, 86, 4.2), 9: (85, 136, 68, 97, 4.7), 10: (92, 148, 72, 102, 5), 11: (96, 158, 81, 114, 5.3), 12: (108, 172, 86, 122, 5.7), 15: (108, 179, 94, 133, 6.4), 20: (102, 191, 100, 134, 7.8)},
+    },
+    'Master': {
+        'T': {3: (25, 28, 22, 28, 2.7), 4: (34, 44, 25, 35, 3.3), 5: (45, 59, 31, 42, 3.9), 6: (55, 75, 36, 52, 4.9), 7: (63, 94, 40, 58, 5.9), 8: (76, 115, 42, 62, 6.3), 9: (84, 132, 46, 69, 6.8), 10: (90, 145, 49, 75, 7.4), 11: (104, 156, 52, 81, 7.8), 12: (101, 162, 56, 85, 8.4), 15: (115, 173, 55, 84, 8.8), 20: (110, 196, 70, 109, 10.2)},
+        'P': {3: (27, 33, 25, 31, 1.9), 4: (35, 43, 29, 40, 3.2), 5: (43, 57, 35, 48, 4.3), 6: (54, 74, 39, 57, 5.9), 7: (58, 92, 42, 62, 7.3), 8: (72, 112, 48, 70, 8.3), 9: (76, 124, 49, 72, 9.3), 10: (88, 133, 54, 83, 10.1), 11: (96, 148, 56, 87, 11.0), 12: (105, 159, 58, 88, 11.6), 15: (119, 178, 61, 92, 12.2), 20: (123, 152, 78, 121, 14)},
+        'Z': {3: (27, 33, 27, 34, 2.5), 4: (36, 48, 34, 48, 2.7), 5: (47, 66, 41, 56, 2.9), 6: (55, 86, 50, 73, 3.3), 7: (69, 103, 55, 80, 3.7), 8: (72, 127, 58, 84, 4.0), 9: (84, 149, 62, 92, 4.5), 10: (89, 163, 69, 105, 5.0), 11: (94, 162, 74, 114, 5.4), 12: (105, 174, 78, 118, 5.7), 15: (113, 184, 81, 124, 6.3), 20: (157, 185, 116, 181, 9.5)},
+    },
+    'Grandmaster': {
+        'T': {3: (26, 30, 23, 28, 2.8), 4: (40, 45, 27, 34, 3.3), 5: (56, 65, 34, 43, 4.2), 6: (71, 85, 41, 52, 5.2), 7: (87, 111, 48, 62, 6.1), 8: (104, 133, 57, 71, 7.2), 9: (109, 158, 64, 79, 8.0), 10: (120, 181, 70, 86, 8.8), 11: (140, 190, 71, 95, 9.3), 12: (143, 196, 71, 97, 9.6), 15: (134, 189, 71, 108, 10.8), 20: (134, 189, 71, 108, 10.8)},
+        'P': {3: (30, 34, 27, 32, 1.8), 4: (40, 46, 33, 42, 3.2), 5: (52, 62, 39, 50, 4.3), 6: (67, 78, 47, 60, 6.0), 7: (83, 99, 54, 70, 8.2), 8: (99, 123, 60, 76, 9.5), 9: (107, 145, 64, 79, 10.3), 10: (103, 156, 70, 86, 10.9), 11: (109, 158, 73, 97, 11.8), 12: (128, 173, 72, 98, 12.6), 15: (118, 189, 73, 111, 14.8), 20: (118, 189, 73, 111, 14.8)},
+        'Z': {3: (32, 35, 29, 34, 2.8), 4: (46, 52, 39, 50, 2.9), 5: (62, 74, 53, 68, 3.2), 6: (80, 98, 63, 80, 3.7), 7: (98, 127, 73, 95, 4.1), 8: (115, 158, 82, 103, 4.7), 9: (123, 170, 85, 104, 5.0), 10: (126, 175, 95, 116, 5.5), 11: (143, 175, 103, 136, 6.3), 12: (158, 185, 100, 136, 6.6), 15: (150, 197, 113, 172, 8.2), 20: (150, 197, 113, 172, 8.2)},
+    },
+    'Pro': {
+        'T': {3: (26, 29, 23, 29, 2.7), 4: (39, 46, 27, 37, 3.3), 5: (54, 65, 35, 45, 4.2), 6: (70, 84, 43, 57, 5.2), 7: (84, 106, 47, 62, 6.3), 8: (97, 131, 56, 72, 7.1), 9: (103, 154, 61, 80, 7.9), 10: (117, 173, 65, 84, 8.6), 11: (142, 188, 70, 88, 9.1), 12: (137, 193, 73, 93, 9.9), 15: (156, 194, 86, 108, 11.2), 20: (143, 181, 85, 115, 12.6)},
+        'P': {3: (31, 34, 27, 33, 2.0), 4: (39, 46, 33, 45, 3.2), 5: (51, 61, 38, 50, 4.1), 6: (63, 80, 47, 62, 5.5), 7: (73, 99, 53, 70, 7.4), 8: (85, 121, 59, 76, 8.6), 9: (98, 139, 63, 83, 9.7), 10: (114, 150, 66, 86, 10.7), 11: (117, 162, 70, 90, 11.5), 12: (127, 175, 76, 98, 12.2), 15: (148, 191, 88, 110, 15.6), 20: (145, 188, 88, 119, 18.5)},
+        'Z': {3: (32, 35, 30, 37, 2.7), 4: (46, 53, 41, 55, 2.9), 5: (61, 75, 53, 69, 3.1), 6: (76, 96, 67, 88, 3.6), 7: (95, 125, 71, 94, 4), 8: (110, 151, 81, 104, 4.4), 9: (119, 171, 88, 115, 4.8), 10: (136, 185, 90, 117, 5.2), 11: (149, 194, 94, 120, 5.7), 12: (149, 191, 97, 124, 6.1), 15: (159, 190, 111, 139, 7.8), 20: (177, 196, 116, 157, 11)},
+    },
+}
+# Base timings (start of the town hall, s): (share of games that take it, p25, median, p75).
+LEAGUE_BASES = {
+    'Bronze': {'T': ((0.884, 354, 450, 526), (0.806, 551, 724, 928), (0.661, 727, 861, 1029)), 'P': ((0.975, 314, 453, 509), (1.0, 520, 750, 825), (0.941, 808, 982, 1083)), 'Z': ((0.977, 196, 282, 342), (0.958, 389, 501, 635), (0.833, 561, 636, 835))},
+    'Silver': {'T': ((0.825, 371, 453, 603), (0.762, 563, 697, 936), (0.594, 765, 930, 1087)), 'P': ((0.853, 370, 475, 564), (0.833, 630, 736, 867), (0.611, 741, 903, 1006)), 'Z': ((0.988, 209, 282, 377), (0.933, 399, 509, 642), (0.8, 494, 619, 864))},
+    'Gold': {'T': ((0.856, 352, 439, 543), (0.889, 528, 690, 822), (0.63, 657, 798, 932)), 'P': ((0.872, 351, 428, 519), (0.958, 581, 707, 874), (0.667, 743, 883, 1141)), 'Z': ((0.947, 175, 258, 377), (0.945, 385, 486, 614), (0.836, 511, 672, 797))},
+    'Platinum': {'T': ((0.917, 289, 349, 439), (0.882, 450, 534, 621), (0.763, 536, 686, 890)), 'P': ((0.94, 324, 393, 466), (0.917, 527, 602, 686), (0.694, 679, 763, 860)), 'Z': ((0.983, 160, 197, 307), (0.963, 357, 435, 529), (0.907, 509, 587, 759))},
+    'Diamond': {'T': ((0.946, 266, 332, 417), (0.953, 457, 543, 643), (0.828, 577, 700, 816)), 'P': ((0.97, 304, 385, 469), (0.905, 525, 597, 670), (0.857, 705, 809, 863)), 'Z': ((0.967, 156, 181, 262), (0.949, 367, 449, 541), (0.897, 450, 573, 739))},
+    'Master': {'T': ((0.869, 295, 351, 433), (0.897, 511, 606, 763), (0.586, 610, 749, 779)), 'P': ((0.955, 247, 323, 433), (0.759, 526, 617, 730), (0.69, 715, 844, 972)), 'Z': ((0.991, 152, 182, 279), (0.96, 342, 472, 627), (0.8, 475, 560, 703))},
+    'Grandmaster': {'T': ((0.93, 250, 295, 359), (0.909, 419, 493, 550), (0.818, 554, 678, 748)), 'P': ((0.98, 243, 266, 303), (1.0, 427, 463, 496), (0.923, 610, 627, 756)), 'Z': ((1.0, 149, 159, 164), (1.0, 329, 373, 414), (1.0, 435, 467, 579))},
+    'Pro': {'T': ((0.959, 168, 305, 364), (0.938, 430, 494, 570), (0.854, 584, 641, 718)), 'P': ((0.951, 233, 268, 327), (0.978, 419, 450, 507), (0.933, 540, 612, 653)), 'Z': ((0.977, 148, 159, 184), (1.0, 303, 351, 375), (0.962, 392, 496, 544))},
+}
+# Weapon/armor upgrade starts (s), all races: share with none by 10:00 and by 14:00, then (share, p25,
+# median, p75) of: first upgrade, weapons 1 + armor 1 both going, first level 2, both level 2, first level 3.
+LEAGUE_UPGRADES = {
+    'Bronze': (0.223, 0.209, (0.866, 299, 381, 480), (0.728, 427, 530, 792), (0.68, 545, 694, 901), (0.466, 591, 727, 951), (0.379, 701, 893, 1212)),
+    'Silver': (0.288, 0.138, (0.82, 286, 368, 482), (0.813, 418, 538, 720), (0.703, 539, 659, 815), (0.533, 629, 780, 929), (0.396, 804, 925, 1134)),
+    'Gold': (0.241, 0.119, (0.853, 310, 396, 497), (0.859, 418, 551, 709), (0.761, 536, 677, 804), (0.565, 628, 739, 914), (0.446, 746, 863, 974)),
+    'Platinum': (0.241, 0.107, (0.86, 325, 400, 499), (0.836, 412, 505, 658), (0.781, 526, 622, 746), (0.596, 581, 710, 828), (0.464, 702, 798, 905)),
+    'Diamond': (0.165, 0.067, (0.883, 326, 380, 452), (0.871, 388, 479, 548), (0.839, 516, 601, 662), (0.685, 549, 654, 739), (0.524, 684, 786, 873)),
+    'Master': (0.154, 0.081, (0.903, 305, 381, 450), (0.87, 433, 522, 650), (0.806, 496, 580, 670), (0.574, 568, 676, 806), (0.481, 669, 769, 861)),
+    'Grandmaster': (0.101, 0.02, (0.922, 326, 365, 415), (0.861, 418, 476, 587), (0.917, 488, 555, 612), (0.639, 558, 617, 749), (0.583, 637, 692, 763)),
+    'Pro': (0.099, 0.035, (0.91, 315, 359, 412), (0.882, 393, 463, 577), (0.95, 472, 529, 593), (0.723, 540, 612, 688), (0.765, 636, 707, 763)),
+}
+# After the first decisive fight: (game over within 2 min, within 5 min, fight winner wins, fight winner
+# loses anyway), shares; number of fights.
+LEAGUE_CLOSING = {
+    'Bronze': (0.427, 0.618, 0.745, 0.255, 110),
+    'Silver': (0.434, 0.662, 0.862, 0.138, 145),
+    'Gold': (0.454, 0.677, 0.831, 0.169, 130),
+    'Platinum': (0.413, 0.616, 0.848, 0.152, 138),
+    'Diamond': (0.566, 0.748, 0.862, 0.138, 159),
+    'Master': (0.456, 0.649, 0.860, 0.140, 57),
+    'Grandmaster': (0.689, 0.867, 0.978, 0.022, 45),
+    'Pro': (0.593, 0.780, 0.912, 0.088, 91),
+}
+# Look-to-act latency (ms, SkillCraft1 2013); the lane's estimates (E): bank trigger (minerals), bank
+# delay (s), live worker cap (T/P), close-out move-out delay (s), cheese %, passive one-base %.
+LEAGUE_MISC = {
+    'Bronze': dict(latency_ms=95.4, bank_trigger=1200, bank_delay=60, alive_cap=58, moveout=45, cheese=10, passive=6),
+    'Silver': dict(latency_ms=81.3, bank_trigger=1000, bank_delay=50, alive_cap=56, moveout=40, cheese=14, passive=8),
+    'Gold': dict(latency_ms=73.7, bank_trigger=800, bank_delay=40, alive_cap=60, moveout=35, cheese=11, passive=5),
+    'Platinum': dict(latency_ms=64.8, bank_trigger=650, bank_delay=30, alive_cap=68, moveout=30, cheese=8, passive=2),
+    'Diamond': dict(latency_ms=56.1, bank_trigger=500, bank_delay=20, alive_cap=72, moveout=15, cheese=7, passive=1),
+    'Master': dict(latency_ms=48.9, bank_trigger=400, bank_delay=12, alive_cap=74, moveout=12, cheese=7, passive=1),
+    'Grandmaster': dict(latency_ms=40.3, bank_trigger=300, bank_delay=8, alive_cap=82, moveout=5, cheese=4, passive=0),
+    'Pro': dict(latency_ms=35.4, bank_trigger=250, bank_delay=5, alive_cap=84, moveout=5, cheese=5, passive=0),
+}
+# Off-standard openings, share of games (measured): Terran Engineering Bay as first tech building, Protoss
+# Forge first, Zerg pool before the natural.
+LEAGUE_OFFBUILD = {
+    'Bronze': dict(T=0.204, P=0.419, Z=0.043),
+    'Silver': dict(T=0.224, P=0.411, Z=0.186),
+    'Gold': dict(T=0.096, P=0.349, Z=0.156),
+    'Platinum': dict(T=0.079, P=0.252, Z=0.091),
+    'Diamond': dict(T=0.119, P=0.209, Z=0.110),
+    'Master': dict(T=0.138, P=0.184, Z=0.117),
+    'Grandmaster': dict(T=0.044, P=0.029, Z=0.015),
+    'Pro': dict(T=0.078, P=0.015, Z=0.049),
+}
+# --- END LEAGUE DATA ---
 
 # ---------------------------------------------------------------------------
 # Rank levels. Calibrated against 29 real bronze-gold opponents from PiG's B2GM replays
@@ -201,43 +316,9 @@ MMR_ANCHORS = [
 STEP_KEYS = {"micro", "upgrade_level", "game_step", "max_bases"}
 
 
-# Real 1v1 ladder players by MMR and game minute (619 player-games after removing games vs AI,
-# customs, team games, duplicates; max 3 games per player). Replay uploaders skew above the average
-# player at their MMR, so the bots aim LOW: supply = 25th percentile, production buildings = 60th
-# percentile, workers = 30th percentile, float (unspent) = median.
-SUPPLY_CURVES = {
-    1500: [(3, 18.7), (4, 22.1), (5, 27.2), (6, 33.1), (7, 39.1), (8, 45.0), (9, 51.9), (10, 53.5), (11, 55.2), (12, 59.5), (13, 60.4), (14, 60.4)],
-    1900: [(3, 22), (4, 26), (5, 32), (6, 39), (7, 46), (8, 53), (9, 61), (10, 63), (11, 65), (12, 70), (13, 71), (14, 71)],
-    2550: [(3, 25), (4, 29), (5, 34), (6, 39), (7, 46), (8, 53), (9, 61), (10, 63), (11, 74), (12, 81), (13, 90), (14, 95)],
-    3050: [(3, 28), (4, 34), (5, 43), (6, 52), (7, 60), (8, 68), (9, 77), (10, 85), (11, 95), (12, 102), (13, 109), (14, 112)],
-    3600: [(3, 28), (4, 35), (5, 44), (6, 54), (7, 66), (8, 79), (9, 92), (10, 99), (11, 103), (12, 109), (13, 112), (14, 113)],
-    4200: [(3, 28), (4, 35), (5, 44), (6, 54), (7, 66), (8, 79), (9, 92), (10, 99), (11, 110), (12, 122), (13, 130), (14, 136)],
-    4900: [(3, 28), (4, 35), (5, 44), (6, 56), (7, 67), (8, 79), (9, 92), (10, 99), (11, 114), (12, 128), (13, 134), (14, 136)],
-    5800: [(3, 28), (4, 35), (5, 48), (6, 65), (7, 80), (8, 97), (9, 112), (10, 127), (11, 141), (12, 146), (13, 151), (14, 151)],
-    6500: [(3, 29.7), (4, 37.1), (5, 50.9), (6, 68.9), (7, 84.8), (8, 102.8), (9, 118.7), (10, 134.6), (11, 149.5), (12, 154.8), (13, 160.1), (14, 160.1)],
-}
-PROD_CURVES = {
-    1500: [(3, 2.0), (4, 2.3), (5, 2.8), (6, 3.1), (7, 3.4), (8, 3.7), (9, 4.0), (10, 4.5), (11, 4.8), (12, 5.4), (13, 5.4), (14, 5.4)],
-    1900: [(3, 2.3), (4, 2.7), (5, 3.3), (6, 3.7), (7, 4.0), (8, 4.3), (9, 4.7), (10, 5.3), (11, 5.7), (12, 6.3), (13, 6.3), (14, 6.3)],
-    2550: [(3, 2.3), (4, 2.7), (5, 3.3), (6, 3.7), (7, 4.3), (8, 4.7), (9, 5.3), (10, 5.7), (11, 6.3), (12, 7.3), (13, 8.7), (14, 9.7)],
-    3050: [(3, 2.3), (4, 2.7), (5, 3.3), (6, 4.0), (7, 4.7), (8, 5.3), (9, 6.0), (10, 6.7), (11, 7.3), (12, 7.7), (13, 8.7), (14, 9.7)],
-    3600: [(3, 2.3), (4, 3.0), (5, 4.0), (6, 4.7), (7, 5.3), (8, 6.0), (9, 6.7), (10, 7.3), (11, 8.0), (12, 8.7), (13, 9.3), (14, 9.7)],
-    4200: [(3, 2.3), (4, 3.0), (5, 4.0), (6, 4.7), (7, 5.3), (8, 6.0), (9, 6.7), (10, 7.3), (11, 8.0), (12, 8.7), (13, 9.3), (14, 9.7)],
-    4900: [(3, 2.3), (4, 3.0), (5, 4.0), (6, 4.7), (7, 5.3), (8, 6.0), (9, 6.7), (10, 7.3), (11, 8.3), (12, 9.3), (13, 10.3), (14, 10.7)],
-    5800: [(3, 2.3), (4, 3.0), (5, 4.0), (6, 5.0), (7, 6.3), (8, 7.0), (9, 8.0), (10, 9.0), (11, 10.3), (12, 10.7), (13, 11.0), (14, 11.0)],
-    6500: [(3, 2.4), (4, 3.2), (5, 4.2), (6, 5.3), (7, 6.7), (8, 7.4), (9, 8.5), (10, 9.5), (11, 10.9), (12, 11.3), (13, 11.7), (14, 11.7)],
-}
-WORKER_CURVES = {
-    1500: [(3, 18), (4, 19), (5, 21), (6, 22), (7, 24), (8, 28), (9, 31), (10, 32), (11, 32), (12, 34), (13, 37), (14, 39)],
-    1900: [(3, 20), (4, 21), (5, 23), (6, 24), (7, 27), (8, 31), (9, 34), (10, 36), (11, 36), (12, 38), (13, 41), (14, 43)],
-    2550: [(3, 20), (4, 21), (5, 23), (6, 26), (7, 29), (8, 31), (9, 34), (10, 38), (11, 42), (12, 47), (13, 48), (14, 49)],
-    3050: [(3, 22), (4, 24), (5, 28), (6, 32), (7, 37), (8, 41), (9, 44), (10, 46), (11, 47), (12, 49), (13, 49), (14, 50)],
-    3600: [(3, 22), (4, 26), (5, 30), (6, 36), (7, 40), (8, 45), (9, 49), (10, 53), (11, 56), (12, 58), (13, 59), (14, 59)],
-    4200: [(3, 22), (4, 26), (5, 30), (6, 36), (7, 40), (8, 45), (9, 49), (10, 53), (11, 56), (12, 59), (13, 61), (14, 62)],
-    4900: [(3, 22), (4, 26), (5, 30), (6, 36), (7, 40), (8, 45), (9, 49), (10, 53), (11, 60), (12, 65), (13, 66), (14, 66)],
-    5800: [(3, 22), (4, 26), (5, 33), (6, 41), (7, 49), (8, 55), (9, 63), (10, 67), (11, 70), (12, 70), (13, 70), (14, 70)],
-    6500: [(3, 24), (4, 28), (5, 36), (6, 44), (7, 53), (8, 59), (9, 68), (10, 72), (11, 76), (12, 76), (13, 76), (14, 76)],
-}
+# Median unspent minerals + gas of real 1v1 ladder players by MMR and game minute (earlier crawl, 619
+# player-games, 2026). The supply, production and worker curves that used to sit here (25th-60th
+# percentile) are replaced by the LEAGUE DATA block.
 FLOAT_CURVES = {
     1500: [(3, 349), (4, 442), (5, 606), (6, 839), (7, 1099), (8, 1374), (9, 1569), (10, 1811), (11, 2088), (12, 2219), (13, 2769), (14, 3199)],
     1900: [(3, 317), (4, 402), (5, 551), (6, 763), (7, 999), (8, 1249), (9, 1426), (10, 1646), (11, 1898), (12, 2017), (13, 2517), (14, 2908)],
@@ -272,45 +353,107 @@ def curve_at(table, mmr: float, t: float, grow: float = 5.0) -> float:
     return at(table[keys[-1]])
 
 
-def supply_target(mmr: float, t: float) -> float:
-    if t < 180:
-        return 200
-    return min(200, curve_at(SUPPLY_CURVES, mmr, t, grow=5))
-
-
-def knob(table, mmr: float) -> float:
-    """Value of an (MMR, value) knob table at this MMR: interpolated, flat past both ends."""
-    if mmr <= table[0][0]:
+def knob(table, x: float) -> float:
+    """Value of an (x, value) table at x: interpolated, flat past both ends."""
+    if x <= table[0][0]:
         return table[0][1]
     for (m0, v0), (m1, v1) in zip(table, table[1:]):
-        if mmr <= m1:
-            return v0 + (v1 - v0) * (mmr - m0) / (m1 - m0)
+        if x <= m1:
+            return v0 + (v1 - v0) * (x - m0) / (m1 - m0)
     return table[-1][1]
 
 
-def spend_threshold(mmr: float, t: float) -> float:
-    """Minerals above which a player at this MMR is sitting on money (see OVERBANK)."""
-    return knob(OVERBANK, mmr) * curve_at(FLOAT_CURVES, mmr, t, grow=150)
+def league_weights(mmr: float) -> list:
+    """[(league, weight)]: the one or two leagues whose numbers this MMR uses (LEAGUE_ANCHORS)."""
+    a = LEAGUE_ANCHORS
+    if mmr <= a[0][1]:
+        return [(a[0][0], 1.0)]
+    for (l0, m0), (l1, m1) in zip(a, a[1:]):
+        if mmr <= m1:
+            f = (mmr - m0) / (m1 - m0)
+            return [(l0, 1 - f), (l1, f)]
+    return [(a[-1][0], 1.0)]
 
 
-def extra_production(mmr: float, t: float, minerals: float) -> int:
-    """Production buildings allowed above the real-player curve right now (0 unless over the bank line)."""
-    over = minerals - spend_threshold(mmr, t)
-    if t < OVERBANK_FROM or over <= 0:
-        return 0
-    return min(int(round(knob(EXTRA_PROD_MAX, mmr))), 1 + int(over // EXTRA_PROD_STEP))
+def league_num(mmr: float, fn) -> float:
+    """fn(league) blended across the leagues this MMR sits between."""
+    return sum(w * fn(lg) for lg, w in league_weights(mmr))
 
 
-def worker_goal(mmr: float, t: float, saturation: int, max_workers: int, by_time: int, minerals: float) -> int:
-    """Workers to aim for. Normally the lowest of: the level's max, what its bases hold (saturation =
-    16 per ready base + 3 per ready gas + 4), and what real players at this MMR have by this minute.
-    Sitting on money, the last limit goes and the max rises to SAT_WORKERS: idle town halls and a
-    bank mean more workers, at any level that would otherwise float it."""
-    normal = min(max_workers, max(22, saturation), by_time)
-    if t < OVERBANK_FROM or minerals <= spend_threshold(mmr, t):
-        return normal
-    ceiling = max(max_workers, int(round(knob(SAT_WORKERS, mmr))))
-    return max(normal, min(saturation, ceiling))
+def _monotone(table):
+    """Per league and race: minute rows with every column made non-decreasing over the game (the
+    late-minute rows only count games still running, so they can dip)."""
+    out = {}
+    for lg, races in table.items():
+        out[lg] = {}
+        for race, rows in races.items():
+            best, pts = None, []
+            for m in sorted(rows):
+                v = rows[m]
+                best = v if best is None else tuple(max(x, y) for x, y in zip(best, v))
+                pts.append((m, best))
+            out[lg][race] = pts
+    return out
+
+
+_MACRO_MONO = _monotone(LEAGUE_MACRO)
+
+
+def macro_row(league: str, race: str, t: float) -> tuple:
+    """(supply p25, supply p75, workers trained p25, p75, production mean) at game second t."""
+    pts = _MACRO_MONO[league][race]
+    minute = t / 60
+    if minute <= pts[0][0]:
+        return pts[0][1]
+    for (m0, v0), (m1, v1) in zip(pts, pts[1:]):
+        if minute <= m1:
+            f = (minute - m0) / (m1 - m0)
+            return tuple(a + (b - a) * f for a, b in zip(v0, v1))
+    return pts[-1][1]
+
+
+def macro_targets(mmr: float, race: str, t: float, u: float) -> tuple:
+    """(supply, workers trained, production buildings) a player of this MMR and race aims at, at the
+    draw u (0 = the league's 25th percentile game, 1 = its 75th)."""
+    sup = wrk = prod = 0.0
+    for lg, w in league_weights(mmr):
+        s25, s75, w25, w75, pm = macro_row(lg, race, t)
+        sup += w * (s25 + u * (s75 - s25))
+        wrk += w * (w25 + u * (w75 - w25))
+        prod += w * pm
+    return sup, wrk, prod + (u - 0.5) * PROD_SPREAD
+
+
+def draw_macro_u(style: str, rng=random) -> float:
+    c = MACRO_CENTRE.get(style, 0.5)
+    return max(0.0, min(1.0, c + rng.uniform(-MACRO_SPREAD, MACRO_SPREAD)))
+
+
+def worker_goal(t: float, trained_target: float, saturation: int, cap: int, consumed: int = 0) -> int:
+    """Live workers to aim for: the trained target less the workers real players have lost by now
+    (WORKER_LOSS) and, for Zerg, the drones that became buildings; never above its bases (saturation =
+    16 per ready base + 3 per ready gas + 4, at least 22) or the cap."""
+    alive = trained_target * (1 - knob(WORKER_LOSS, t)) - consumed
+    return int(min(cap, max(22, saturation), alive))
+
+
+def bank_trigger(mmr: float) -> tuple:
+    """(minerals, seconds): banked once minerals stay above the first for the second (LEAGUE_MISC, E)."""
+    return (league_num(mmr, lambda lg: LEAGUE_MISC[lg]["bank_trigger"]),
+            league_num(mmr, lambda lg: LEAGUE_MISC[lg]["bank_delay"]))
+
+
+def bank_state(since, now: float, minerals: float, trigger: float, delay: float):
+    """(new since, banked): since = when minerals went above the trigger, or None."""
+    if minerals <= trigger:
+        return None, False
+    since = now if since is None else since
+    return since, now - since >= delay
+
+
+def float_ceiling(mmr: float, t: float) -> float:
+    """Minerals + gas above which it always makes army (BANK_CEILING x the real median unspent)."""
+    return BANK_CEILING * curve_at(FLOAT_CURVES, mmr, t, grow=150)
 
 
 def upgrade_plan(mmr: float, base_level: int, t: float) -> tuple:
@@ -673,7 +816,12 @@ class KuroBot(BotAI):
         self.last_cam = -99.0
         self.cam_cycle = 0
         # --- personality state ---
+        # live-worker cap of its league (LEAGUE_MISC, E); styles move it below
+        self.cfg["max_workers"] = int(round(league_num(self.cfg["mmr"], lambda lg: LEAGUE_MISC[lg]["alive_cap"])))
         self.apply_style()
+        self.macro_u = draw_macro_u(self.profile["style"])     # this game's place in its league's range
+        self.bank_since = None
+        self.banked = self.banked_big = False
         self.attack_threshold = self.cfg["attack_supply"]
         self.base_attention = self.cfg.get("attention", 1.0)
         self.tilt = 0.0                 # 0..1, rises after lost fights, fades over a few minutes
@@ -716,7 +864,7 @@ class KuroBot(BotAI):
             for r in cfg["third_base_time"]:
                 cfg["third_base_time"][r] *= 0.84
             cfg["max_bases"] += 1
-            cfg["max_workers"] += 6
+            cfg["max_workers"] += 6         # (and a higher macro draw, MACRO_CENTRE)
             cfg["attack_supply"] = int(cfg["attack_supply"] * 1.35)
             cfg["cheese_chance"] = 0.0
             self.worker_mult = 1.07
@@ -1249,6 +1397,7 @@ class KuroBot(BotAI):
         if self.cfg["scout"]:
             await self._safe("scout", self.do_scouting)
 
+        await self._safe("bank", self.update_bank)
         if self.time - self.last_macro >= self.cfg["macro_interval"]:
             self.last_macro = self.time
             # Humans below masters lose track of macro while doing other things:
@@ -1281,7 +1430,7 @@ class KuroBot(BotAI):
         await self._safe("camera", self.human_camera)
         if os.environ.get("KUROBOT_DEBUG") and self.time - getattr(self, "_dbg_t", -99) >= 30:
             self._dbg_t = self.time
-            self.log(f"DBG {self.time_formatted} sup {self.supply_used}/{self.supply_cap} target {supply_target(self.cfg.get('mmr', 3000), self.time):.0f} "
+            self.log(f"DBG {self.time_formatted} sup {self.supply_used}/{self.supply_cap} target {self.supply_goal():.0f} banked {self.banked} "
                      f"wrk {self.supply_workers} min {self.minerals} gas {self.vespene} larva {self.larva.amount if self.race == Race.Zerg else '-'} "
                      f"cheese {self.cheese} attack {self.attacking} closing {self.closing} seen {self.enemy_seen_value()} distracted {getattr(self, 'distracted', None)}")
 
@@ -1794,15 +1943,34 @@ class KuroBot(BotAI):
         if same == 0:
             return True
         have = self.structures.of_type(self.PROD_TYPES).amount + sum(self.en_route(b) for b in (T.BARRACKS, T.GATEWAY))
-        cap = curve_at(PROD_CURVES, self.cfg.get("mmr", 3000), self.time, grow=0.5)
-        # Sitting on money: a few more than the curve (it used to stop here with thousands banked).
+        cap = self.targets()[2]
+        # Banked: up to BANK_EXTRA_PROD more (about the league's 75th percentile).
         return have < round(cap + 0.4) + self.extra_prod()
 
     def extra_prod(self) -> int:
-        """Production buildings it may add above the real-player curve because of its bank."""
-        if self.cheese:
-            return 0
-        return extra_production(self.cfg.get("mmr", 3000), self.time, self.minerals)
+        """Production buildings it may add above its target because of its bank."""
+        return BANK_EXTRA_PROD if (self.banked and not self.cheese) else 0
+
+    def race_letter(self) -> str:
+        return {Race.Terran: "T", Race.Zerg: "Z", Race.Protoss: "P"}.get(self.race, "T")
+
+    def targets(self) -> tuple:
+        """(supply, workers trained, production buildings) it aims at now (see macro_targets)."""
+        return macro_targets(self.cfg.get("mmr", 3000), self.race_letter(), self.time, self.macro_u)
+
+    def supply_goal(self) -> float:
+        if self.time < 180:
+            return 200
+        return min(200, self.targets()[0])
+
+    def update_bank(self):
+        """Banked = minerals above the league's trigger for its delay (one rule, see BANK_*)."""
+        trig, delay = bank_trigger(self.cfg.get("mmr", 3000))
+        if self.time < 240 or self.cheese:
+            self.bank_since, self.banked, self.banked_big = None, False, False
+            return
+        self.bank_since, self.banked = bank_state(self.bank_since, self.time, self.minerals, trig, delay)
+        self.banked_big = self.banked and self.minerals > BANK_BIG * trig
 
     def closing_now(self) -> bool:
         return bool(self.closing and self.attacking)
@@ -1813,24 +1981,16 @@ class KuroBot(BotAI):
     def wants_army(self) -> bool:
         # Low ranks "forget" production sometimes, but nobody sits on thousands of minerals:
         # past the bank limit it always spends (gold ~1200, bronze ~1800, diamond ~750).
-        # Never ahead of real players at this rank: above the supply curve it stops making army and
-        # floats money, like a real player who is behind on production (allowed +10 when defending).
+        # Above this game's supply target it slows down (ABOVE_TARGET_KEEP) instead of stopping, and
+        # above BANK_CEILING x the real median unspent it always makes army.
         # A bot that is closing out a won game keeps reinforcing: holding back there is the throw.
         if not self.cheese and not self.closing_now():
             mmr = self.cfg.get("mmr", 3000)
-            limit = supply_target(mmr, self.time)
-            if self.threats_near_bases():
-                limit += 10
-            # Workers made past the real-player worker curve (saturating on a bank) do not count
-            # against the supply curve, or better saturation would mean a smaller army.
-            if self.time >= 180:
-                limit += max(0.0, self.supply_workers - curve_at(WORKER_CURVES, mmr, self.time, grow=1.0))
-            if self.supply_used >= limit:
-                # Above the curve it floats money like a real player, but not more than real players do
-                # (FLOAT_CAP: less the higher the level).
-                float_cap = knob(FLOAT_CAP, mmr) * curve_at(FLOAT_CURVES, mmr, self.time, grow=150)
-                if self.minerals + self.vespene < float_cap:
-                    return False
+            if self.minerals + self.vespene > float_ceiling(mmr, self.time):
+                return True
+            limit = self.supply_goal() + (10 if self.threats_near_bases() else 0)
+            if self.supply_used >= limit and random.random() > ABOVE_TARGET_KEEP:
+                return False
         bank_limit = 500 + 2400 * self.cfg["skip_prod"]
         if self.minerals > bank_limit:
             return True
@@ -1840,17 +2000,15 @@ class KuroBot(BotAI):
 
     def worker_target(self) -> int:
         per_base = 16 * self.townhalls.ready.amount + 3 * self.gas_buildings.ready.amount
-        # Real players at this rank only get so many workers by a given time (Zerg bots overshot to
-        # 53 drones at 6:00 at plat; real plat median is ~39).
+        cap = self.cfg["max_workers"] + (ZERG_CAP_EXTRA if self.race == Race.Zerg else 0)
         if self.time < 180:
-            by_time = int(12 + 3.6 * self.time / 60)          # opening: everyone builds workers
-        else:
-            race_mult = {Race.Zerg: 1.15, Race.Protoss: 1.06}.get(self.race, 1.0)   # real players by race
-            by_time = int(round(race_mult * self.worker_mult * curve_at(WORKER_CURVES, self.cfg.get("mmr", 3000), self.time, grow=1.0)))
-        # A cheese or a one/two-base all-in keeps its cut economy whatever it has banked.
-        cut = bool(self.cheese) or (self.profile["style"] == "allin" and self.cfg["max_bases"] <= 2)
-        return worker_goal(self.cfg.get("mmr", 3000), self.time, per_base + 4, self.cfg["max_workers"], by_time,
-                           0 if cut else self.minerals)
+            # opening: everyone builds workers
+            return int(min(cap, max(22, per_base + 4), 12 + 3.6 * self.time / 60))
+        consumed = 0
+        if self.race == Race.Zerg:
+            # drones that became buildings count as trained (the data counts workers trained)
+            consumed = max(0, self.structures.exclude_type({T.CREEPTUMOR, T.CREEPTUMORBURROWED, T.CREEPTUMORQUEEN}).amount - 1)
+        return worker_goal(self.time, self.targets()[1], per_base + 4, cap, consumed)
 
     def make_workers(self, worker_type: T):
         if getattr(self, "distracted", False):
@@ -1933,6 +2091,8 @@ class KuroBot(BotAI):
             return False
         if b < 2:
             return self.supply_used >= (16 if self.race == Race.Zerg else 19)
+        if self.banked_big:
+            return True                 # BANK_BIG x the trigger: put the money into a base
         if b == 2:
             return self.time >= self.third_time
         # 4th and 5th: when bases are near saturation or late enough.
@@ -2054,12 +2214,9 @@ class KuroBot(BotAI):
             if self.want_next_base():
                 await self.expand()
 
-        # Banking: one extra barracks past the normal target; sitting on real money (OVERBANK), as
-        # many more as EXTRA_PROD_MAX allows for this level, two at a time.
-        bank = 700 + 800 * cfg["skip_prod"]
-        extra = self.extra_prod()
-        if (self.minerals > bank and self.count_with_pending(T.BARRACKS) < self.target_rax() + max(1, extra)
-                and self.already_pending(T.BARRACKS) < (2 if extra >= 2 else 1)):
+        # Banked (BANK_*): barracks past the normal target, one at a time; prod_room caps the total.
+        if (self.banked and self.supply_used < 190 and self.count_with_pending(T.BARRACKS) < self.target_rax() + self.extra_prod()
+                and self.already_pending(T.BARRACKS) < 1):
             await self.build_production(T.BARRACKS, main_spot)
 
         self.terran_addons()
@@ -2310,9 +2467,9 @@ class KuroBot(BotAI):
         # Macro hatch when floating larva-starved minerals
         macro_hatches = sum(1 for h in self.townhalls
                             if min(h.distance_to(e) for e in self.expansion_locations_list) > 4)
-        # (sitting on real money, OVERBANK: up to two more macro hatcheries)
+        # (banked, BANK_*: up to one more macro hatchery)
         if (self.minerals > 700 and not self.larva and not self.already_pending(T.HATCHERY)
-                and macro_hatches < 2 + min(2, self.extra_prod() // 2)):
+                and macro_hatches < 2 + self.extra_prod() // 2):
             await self.build(T.HATCHERY, near=self.start_location.towards(self.game_info.map_center, 8))
 
         if (not drones_needed or under_attack) and self.wants_army():
@@ -2483,12 +2640,11 @@ class KuroBot(BotAI):
             if cfg["micro"] >= 2 and self.bases() >= 3 and self.count_with_pending(T.ROBOTICSFACILITY) < 2 and self.can_afford(T.ROBOTICSFACILITY):
                 await self.build(T.ROBOTICSFACILITY, near=near_pylon())
 
-        # Banking: one extra gateway past the normal target, not a wall of them.
+        # Banked (BANK_*): gateways past the normal target, one at a time; prod_room caps the total.
         gate_target = max(2, int(round({2: 3, 3: 6, 4: 9, 5: 11}.get(self.bases(), 3) * cfg["prod_mult"])))
-        extra = self.extra_prod()       # sitting on real money (OVERBANK): more than the one extra
-        if (self.minerals > 700 + 800 * cfg["skip_prod"] and pylons
-                and self.count_with_pending(T.GATEWAY) + self.structures(T.WARPGATE).amount < gate_target + max(1, extra)
-                and self.already_pending(T.GATEWAY) < (2 if extra >= 2 else 1)):
+        if (self.banked and self.supply_used < 190 and pylons
+                and self.count_with_pending(T.GATEWAY) + self.structures(T.WARPGATE).amount < gate_target + self.extra_prod()
+                and self.already_pending(T.GATEWAY) < 1):
             await self.build(T.GATEWAY, near=near_pylon())
 
         # Research
