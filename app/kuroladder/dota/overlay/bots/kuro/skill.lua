@@ -210,6 +210,13 @@ function M.TeamLane(bot)
 		local a = GetLaneFrontAmount(team, lane, false)
 		if a > bestA + 0.03 then best, bestA = lane, a end
 	end
+	-- better: the nearest lane with something the team may take (M.PickLane); the furthest-pushed lane only when
+	-- that has no answer
+	if M.PickLane then
+		local okS, sk = pcall(M.Skill, bot)
+		local okP, lane = pcall(M.PickLane, bot, (okS and type(sk) == "number") and sk or 0.5)
+		if okP and lane ~= nil then best = lane end
+	end
 	teamLane[team] = { minute = minute, lane = best }
 	return best
 end
@@ -406,6 +413,43 @@ function M.OnTheirHighGround(bot)
 	return anc ~= nil and GetUnitToUnitDistance(bot, anc) < knob("hg_zone", 4400)
 end
 
+-- Which lane a team with the numbers takes. Real winners take the outermost standing tower nearest the fight in
+-- more than half of all conversions; the bots took the lane pushed furthest, which late in a game is the lane with
+-- nothing left but high ground. So: with the right to go up (M.MayGoUp) and a barracks of theirs already down,
+-- that lane, to finish; otherwise the nearest lane the team may take: one with a tier-1 or tier-2 tower standing
+-- (the distance is to that tower), or one it may go up (the distance is to its creep wave). Nil when there is
+-- neither: no outer tower anywhere and no right to go up.
+function M.PickLane(bot, s)
+	if knob("lane_pick", 1) ~= 1 then return nil end
+	local team = bot:GetTeam()
+	local cx, cy, n = 0, 0, 0
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then
+			local l = m:GetLocation()
+			cx, cy, n = cx + l.x, cy + l.y, n + 1
+		end
+	end
+	if n == 0 then return nil end
+	cx, cy = cx / n, cy / n
+	local best, bestD, why = nil, 1e9, nil
+	for _, lane in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
+		local tw = outerTower(lane)
+		local loc, kind = nil, nil
+		if tw ~= nil then loc, kind = tw:GetLocation(), "outer tower"
+		elseif M.MayGoUp(bot, lane, s) then
+			loc, kind = GetLaneFrontLocation(team, lane, 0), "high ground"
+			if raxOpen(lane) then return lane, "open barracks" end
+		end
+		if loc ~= nil then
+			local dx, dy = loc.x - cx, loc.y - cy
+			local d = math.sqrt(dx * dx + dy * dy)
+			if d < bestD then best, bestD, why = lane, d, kind end
+		end
+	end
+	return best, why
+end
+
 function M.Closing(bot)
 	if knob("closing", 1) ~= 1 then return nil end
 	local team, t = bot:GetTeam(), DotaTime()
@@ -426,24 +470,35 @@ function M.Closing(bot)
 		elseif lead >= 1 and minute >= knob("close_one_from", 28) and (M.Ahead(bot) or M.TeamHasAegis(bot)) then go = true
 		elseif theirs == 0 and gone >= 4 then go = true end
 	end
-	if not go then closeLane[team] = nil return nil end
-	if closeLane[team] == nil then                     -- picked when the chance opens, then kept until it closes
-		local best, bestA = LANE_MID, -1
-		for _, lane in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
-			local a = GetLaneFrontAmount(team, lane, false)
-			if a > bestA + 0.05 then best, bestA = lane, a end
-		end
-		closeLane[team] = best
-	end
-	-- not up their high ground without the right to be there (see M.MayGoUp): no close-out on that lane
+	if not go then closeLane[team], closeHeld[team] = nil, nil return nil end
+	local okS, sk = pcall(M.Skill, bot)
+	sk = (okS and type(sk) == "number") and sk or 0.5
+	local hg = knob("highground", 1) == 1
+	-- The lane is picked when the chance opens and kept while it is still one the team may take: when its last outer
+	-- tower falls and the team has no right to go on up, it turns to another lane instead of walking in.
 	local cl = closeLane[team]
-	if knob("highground", 1) == 1 and outerTower(cl) == nil and GetLaneFrontAmount(team, cl, false) >= knob("hg_amount", 0.7) then
-		local okS, sk = pcall(M.Skill, bot)
-		local okU, may = pcall(M.MayGoUp, bot, cl, okS and sk or 0.5)
-		if okU and not may then closeHeld[team] = true return nil end
+	if cl ~= nil and hg and outerTower(cl) == nil then
+		local okU, may = pcall(M.MayGoUp, bot, cl, sk)
+		if okU and not may then cl = nil end
 	end
+	if cl == nil then
+		local okP, lane, why = pcall(M.PickLane, bot, sk)
+		if okP and lane ~= nil then
+			cl = lane
+			note(bot, "KLC " .. (LANE_NAME[lane] or "?") .. ": " .. tostring(why) .. ", lead " .. lead)
+		elseif not hg or knob("lane_pick", 1) ~= 1 then
+			local best, bestA = LANE_MID, -1                -- the older rule: the lane pushed furthest
+			for _, lane2 in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
+				local a = GetLaneFrontAmount(team, lane2, false)
+				if a > bestA + 0.05 then best, bestA = lane2, a end
+			end
+			cl = best
+		end
+	end
+	closeLane[team] = cl
+	if cl == nil then closeHeld[team] = true return nil end       -- nothing the team may take: no close-out (Roshan, farm, the map)
 	closeHeld[team] = nil
-	return closeLane[team]
+	return cl
 end
 
 -- Getting there: a team that wins a fight at its own base does not walk the length of the map while the dead

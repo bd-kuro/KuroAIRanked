@@ -293,7 +293,10 @@ def test_same_seed_same_game_on_both_runtimes(runtimes):
 
 # ------------------------------------------------------------------------------------------------- scenarios
 def closing_game(rt, minute=20, down=3, **kw):
-    """Minute `minute`, Radiant's top lane pushed furthest, `down` Dire heroes dead for the next two minutes."""
+    """Minute `minute`, Radiant's top lane pushed furthest, `down` Dire heroes dead for the next two minutes.
+    (lane_pick = 0: the lane is the one pushed furthest, as before script 1.4; the pick by what is standing has its
+    own test.)"""
+    kw["knobs"] = dict({"lane_pick": 0}, **(kw.get("knobs") or {}))
     g = rt.game(seed=3, light=True, no_selection=True, traits=hz.default_traits(), **kw)
     g.set_time(minute * 60)
     g.event("front", lane=hz.LANE_TOP, amount=0.7)
@@ -556,7 +559,7 @@ def deaths_game(rt, dead, own_dead=(), light=True, level=18):
     """Minute 20, Radiant's top lane pushed furthest. The Dire heroes in `dead` are level `level` and die at 20:00
     (kept dead 75 s; skill.lua guesses 6 + 3.7 x 18 = 72.6 s for that level). S.Closing has been watching since
     19:50, as it does in a game where it is asked every frame."""
-    g = rt.game(seed=3, light=light, no_selection=light, traits=hz.default_traits())
+    g = rt.game(seed=3, light=light, no_selection=light, traits=hz.default_traits(), knobs={"lane_pick": 0})
     g.set_time(19 * 60 + 50)
     g.event("front", lane=hz.LANE_TOP, amount=0.65)
     for pid in dead:
@@ -784,6 +787,69 @@ def test_high_ground_entry_needs_a_lead_that_lasts_and_is_left_in_time(rt):
     g2 = hg_two_dead(rt, 3)
     assert g2.desire(0, "retreat", 0.2) < 0.3
     clean(rt, "high ground entry")
+
+
+def test_the_lane_is_picked_by_what_is_standing(rt):
+    """Three of theirs dead at minute 22, the Radiant five at the bottom of the map. All outer towers up: the lane
+    whose outer tower is nearest (bottom), not the one pushed furthest (top). Top's outer towers gone and no right
+    to go up (a short lead): still bottom, and when bottom's outer towers are gone too, mid. Nothing outer left
+    anywhere and no right to go up: no close-out at all. With a long lead and a barracks down: that lane."""
+    def setup(level, gone=(), rax=None, where=(4500, -6000)):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0}
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
+        g.set_time(22 * 60 - 10)
+        g.event("front", lane=hz.LANE_TOP, amount=0.8)
+        g.event("front", lane=hz.LANE_MID, amount=0.55)
+        g.event("front", lane=hz.LANE_BOT, amount=0.5)
+        for tid in gone:
+            g.event("tower", team=D, id=tid, gone=True)
+        if rax is not None:
+            g.W.barracks[D][rax]._alive = False
+        for pid in range(5):
+            g.event("place", pid=pid, x=where[0] - 80 * pid, y=where[1], seconds=900)
+        for pid in (7, 8, 9):
+            g.event("level", pid=pid, level=level)
+        quiet(g, 0)
+        g.S(R).Closing(g.with_bot(0))
+        g.set_time(22 * 60)
+        for pid in (7, 8, 9):
+            g.event("kill", pid=pid, by=0)
+            g.event("dead_for", pid=pid, seconds=200)
+        quiet(g, 0)
+        return g
+    top, mid, bot = (0, 1), (3, 4), (6, 7)               # tier-1 and tier-2 tower ids per lane
+    g = setup(5)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_BOT
+    assert g.desire(1, "push_bot", 0.3) >= 0.9 and g.desire(1, "push_top", 0.95) <= 0.25
+    cl = lambda game: game.S(R).Closing(game.with_bot(0))
+    assert cl(setup(5, gone=top)) == hz.LANE_BOT
+    assert cl(setup(5, gone=top + bot)) == hz.LANE_MID
+    g = setup(5, gone=top + mid + bot)
+    assert g.S(R).Closing(g.with_bot(0)) is None
+    assert all(g.desire(1, k, 0.6) <= 0.6 for k in PUSH.values())        # no close-out call, and top is held back
+    assert g.desire(1, "push_top", 0.6) <= 0.25
+    # every outer tower gone and a lead that lasts (level 10: 43 s): up the lane whose wave is already there (top);
+    # a lead long enough to bring a wave along (level 18: 73 s): the nearest lane
+    assert cl(setup(10, gone=top + mid + bot)) == hz.LANE_TOP
+    assert cl(setup(18, gone=top + mid + bot)) == hz.LANE_BOT
+    # a long lead and a mid barracks down: mid, though bottom's outer tower is nearer
+    g = setup(18, gone=mid, rax=2)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
+    # the lane a level team pushes on a pick (TeamLane) follows the same pick
+    g = setup(5)
+    assert g.S(R).TeamLane(g.with_bot(0)) == hz.LANE_BOT
+    # the last outer tower of the lane falls during the close-out: the team turns to another lane instead of going up
+    g = setup(5)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_BOT
+    for tid in bot:
+        g.event("tower", team=D, id=tid, gone=True)
+    g.event("front", lane=hz.LANE_BOT, amount=0.75)
+    g.set_time(g.time + 3)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=200)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
+    clean(rt, "lane pick")
 
 
 def test_high_ground_after_the_first_barracks(rt):
