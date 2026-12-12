@@ -9,7 +9,7 @@ export async function call(env, path, body, { token, now } = {}) {
   const realNow = Date.now;
   if (now) Date.now = () => now * 1000;
   try {
-    const headers = { "content-type": "application/json", "x-admin-key": "test" };
+    const headers = { "content-type": "application/json", "x-admin-key": "test", "user-agent": "KuroLadder/9.9.9" };
     if (token) headers.authorization = "Bearer " + token;
     const req = new Request("http://test" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
     const res = await worker.fetch(req, env, { waitUntil() {} });
