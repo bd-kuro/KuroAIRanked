@@ -1,7 +1,7 @@
 {
- "version": "1.9.1",
- "notes": "Grandmaster on the shared ladder now has members. The list is drawn once a day from the top 50 players who have reached the Masters line, and nobody enters or leaves in between.\nTo stay a Grandmaster you play 15 ranked games every three weeks. The count only starts once you are in; fall short and you are left out until you have played them.\nAlso in 1.9: StarCraft II chat and bot friends, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
+ "version": "1.9.2",
+ "notes": "Learn has a new Attack timings tab: five standard timing attacks for each race, with the minute they hit, what you leave with, how to get there and what to do if it fails. Filter by matchup.\nGrandmaster on the shared ladder now has members. The list is drawn once a day from the top 50 players who have reached the Masters line, and nobody enters or leaves in between.\nTo stay a Grandmaster you play 15 ranked games every three weeks. The count only starts once you are in; fall short and you are left out until you have played them.\nAlso in 1.9: StarCraft II chat and bot friends, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
  "file": "update/KuroLadder_update.zip",
- "size": 532156,
- "sha256": "343c8b3f187448917816e6266e4bb4fb0833fce1cf46132151ae2f3d16005a59"
+ "size": 535744,
+ "sha256": "8aac06d4adadee8b19a93486fc80f31e42ff6353f58f120d96d20bdc9ed090c8"
 }
