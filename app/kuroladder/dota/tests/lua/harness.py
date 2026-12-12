@@ -406,6 +406,22 @@ class Game:
             B.probe.tp.set = None
         return r if isinstance(r, tuple) else (r, None, None, None)
 
+    def smoke(self, pid, base=0):
+        """The installed Smoke of Deceit rule of this bot with upstream's own rule answering `base`."""
+        rec = self.g.rec(self.g, pid)
+        B = rec[0] if isinstance(rec, tuple) else rec
+        self.W.current = B.unit
+        self.rt.mock.setWorld(self.W)
+        B.probe.smoke.set = self.rt.table({"v": base})
+        try:
+            r = B.smoke(None)
+        finally:
+            B.probe.smoke.set = None
+        return r if isinstance(r, tuple) else (r, None, None, None)
+
+    def Sup(self, team):
+        return self.g.byTeam[team].env.require("bots/kuro/support")
+
     def env(self, team):
         return self.g.byTeam[team].env
 

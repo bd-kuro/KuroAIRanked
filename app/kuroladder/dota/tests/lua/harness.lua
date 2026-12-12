@@ -292,7 +292,7 @@ end
 
 local LIGHT_HEAD = {
 	["bots/mode_team_roam_generic.lua"] = "local X = {} local bot = GetBot() function X.GetLastHitCreep() return nil end function GetDesire() return 0 end function Think() end",
-	["bots/ability_item_usage_generic.lua"] = "local X = { ConsiderItemDesire = { item_tpscroll = function() return 0 end }, GetPushTPLocation = function() return nil end } function AbilityUsageThink() end function ItemUsageThink() end function AbilityLevelUpThink() end",
+	["bots/ability_item_usage_generic.lua"] = "local X = { ConsiderItemDesire = { item_tpscroll = function() return 0 end, item_smoke_of_deceit = function() return 0 end }, GetPushTPLocation = function() return nil end } function AbilityUsageThink() end function ItemUsageThink() end function AbilityLevelUpThink() end",
 	["bots/mode_farm_generic.lua"] = "local bot = GetBot() local bEarlyGame, nDeaths = false, 0 function GetDesire() return 0 end function Think() end",
 }
 local LIGHT_DEFAULT = "local bot = GetBot() function GetDesire() return 0 end function Think() end"
@@ -314,14 +314,14 @@ local function loadBot(T, bot, cfg)
 		if env ~= nil then
 			local top = rawget(env, "GetDesire")
 			if type(top) == "function" then
-				B.probe[kind] = probeBase(top, { "kfDesire" }, "kuroBase")
+				B.probe[kind] = probeBase(top, { "ksDesire", "kfDesire" }, "kuroBase")
 				if B.probe[kind] == nil then violation("hook not found on GetDesire of " .. rel, "no kuroBase upvalue: the installer's hook did not wrap this file's GetDesire", { hero = bot._name }) end
 			elseif ok then
 				violation("no GetDesire after loading " .. rel, "the file loaded but defines no GetDesire", { hero = bot._name })
 			end
 			if kind == "farm" then
 				local think = rawget(env, "Think")
-				if type(think) == "function" then B.probe.farm_think = probeBase(think, {}, "kfThink") end
+				if type(think) == "function" then B.probe.farm_think = probeBase(think, { "ksThink" }, "kfThink") end
 			end
 		end
 	end
@@ -342,6 +342,11 @@ local function loadBot(T, bot, cfg)
 			if B.probe.tp == nil then violation("hook not found on the Town Portal Scroll rule in " .. rel, "X.ConsiderItemDesire.item_tpscroll is not wrapped", { hero = bot._name }) end
 		elseif ok then
 			violation("no Town Portal Scroll rule after loading " .. rel, "X.ConsiderItemDesire.item_tpscroll is missing", { hero = bot._name })
+		end
+		if type(X) == "table" and type(X.ConsiderItemDesire) == "table" and type(X.ConsiderItemDesire.item_smoke_of_deceit) == "function" then
+			B.smoke = X.ConsiderItemDesire.item_smoke_of_deceit
+			B.probe.smoke = probeBase(B.smoke, {}, "kuroSmoke")
+			if B.probe.smoke == nil then violation("hook not found on the Smoke of Deceit rule in " .. rel, "X.ConsiderItemDesire.item_smoke_of_deceit is not wrapped", { hero = bot._name }) end
 		end
 		if env ~= nil then
 			local a, i = rawget(env, "AbilityUsageThink"), rawget(env, "ItemUsageThink")

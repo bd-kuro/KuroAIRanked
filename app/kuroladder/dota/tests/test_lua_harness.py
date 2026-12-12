@@ -999,6 +999,225 @@ def test_seat_keys_fall_back_to_hero_then_team(rt):
     clean(rt, "seat fallbacks", ours_only=True)
 
 
+# ------------------------------------------------------------------------------------------------- supports by rank
+HOME_R = (-3300, -3300)            # a quiet spot in the Radiant jungle, far from every tower and lane
+
+
+def support_game(rt, mmr, seed=1, team=0.5, knobs=None, minute=0):
+    tr = hz.default_traits()
+    for h in tr:
+        tr[h]["team"] = team
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0}
+    kn.update(knobs or {})
+    g = rt.game(seed=seed, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(mmr), traits=tr, knobs=kn,
+                start_at=60 * minute)
+    return g
+
+
+def play_smokes(g, until_min=42, step=15):
+    """The Radiant pos 5 walks with a friend, a gank is called all game long, and every time its smoke rule says
+    "now" the smoke is used (the buff shows for a few seconds). Returns the minutes of each use."""
+    used = []
+    for pid in (3, 4):
+        g.event("place", pid=pid, x=HOME_R[0] + 100 * pid, y=HOME_R[1], seconds=99999)
+    b = g.bot(4)
+    while g.time < 60 * until_min:
+        quiet(g, step)
+        b.kuroSmokeWant = g.time + 60
+        d = g.smoke(4, 0)[0]
+        if d and d > 0:
+            used.append(g.time / 60.0)
+            b._mods = g.rt.table({"modifier_smoke_of_deceit": True})
+            quiet(g, 2)
+            g.smoke(4, 0)
+            b._mods = g.rt.table({})
+    return used
+
+
+def test_smokes_per_game_and_first_smoke_follow_the_medal(jit):
+    """Real medians per team per game: 0 at Herald, 4.5 at Archon, 6 at Immortal; first smoke at 18.6 / 12.3 / 7.4
+    minutes. With a gank on call all game the team uses about that many, the first about then, never two close
+    together; a support who plays for the team uses more than one who does not."""
+    seeds = range(1, 11)
+    out = {}
+    for mmr in (380, 2700, 5700):
+        runs = [play_smokes(support_game(jit, mmr, seed=sd)) for sd in seeds]
+        out[mmr] = (sum(len(r) for r in runs) / float(len(runs)), [r[0] for r in runs if r], runs)
+        for r in runs:
+            assert all(b - a >= 2.4 for a, b in zip(r, r[1:])), r
+    assert out[380][0] <= 0.3, out[380][0]
+    assert 3.5 <= out[2700][0] <= 5.5, out[2700][0]
+    assert 5.0 <= out[5700][0] <= 7.0, out[5700][0]
+    first = lambda m: sum(out[m][1]) / len(out[m][1])
+    assert 9.5 <= first(2700) <= 15.5 and 5.0 <= first(5700) <= 10.5, (first(2700), first(5700))
+    lo = sum(len(play_smokes(support_game(jit, 2700, seed=sd, team=0.05))) for sd in seeds)
+    hi = sum(len(play_smokes(support_game(jit, 2700, seed=sd, team=0.95))) for sd in seeds)
+    assert hi > lo * 1.3, (lo, hi)
+    clean(jit, "smokes", ours_only=True)
+
+
+def test_smoke_rule_edges(rt):
+    """Not due: Open Hyper AI's own wish to use it is turned down. Before the horn, with smokes=0, or for a bot
+    without a skill: its answer stands. Due but nobody beside it, an enemy in sight, or no gank called: not used."""
+    g = support_game(rt, 380, minute=20)
+    assert g.smoke(4, 0.75)[0] == 0                                      # a Herald team does not smoke
+    g.set_time(-30)
+    assert g.smoke(4, 0.75)[0] == 0.75
+    g = support_game(rt, 380, minute=20, knobs={"smokes": 0})
+    assert g.smoke(4, 0.75)[0] == 0.75
+    g = rt.game(seed=2, light=True, no_selection=True, skill=None, start_at=1200)
+    assert g.smoke(4, 0.75)[0] == 0.75
+    kn = {"smoke_first_jitter": 0}
+    g = support_game(rt, 5700, minute=12, knobs=kn)
+    for pid in (3, 4):
+        g.event("place", pid=pid, x=HOME_R[0] + 100 * pid, y=HOME_R[1], seconds=600)
+    quiet(g)
+    assert g.smoke(4, 0.75)[0] == 0.75                                   # due: the base script's own use goes through
+    assert g.smoke(4, 0)[0] == 0                                         # no gank called
+    g.bot(4).kuroSmokeWant = g.time + 30
+    assert g.smoke(4, 0)[0] > 0 and g.smoke(4, 0)[3] == "kuro_smoke"
+    g.event("foes_near", pid=4, n=1, dist=900, seconds=20)
+    quiet(g)
+    assert g.smoke(4, 0)[0] == 0
+    g2 = support_game(rt, 5700, minute=12, knobs=kn)
+    g2.event("place", pid=4, x=HOME_R[0], y=HOME_R[1], seconds=600)       # alone
+    quiet(g2)
+    g2.bot(4).kuroSmokeWant = g2.time + 30
+    assert g2.smoke(4, 0)[0] == 0
+    # buying: a Herald support never (after the horn); an Immortal one shortly before the first is due
+    Sup = support_game(rt, 380, minute=20).Sup(R)
+    gh = support_game(rt, 380, minute=20)
+    assert gh.Sup(R).SmokeBuy(gh.with_bot(4)) is False
+    gi = support_game(rt, 5700, minute=3, knobs=kn)
+    assert gi.Sup(R).SmokeBuy(gi.with_bot(4)) is False
+    gi.set_time(60 * 7.4 - 30)
+    assert gi.Sup(R).SmokeBuy(gi.with_bot(4)) is True
+    clean(rt, "smoke edges", ours_only=True)
+
+
+def play_stacks(g, pids=(3, 4), minutes=range(2, 40), camp=(-500, -3300)):
+    """Both Radiant supports stand free near a camp every minute of the game (the most a game could offer);
+    returns (stacks the team made, what each did in its last attempt)."""
+    Sup = g.Sup(R)
+    seen = {}
+    for m in minutes:
+        for sec in list(range(36, 60)) + [60, 61, 62, 63, 64]:
+            g.set_time(60 * m + sec)
+            for pid in pids:
+                # the mock does not walk: free near the camp, arrived by x:50, and gone again after the hit
+                off = 900 if sec < 50 else 500 if sec < 56 else 1200
+                g.event("place", pid=pid, x=camp[0] - off, y=camp[1] - 100 * (pid - 3), seconds=3)
+                b = g.with_bot(pid)
+                d = Sup.Desire(b, 0.2)
+                if d is not None:
+                    Sup.Think(b)
+                    seen.setdefault(pid, []).append((m, sec, b._lastAction if b._lastActionAt == g.time else None))
+    return Sup.Team(g.with_bot(pids[0])).stacks, seen
+
+
+def test_stacks_per_game_follow_the_medal(jit):
+    """Camp stacks per team per game: 1.5 at Herald, 3 at Archon, 7 at Immortal. The rule rolls once per support
+    per free minute; here every one of the 76 support-minutes is free and beside a camp, against the 22 the default
+    assumes a real game offers, so the counts are the medians times 76/22. A support that plays for the team stacks
+    more; a core never stacks; nothing happens without a skill."""
+    scale = 76 / 22.0
+    seeds = range(1, 9)
+    got = {}
+    for mmr, median in ((380, 1.5), (2700, 3.0), (5700, 7.0)):
+        got[mmr] = sum(play_stacks(support_game(jit, mmr, seed=sd))[0] for sd in seeds) / float(len(seeds))
+        assert 0.6 * median * scale <= got[mmr] <= 1.45 * median * scale, (mmr, got[mmr], median * scale)
+    assert got[380] < got[2700] < got[5700], got
+    lo = sum(play_stacks(support_game(jit, 2700, seed=sd, team=0.05))[0] for sd in seeds)
+    hi = sum(play_stacks(support_game(jit, 2700, seed=sd, team=0.95))[0] for sd in seeds)
+    assert hi > lo * 1.4, (lo, hi)
+    assert play_stacks(support_game(jit, 5700, seed=3), pids=(0, 1))[0] == 0
+    assert play_stacks(support_game(jit, 5700, seed=3, knobs={"stacks": 0}))[0] == 0
+    g = jit.game(seed=2, light=True, no_selection=True, set_assigned_role=True, skill=None)
+    assert play_stacks(g)[0] == 0
+    clean(jit, "stacks", ours_only=True)
+
+
+def test_a_stack_is_walk_wait_hit_and_lead_away(rt):
+    """One attempt, second by second: the support walks to the camp and waits, hits a creep once at about x:53,
+    then walks straight away from the camp until just past the minute. An enemy hero turning up, or the team
+    closing out, ends it at once."""
+    g = support_game(rt, 5700, seed=5, knobs={"stack_chances": 0.5, "stack_err": 0})     # always goes
+    stacks, seen = play_stacks(g, pids=(3,), minutes=[6])
+    acts = [(sec, a) for _, sec, a in seen[3]]
+    assert stacks == 1
+    hits = [sec for sec, a in acts if a == "Action_AttackUnit"]
+    assert hits and 53 <= hits[0] <= 54 and hits[-1] <= 55, acts
+    assert any(a == "Action_MoveToLocation" for sec, a in acts if sec > hits[-1]), acts
+    assert max(sec for sec, _ in acts) <= 63 and g.bot(3).kuroStack is None, acts
+    # the walk away is away from the camp
+    b = g.bot(3)
+    camp = (-500, -3300)
+    # an enemy shows up mid-attempt: dropped
+    g = support_game(rt, 5700, seed=5, knobs={"stack_chances": 0.5, "stack_err": 0})
+    Sup = g.Sup(R)
+    g.set_time(60 * 6 + 40)
+    g.event("place", pid=3, x=camp[0] - 900, y=camp[1], seconds=60)
+    b = g.with_bot(3)
+    assert Sup.Desire(b, 0.2) is not None and Sup.Active(b)
+    g.event("foes_near", pid=3, n=1, dist=700, seconds=20)
+    g.set_time(60 * 6 + 42)
+    b = g.with_bot(3)
+    assert Sup.Desire(b, 0.2) is None and not Sup.Active(b)
+    # running from something (the farm mode says 0.9+): not now
+    g = support_game(rt, 5700, seed=5, knobs={"stack_chances": 0.5})
+    g.set_time(60 * 6 + 40)
+    g.event("place", pid=3, x=camp[0] - 900, y=camp[1], seconds=60)
+    assert g.Sup(R).Desire(g.with_bot(3), 0.95) is None
+    # through the installed hook on the farm mode: the stack desire comes out of GetDesire
+    g = support_game(rt, 5700, seed=5, knobs={"stack_chances": 0.5})
+    g.set_time(60 * 6 + 40)
+    g.event("place", pid=3, x=camp[0] - 900, y=camp[1], seconds=60)
+    quiet(g, 0)
+    assert abs(g.desire(3, "farm", 0.2) - 0.62) < 1e-6
+    clean(rt, "one stack", ours_only=True)
+
+
+def test_supports_buy_the_other_ward_type(jit):
+    """Open Hyper AI's pos 5 buys observers only and its pos 4 sentries only. Ours: the pos 5 also buys sentries
+    (3.0 per 10 minutes at Herald to 4.3 at Immortal) and the pos 4 observers (1.3 to 1.6), leaving one observer
+    in the shop for the pos 5. Counted over 30 minutes with a full shop and each ward planted as soon as bought."""
+    def run(mmr, team=0.5, knobs=None):
+        kn = {"builds": 0}
+        kn.update(knobs or {})
+        g = support_game(jit, mmr, seed=4, team=team, knobs=kn)
+        g.W.stock = jit.table({"item_ward_sentry": 99, "item_ward_observer": 99})
+        g.W.cost = jit.table({"item_ward_sentry": 50, "item_ward_observer": 0})
+        Sup = g.Sup(R)
+        n = {}
+        for t in range(0, 1800, 4):
+            g.set_time(t)
+            for pid in range(5):
+                b = g.with_bot(pid)
+                b._gold = 500
+                Sup.BuyThink(b)
+                for name in ("item_ward_sentry", "item_ward_observer"):
+                    slot = b.FindItemSlot(b, name)
+                    if slot >= 0:
+                        n[(pid, name)] = n.get((pid, name), 0) + 1
+                        b._items[slot] = None
+        return n
+    lo, hi = run(380), run(5700)
+    assert set(lo) == set(hi) == {(4, "item_ward_sentry"), (3, "item_ward_observer")}, (lo, hi)        # supports only
+    per10 = lambda n, k, minutes: n[k] / (minutes / 10.0)
+    assert 2.5 <= per10(lo, (4, "item_ward_sentry"), 26) <= 3.5 and 3.7 <= per10(hi, (4, "item_ward_sentry"), 26) <= 4.9, (lo, hi)
+    assert 1.0 <= per10(lo, (3, "item_ward_observer"), 24) <= 1.7 and 1.2 <= per10(hi, (3, "item_ward_observer"), 24) <= 2.0, (lo, hi)
+    assert run(2700, team=0.95)[(4, "item_ward_sentry")] > run(2700, team=0.05)[(4, "item_ward_sentry")]
+    assert run(2700, knobs={"sup_wards": 0}) == {}
+    # one observer left in the shop: the pos 4 leaves it
+    g = support_game(jit, 5700, seed=4, knobs={"builds": 0}, minute=10)
+    g.W.stock = jit.table({"item_ward_observer": 1})
+    b = g.with_bot(3)
+    b._gold = 500
+    g.Sup(R).BuyThink(b)
+    assert b.FindItemSlot(b, "item_ward_observer") < 0
+    clean(jit, "ward buying", ours_only=True)
+
+
 @pytest.mark.xfail(strict=True, reason="F4: Open Hyper AI replaces print() for the whole team VM (FunLib/aba_global_overrides.lua:74, "
                                        "a no-op unless Utils.DebugMode), so kuro/report.lua's [KUROLADDER] LOADED / BEAT / END "
                                        "lines never reach the console once upstream's files are loaded")

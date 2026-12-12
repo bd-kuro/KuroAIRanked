@@ -530,17 +530,38 @@ function Unit:ActionImmediate_Chat(text, all)
 	if #c < 400 then c[#c + 1] = string.format("%.0f %s %s: %s", World.time, self._team == RAD and "R" or "D", self._name:sub(15), tostring(text)) end
 	World.chatCount = (World.chatCount or 0) + 1
 end
-function Unit:ActionImmediate_PurchaseItem() Diag.actions.ActionImmediate_PurchaseItem = (Diag.actions.ActionImmediate_PurchaseItem or 0) + 1 return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+-- Buying: the mock has a shop only for what a test stocks (World.stock[name] = count, World.cost[name]); anything
+-- else is refused the way it always was (not enough gold). A bought item lands in the first empty slot.
+function Unit:ActionImmediate_PurchaseItem(name)
+	Diag.actions.ActionImmediate_PurchaseItem = (Diag.actions.ActionImmediate_PurchaseItem or 0) + 1
+	local W = World
+	local stock = W.stock and W.stock[name]
+	if stock == nil then return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+	if stock <= 0 then return K.PURCHASE_ITEM_OUT_OF_STOCK end
+	local cost = (W.cost and W.cost[name]) or 500
+	if (self._gold or 0) < cost then return K.PURCHASE_ITEM_INSUFFICIENT_GOLD end
+	self._gold = self._gold - cost
+	W.stock[name] = stock - 1
+	W.bought = W.bought or {}
+	W.bought[#W.bought + 1] = { pid = self._pid, name = name, time = W.time }
+	self._items = self._items or {}
+	for slot = 0, 8 do
+		if self._items[slot] == nil then self._items[slot] = newAbility(self, name, slot, true) break end
+	end
+	return K.PURCHASE_ITEM_SUCCESS
+end
+function Unit:GetCurrentMovementSpeed() return self._speed or 320 end
+function Unit:GetCourierValue() return self._courierValue or 0 end
 
 -- real unit API names this mock answers with a constant of the right type (every call is counted)
 local UNIT_CONSTANTS = {
 	GetHealthRegen = 5, GetManaRegen = 2, GetArmor = 5, GetMagicResist = 0.25, GetSpellAmp = 0, GetEvasion = 0,
 	GetBaseDamage = 50, GetBaseDamageVariance = 4, GetAttackSpeed = 110, GetSecondsPerAttack = 1.3, GetAttackPoint = 0.4,
-	GetLastAttackTime = 0, GetAttackProjectileSpeed = 900, GetCurrentMovementSpeed = 320, GetBaseMovementSpeed = 300,
+	GetLastAttackTime = 0, GetAttackProjectileSpeed = 900, GetBaseMovementSpeed = 300,
 	GetBoundingRadius = 24, GetCurrentVisionRange = 1800, GetDayTimeVisionRange = 1800, GetNightTimeVisionRange = 800,
 	GetAcquisitionRange = 800, GetAnimActivity = 1500, GetAnimCycle = 0, GetMovementDirectionStability = 1,
 	GetStunDuration = 0, GetSlowDuration = 0, GetRemainingLifespan = 0, GetRespawnTime = 0, GetBuybackCost = 9999,
-	GetBuybackCooldown = 0, HasBuyback = false, GetStashValue = 0, GetCourierValue = 0, GetBountyXP = 0,
+	GetBuybackCooldown = 0, HasBuyback = false, GetStashValue = 0, GetBountyXP = 0,
 	GetBountyGoldMin = 0, GetBountyGoldMax = 0, GetXPNeededToLevel = 100, GetAbilityPoints = 0, GetAbilityTarget = "nil",
 	GetCurrentActionType = 1, NumQueuedActions = 0, GetQueuedActionType = 0, GetCurrentActiveAbility = "nil",
 	GetMostRecentPing = "ping", GetIncomingTrackingProjectiles = "list", GetModifierList = "list", NumModifiers = 0,
@@ -879,7 +900,7 @@ local GLOBAL_CONSTANTS = {
 	GetLinearProjectileByHandle = "nil", GetAvoidanceZones = "list", AddAvoidanceZone = 0, RemoveAvoidanceZone = "nil",
 	GetAllTrees = "list", GetTreeLocation = "origin", GetRuneStatus = 0, GetRuneType = -1, GetRuneTimeSinceSeen = 0,
 	GetRuneSpawnLocation = "origin", GetShopLocation = "origin", GetShrine = "nil", GetShrineCooldown = 0, IsShrineHealing = false,
-	GetItemCost = 500, GetItemStockCount = 1, GetItemComponents = "list", IsItemPurchasedFromSecretShop = false,
+	GetItemComponents = "list", IsItemPurchasedFromSecretShop = false,
 	IsItemPurchasedFromSideShop = false, GetDefendLaneDesire = 0, GetPushLaneDesire = 0, GetFarmLaneDesire = 0,
 	GetRoamDesire = 0, GetRoamTarget = "nil", GetRoshanDesire = 0, GetWorldBounds = "bounds", GetHeroPickState = 1,
 	GetCMPhaseTimeRemaining = 0, IsInCMBanPhase = false, IsInCMPickPhase = false, GetCMCaptain = -1, IsCMPickedHero = false,
@@ -976,6 +997,8 @@ function Mock.newTeamEnv(W, team)
 		return { closest_point = c, within = f >= 0 and f <= 1, distance = dist(p, c) }
 	end
 	function G.GetRoshanKillTime() return W.roshanKill end
+	function G.GetItemStockCount(name) return (W.stock and W.stock[name]) or 1 end
+	function G.GetItemCost(name) return (W.cost and W.cost[name]) or 500 end
 	function G.GetNeutralSpawners()
 		local out = {}
 		for i, c in ipairs(CAMPS) do out[i] = { idx = i, team = c[1], type = c[2], location = c[3], speed = "normal", min = c[3], max = c[3] } end
