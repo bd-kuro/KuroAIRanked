@@ -380,6 +380,59 @@ async function voidGame6253(env) {
   ]);
 }
 
+// Owner tool: call off one counted ranked game between a person and a ladder bot (someone had to leave for a
+// reason outside the game). Both sides get back the rating, the win or loss and the streak step the game
+// gave them, a placement game is handed back, and the game stays in the history marked "called off".
+// Achievements already earned are kept. Running it twice changes nothing.
+async function voidGame(env, id) {
+  const g = await first(env, "SELECT * FROM games WHERE id=?1 AND a<0 AND b>0 AND note='' AND winner<>0", id);
+  if (!g) return { ok: false, error: "No counted ranked game with that number (already called off, or not a person against a ladder bot)." };
+  const pid = -g.a, race = g.a_race || "terran", won = g.winner === g.a;
+  const p = await first(env, "SELECT * FROM players WHERE id=?", pid);
+  const e = p && await first(env, "SELECT * FROM player_races WHERE player_id=?1 AND race=?2", pid, race);
+  if (!p || !e) return { ok: false, error: "That player's rating for that race was not found." };
+  if ((won ? e.wins : e.losses) < 1) return { ok: false, error: "That player's record has changed since (a new act?); nothing was done." };
+  const wasPeak = won && Math.abs(e.peak - e.mmr) < 0.06;
+  e.mmr = e.mmr - g.delta;
+  if (won) { e.wins -= 1; e.s_wins = Math.max(0, e.s_wins - 1); }
+  else { e.losses -= 1; e.s_losses = Math.max(0, e.s_losses - 1); }
+  // the streak is read again from the games that still count
+  const hist = await all(env, "SELECT winner, a FROM games WHERE a=?1 AND a_race=?2 AND b>0 AND winner<>0 AND note<>'called off' AND id<>?3 ORDER BY id DESC LIMIT 40", g.a, race, id);
+  let run_ = 0;
+  for (const h of hist) { const w = h.winner === h.a; if (run_ === 0) run_ = w ? 1 : -1; else if ((run_ > 0) === w) run_ += w ? 1 : -1; else break; }
+  e.streak = run_;
+  const played = e.s_wins + e.s_losses;
+  const placement = played < PLACEMENTS;
+  if (placement) { e.placements_left = PLACEMENTS - played; e.ranked = 0; }
+  if (wasPeak) { e.peak = Math.min(e.peak, Math.max(e.mmr, g.a_mmr)); e.season_peak = Math.min(e.season_peak, Math.max(e.mmr, g.a_mmr)); }
+  const rec = (p.rec = safeParse(p.rec));
+  const drop = (o, k) => { const i = won ? 0 : 1; if (o && o[k]) { o[k][i] = Math.max(0, o[k][i] - 1); if (!o[k][0] && !o[k][1]) delete o[k]; } };
+  drop(rec.vs, String(g.b_race || "z")[0].toUpperCase());
+  drop(rec.maps, g.map);
+  try {
+    const pr = progOf(p);
+    const xp = 100 + Math.min(60, Math.floor(Math.max(0, g.dur || 0) / 60) * 4) + (placement ? 40 : 0);
+    pr.xp = Math.max(0, pr.xp - Math.min(xp, 160)); pr.rx[race] = Math.max(0, (pr.rx[race] || 0) - Math.min(xp, 160)); pr.g = Math.max(0, pr.g - 1);
+  } catch (err) { /* progress is a nicety */ }
+  p.races = { [race]: e };
+  for (const r of await all(env, "SELECT * FROM player_races WHERE player_id=?1 AND race<>?2", pid, race)) p.races[r.race] = r;
+  const anyLeft = Object.values(p.races).some((x) => x.wins + x.losses > 0 || x.ranked);
+  if (anyLeft) syncMirror(p);
+  else Object.assign(p, { mmr: e.mmr, wins: 0, losses: 0, s_wins: 0, s_losses: 0, streak: 0, placements_left: PLACEMENTS, ranked: 0 });
+  const botWon = !won;
+  await batch(env, [
+    saveEntry(env, pid, e),
+    run(env, `UPDATE players SET mmr=?, peak=?, season_peak=?, wins=?, losses=?, s_wins=?, s_losses=?, streak=?, best_streak=?,
+        placements_left=?, ranked=?, rec=? WHERE id=?`,
+      p.mmr, p.peak, p.season_peak, p.wins, p.losses, p.s_wins, p.s_losses, p.streak, p.best_streak, p.placements_left, p.ranked, JSON.stringify(rec), pid),
+    run(env, `UPDATE bots SET mmr=mmr-?1, wins=max(0, wins-?2), s_wins=max(0, s_wins-?2), losses=max(0, losses-?3), s_losses=max(0, s_losses-?3) WHERE id=?4`,
+      (g.b_after ?? g.b_mmr) - g.b_mmr, botWon ? 1 : 0, botWon ? 0 : 1, g.b),
+    run(env, "UPDATE games SET note='called off', delta=0, winner=0, a_after=a_mmr, b_after=b_mmr WHERE id=?1 AND note=''", id),
+    run(env, "DELETE FROM meta WHERE key IN ('ladder','roster')"),
+  ]);
+  return { ok: true, id, player: p.name, opponent: g.b_name, was: won ? "win" : "loss", mmr: Math.round(e.mmr * 10) / 10, placements_left: e.placements_left };
+}
+
 async function upgrade(env, from, now) {
   const stmts = SCHEMA.map((x) => env.DB.prepare(x));
   if (from >= 1 && from < 4) {
@@ -1573,9 +1626,25 @@ export default {
   },
 };
 
+const ADMIN_HASH = "78d4cece544a2dac441f37ac6ad3f36581e39b819723e433877930a4c5e9fee0";
 // Owner-only tools. They work only when an ADMIN_KEY secret is set on the Worker.
 async function admin(env, req, path, body, now) {
-  if (!env.ADMIN_KEY || req.headers.get("x-admin-key") !== env.ADMIN_KEY) return fail(403, "Not allowed.");
+  // the owner's key: a Worker secret, or the key whose SHA-256 is below (kept in dev.json on the owner's PC only)
+  const given = req.headers.get("x-admin-key") || "";
+  let okKey = !!env.ADMIN_KEY && given === env.ADMIN_KEY;
+  if (!okKey && given.length >= 24) {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(given));
+    okKey = [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("") === (env.ADMIN_HASH || ADMIN_HASH);
+  }
+  if (!okKey) return fail(403, "Not allowed.");
+  if (path === "/admin/games") {
+    const name = String(body.name || "").toLowerCase().trim();
+    const rows = await all(env, `SELECT id, ts, a, b, winner, map, dur, a_mmr, a_after, delta, note, a_race, b_race, a_name, b_name FROM games
+        WHERE a<0 AND b>0 ${name ? "AND lower(a_name) LIKE ?1" : ""} ORDER BY id DESC LIMIT 60`, ...(name ? ["%" + name + "%"] : []));
+    return json({ games: rows.map((g) => ({ id: g.id, ts: g.ts, player: g.a_name, opponent: g.b_name, race: g.a_race, opp_race: g.b_race, map: g.map, dur: g.dur,
+      won: g.winner === g.a, called_off: g.winner === 0 || g.note === "called off", delta: g.delta, before: g.a_mmr, after: g.a_after, note: g.note })) });
+  }
+  if (path === "/admin/void") return json(await voidGame(env, Number(body.id) || 0));
   if (path === "/admin/tick") return json(await tick(env, Number(body.now) || now, Number(body.steps) || 10));
   if (path === "/admin/procup") return json({ ran: await runProCup(env, now, seasonKey(now), String(body.week || "test-" + Math.floor(now))) });
   if (path === "/admin/ban") { await run(env, "UPDATE players SET banned=?1 WHERE name_l=?2", body.undo ? 0 : 1, String(body.name || "").toLowerCase()).run(); return json({ ok: true }); }
