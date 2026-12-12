@@ -82,21 +82,61 @@ function linesFrom(mmrsDesc) {
   return { lines: DEFAULT_LINES.slice(), gm_n: gmN, gm_cut: gmN ? Math.round(mmrsDesc[gmN - 1] * 10) / 10 : null, n };
 }
 let LINES = DEFAULT_LINES.slice(), GM_N = 0, GM_CUT = null, LINES_N = 0;
+let GM_IDS = null;            // Grandmaster members (bot ids, minus player ids), redrawn once a day
 let SR_OFFSET = 0;              // average of (MMR - skill rating) over ranked bots: turns a skill rating into "about what MMR"
 function useLines(raw) {
   const d = typeof raw === "string" ? safeParse(raw) : raw;
   if (!d || !Array.isArray(d.lines) || d.lines.length !== 7) return;
   LINES = d.lines; GM_N = d.gm_n || 0; GM_CUT = d.gm_cut == null ? null : d.gm_cut; LINES_N = d.n || 0; SR_OFFSET = Number(d.offset) || 0;
+  GM_IDS = Array.isArray(d.gm_ids) ? d.gm_ids : null;
+}
+// Grandmaster has members (12 Dec 2026). Once a day (UTC) the list is redrawn: the top 50 at or above the Masters
+// line get in, and nobody enters or leaves in between. A person who has held Grandmaster for three weeks has to have
+// played 15 ranked games in the last three weeks to stay; one who has not is left out until they have. Bots play
+// every day, so the check is only made for people. Ids: a bot's id, or minus the player's id (their best ranked race).
+const GM_KEEP_GAMES = 15, GM_KEEP_DAYS = 21;
+async function gmMembers(env, t, ranked) {
+  const today = new Date(t * 1000).toISOString().slice(0, 10);
+  const raw = await first(env, "SELECT value FROM meta WHERE key='gm'");
+  const g = (raw && safeParse(raw.value)) || {};
+  const byId = new Map(ranked.map((r) => [r.id, r]));
+  if (g.day === today && g.m) {
+    for (const k of Object.keys(g.m)) if (!byId.has(Number(k))) delete g.m[k];          // gone from the ladder (a new act)
+    return { g, changed: false, byId };
+  }
+  g.m ||= {}; g.out ||= {};
+  const since = t - GM_KEEP_DAYS * 86400;
+  const games = async (id) => ((await first(env, "SELECT COUNT(*) AS n FROM games WHERE a=?1 AND b>0 AND winner<>0 AND ts>?2", id, since)) || {}).n || 0;
+  for (const k of Object.keys(g.out)) if (!byId.has(Number(k)) || await games(Number(k)) >= GM_KEEP_GAMES) delete g.out[k];
+  for (const k of Object.keys(g.m)) {
+    const id = Number(k);
+    if (!byId.has(id)) { delete g.m[k]; continue; }
+    if (id < 0 && g.m[k] <= since && await games(id) < GM_KEEP_GAMES) { delete g.m[k]; g.out[k] = t; }
+  }
+  const top = ranked.filter((r) => r.mmr >= DEFAULT_LINES[5] && !g.out[r.id]).sort((x, y) => y.mmr - x.mmr).slice(0, GM_SIZE);
+  const m = {};
+  for (const r of top) m[r.id] = g.m[r.id] || t;
+  g.m = m; g.day = today;
+  return { g, changed: true, byId };
 }
 async function refreshLines(env, t) {
   const [bots, humans] = await batch(env, [
     run(env, `SELECT id, mmr, skill, wins, losses, tilt FROM bots WHERE state=0 AND s_wins+s_losses>=${PLACEMENTS}`),
-    run(env, "SELECT pr.mmr FROM player_races pr JOIN players p ON p.id=pr.player_id WHERE pr.ranked=1 AND p.banned=0"),
+    run(env, "SELECT -pr.player_id AS id, MAX(pr.mmr) AS mmr FROM player_races pr JOIN players p ON p.id=pr.player_id WHERE pr.ranked=1 AND p.banned=0 GROUP BY pr.player_id"),
   ]);
-  const d = linesFrom([...bots.results, ...humans.results].map((r) => r.mmr).sort((a, b) => b - a));
+  const everyHuman = await all(env, "SELECT pr.mmr FROM player_races pr JOIN players p ON p.id=pr.player_id WHERE pr.ranked=1 AND p.banned=0");
+  const d = linesFrom([...bots.results, ...everyHuman].map((r) => r.mmr).sort((a, b) => b - a));
   const nb = bots.results.length;
   d.offset = nb >= LINES_MIN_PLAYERS ? Math.round(bots.results.reduce((sum, b) => sum + b.mmr - strength(b), 0) / nb) : 0;
   d.at = t;
+  try {
+    const { g, changed, byId } = await gmMembers(env, t, [...bots.results, ...humans.results].map((r) => ({ id: r.id, mmr: r.mmr })));
+    const ids = Object.keys(g.m).map(Number);
+    d.gm_ids = ids; d.gm_n = ids.length;
+    d.gm_cut = ids.length ? Math.round(Math.min(...ids.map((i) => byId.get(i).mmr)) * 10) / 10 : null;
+    d.gm_day = g.day;
+    if (changed) await go(setMeta(env, "gm", JSON.stringify(g)));
+  } catch (e) { /* keep the plain top-50 line if the member list cannot be read */ }
   useLines(d);
   await go(setMeta(env, "lines", JSON.stringify(d)));
 }
@@ -929,7 +969,7 @@ async function trophy(env, p, body, now) {
   const rec = safeParse(p.rec);
   if (now - (rec.trophy_at || 0) < 240) return fail(429, "That was too quick after your last tournament.");
   if (kind === "pro") await getMeta(env, ["season_key"], now);
-  if (kind === "pro" && !(p.ranked && GM_N > 0 && p.mmr >= GM_CUT)) return fail(403, "Pro Cups are for Grandmasters.");
+  if (kind === "pro" && !(p.ranked && GM_N > 0 && (GM_IDS ? GM_IDS.includes(-p.id) : p.mmr >= GM_CUT))) return fail(403, "Pro Cups are for Grandmasters.");
   const tr = (rec.trophies ||= {});
   tr[`${kind}:${place}`] = (tr[`${kind}:${place}`] || 0) + 1;
   rec.trophy_at = now;
@@ -1039,7 +1079,7 @@ async function buildWorld(env, t, key, seasonNo, st, holds) {
     .map((g) => ({ a: g.a, b: g.b, an: g.an, bn: g.bn, ra: g.ra, rb: g.rb, am: g.am, bm: g.bm, map: g.map, start: g.start }));
   const world = {
     t, version: VERSION, season: { key, no: seasonNo, ends: seasonEnd(t) },
-    lines: { lines: LINES, gm_n: GM_N, gm_cut: GM_CUT, n: LINES_N, offset: SR_OFFSET },
+    lines: { lines: LINES, gm_n: GM_N, gm_cut: GM_CUT, n: LINES_N, offset: SR_OFFSET, gm_ids: GM_IDS },
     online: Object.keys(st.sessions).length, in_game: st.live.length * 2 + holds.size,
     games_day: st.hist.reduce((s, h) => s + h[1], 0), live, feed: feed.results,
     humans: humans.results.map((h) => ({ id: h.id, name: h.name, race: h.race, mmr: h.ranked ? Math.round(h.mmr) : null, status: safeParse(h.status) })),

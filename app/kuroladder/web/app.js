@@ -289,7 +289,7 @@ function rankBlock(p) {
   let bar = "";
   if (p.band_hi) { const f = Math.max(0, Math.min(1, (p.mmr - p.band_lo) / (p.band_hi - p.band_lo)));
     bar = `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="row spread small muted"><span class="num">${p.band_lo}</span><span>${Math.max(0, p.band_hi - p.mmr)} MMR to the next step up</span><span class="num">${p.band_hi}</span></div>`;
-  } else bar = `<div class="small muted mt8">Grandmaster is the top 50 players who have reached Masters. You need ${p.gm_cut} MMR to get in right now.</div>`;
+  } else bar = `<div class="small muted mt8">Grandmaster is the top 50 players who have reached Masters. You need ${p.gm_cut} MMR to get in right now.${S.state && S.state.shared && S.state.shared.on ? " On the shared ladder the list is drawn once a day, and to stay on it you play 15 ranked games every three weeks." : ""}</div>`;
   return `<div class="rank">${emblem(p.league, p.tier, 104)}<div style="flex:1"><div class="lname lg-${p.league}">${esc(p.league_name)}</div>
     <div class="mmr num">${p.mmr} MMR <span class="dim" style="font-size:15px">rank ${p.rank} of ${p.total}</span></div>${bar}</div></div>`;
 }
@@ -477,7 +477,7 @@ async function pageLadder() {
       <td class="r num"><b>${r.mmr == null ? "–" : r.mmr}</b></td><td class="r num">${r.wins}–${r.losses}</td><td class="r num muted">${pct(r.wins, r.losses)}</td>
       <td class="r num ${r.streak > 0 ? "win" : r.streak < 0 ? "loss" : "muted"}">${r.streak > 0 ? "W" + r.streak : r.streak < 0 ? "L" + -r.streak : "–"}</td></tr>`).join("");
   const pages = Math.max(1, Math.ceil(d.total / d.per));
-  const note = L.league === "grandmaster" && !d.gm_open ? `<div class="empty">No Grandmasters yet. Grandmaster is the top 50 players who have reached the Masters line, so it opens when the first player gets to Masters and can hold fewer than 50 early in an act.</div>` : "";
+  const note = L.league === "grandmaster" && !d.gm_open ? `<div class="empty">No Grandmasters yet. Grandmaster is the top 50 players who have reached the Masters line, so it opens when the first player gets to Masters and can hold fewer than 50 early in an act.${S.state && S.state.shared && S.state.shared.on ? " On the shared ladder the list is drawn once a day." : ""}</div>` : "";
   $("#page").innerHTML = `<h1>Ladder</h1><p class="sub">${d.size} ranked, ${d.counts.unranked || 0} still in placements. ${d.online} online, ${d.in_game} in a game. Leagues are set MMR lines, the same for everyone. Grandmaster is the top 50 players who have reached Masters, so early in an act it can hold fewer than 50. One ladder for every region. Standings refresh every 5 minutes.</p>
     <div class="row spread wrap mb"><div class="tabs" id="tabs" style="margin:0">${tabs}</div>
     <div class="row gap6"><div class="seg" id="regs">${[["", "All"], ["NA", "NA"], ["EU", "EU"], ["KR", "KR"], ["CN", "CN"]].map(([k, n]) => `<button class="${L.region === k ? "on" : ""}" data-r="${k}">${n}</button>`).join("")}</div><input type="text" id="q" placeholder="Search a name or clan" value="${esc(L.q)}" style="width:210px"><button class="btn" id="findme">Find me</button></div></div>
@@ -952,7 +952,7 @@ function showOnboarding() {
     $("#modalbox").innerHTML = `${head}
       <label class="field">Your race<div class="seg" id="orace">${["terran", "zerg", "protoss", "random"].map((r) => `<button class="${race === r ? "on" : ""}" data-v="${r}">${cap(r)}</button>`).join("")}</div></label>
       <p class="small muted">Everyone starts on the same hidden MMR, bots included. Your five placement games are worth 300 to 500 MMR each, so your results alone decide where you land. Bots start from that same line and unlock their skill only by playing.</p>
-      <p class="small muted">Each league is a set MMR line, the same for everyone. Grandmaster is the top 50 players on the ladder at any time, even if some of them are not at the Masters line yet. MMR comes only from results against the rest of the ladder, so the same league takes more skill as everyone improves.</p>
+      <p class="small muted">Each league is a set MMR line, the same for everyone. Grandmaster is the top 50 players who have reached the Masters line. MMR comes only from results against the rest of the ladder, so the same league takes more skill as everyone improves.</p>
       <p class="small muted">The ladder runs in acts and episodes. An act is a calendar month and ends in a soft reset: every MMR moves a quarter of the way back to the start, then five small placement games. Every third act opens a new episode, a hard reset with everyone back on the starting MMR.</p>
       <label class="field">Which server do you usually play on?<div class="seg" id="oregion">${Object.entries(RNAME).map(([k, n]) => `<button class="${region === k ? "on" : ""}" data-v="${k}">${n}</button>`).join("")}</div></label>
       <div class="row wrap"><button class="btn red" id="ogo">${shared ? "Join" : "Start"}</button>${shared ? `<button class="btn ghost" id="oback">Back to my private ladder</button>` : ""}</div>`;

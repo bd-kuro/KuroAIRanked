@@ -564,7 +564,8 @@ class OnlineLadder(Ladder):
                                s_wins=e.get("s_wins", 0), s_losses=e.get("s_losses", 0), streak=e.get("streak", 0))
                     if e.get("ranked"):
                         rk = self.sim.rank_of(e["mmr"])
-                        g = is_gm(rk)
+                        best = max((x.get("mmr") or 0) for x in who["races"].values() if x and x.get("ranked"))
+                        g = is_gm(rk, -int(who["id"]) if who.get("id") else None) and e["mmr"] >= best - 0.5
                         row.update(mmr=round(e["mmr"]), peak=round(e.get("peak") or e["mmr"]), rank=rk, league=league_of(e["mmr"], g)[0],
                                    tier=league_of(e["mmr"], g)[1], league_name=league_label(e["mmr"], g))
                     rows.append(row)
@@ -804,7 +805,7 @@ class OnlineLadder(Ladder):
                 ranked = bool(f.get("ranked"))
                 mmr = f.get("mmr")
                 rank = self.sim.rank_of(mmr) if ranked and mmr else None
-                gm = bool(rank and is_gm(rank))
+                gm = bool(rank and is_gm(rank, -int(f["id"])))
                 st = f.get("status") or {}
                 out.append(dict(id=-int(f["id"]), name=f["name"], race=f["race"], code=f["code"], ranked=ranked, mmr=mmr, rank=rank,
                                 league=league_of(mmr, gm)[0] if ranked else "unranked", tier=league_of(mmr, gm)[1] if ranked else 0,
@@ -943,7 +944,7 @@ class OnlineLadder(Ladder):
             except Exception:
                 score = {}
             rank_after = self.sim.rank_of(p["mmr"]) if p.get("ranked") else None
-            gm = bool(rank_after and is_gm(rank_after))
+            gm = bool(rank_after and is_gm(rank_after, getattr(self.sim, "me_id", None)))
             delta = float(r.get("delta") or 0)
             placement = 1 if r.get("placement") else 0
             score["rating"] = dict(before=round(before), after=round(p["mmr"]), delta=round(delta, 1), friend=True, rated=True,

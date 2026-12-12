@@ -309,7 +309,7 @@ class Ladder:
         if p.get("ranked"):
             rank = self.sim.rank_of(p["mmr"])
             cut = self.sim.gm_cut()
-            gm = is_gm(rank)
+            gm = is_gm(rank, getattr(self.sim, "me_id", None))
             key, tier = league_of(p["mmr"], gm)
             out.update(mmr=round(p["mmr"]), peak=round(p.get("peak", p["mmr"])), season_peak=round(p.get("season_peak", p["mmr"])),
                        rank=rank, total=len(self.sim.standings()) + 1, league=key, tier=tier, league_name=league_label(p["mmr"], gm),
@@ -427,7 +427,7 @@ class Ladder:
     # ------------------------------------------------------------------ ladder views
     def row(self, b, rank=None):
         ranked = bool(b.get("is_player")) or self.sim.is_ranked(b)
-        gm = bool(rank and is_gm(rank))
+        gm = bool(rank and is_gm(rank, getattr(self.sim, "me_id", None) if b.get("is_player") else b.get("id")))
         key, tier = league_of(b["mmr"], gm) if ranked else ("unranked", 0)
         games = b["s_wins"] + b["s_losses"]
         live = self.sim.in_game(b["id"]) if b["id"] else None
@@ -735,7 +735,7 @@ class Ladder:
     def opp_card(self, b, level=None):
         ranked = self.sim.is_ranked(b)
         rank = self.sim.rank_of(b["mmr"]) if ranked else None
-        gm = bool(rank and is_gm(rank))
+        gm = bool(rank and is_gm(rank, b.get("id")))
         met = self.store.q("SELECT outcome FROM matches WHERE opp_id=? AND outcome IN ('win','loss')", (b["id"],))
         card = dict(id=b["id"], name=b["name"], clan=b.get("clan", ""), country=b.get("country", ""), race=b["race"],
                     mmr=round(b["mmr"]) if ranked else None, real_mmr=b["mmr"], rank=rank, ranked=ranked,

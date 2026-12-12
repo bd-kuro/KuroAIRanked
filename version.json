@@ -1,7 +1,7 @@
 {
- "version": "1.9.0",
- "notes": "StarCraft II chat: a general channel and whispers with the bots on your ladder, and bot friends who remember you. It all stays on your PC.\nOrgs: eight organizations scout the ladder. Climb and they offer you a trial, then a place on the academy or main roster.\nThe shared ladder is bigger and busier: 2,000 bots, more of them online at any hour, and China as a fourth server next to Americas, Europe and Korea.\nGrandmaster is now the top 50 players who have also reached the Masters line, so early in an act it can hold fewer than 50.\nThe left menu scrolls and its sections fold away with a click.\nThe 'Keep StarCraft II open' setting is gone: the game closes an API game's window by itself.",
+ "version": "1.9.1",
+ "notes": "Grandmaster on the shared ladder now has members. The list is drawn once a day from the top 50 players who have reached the Masters line, and nobody enters or leaves in between.\nTo stay a Grandmaster you play 15 ranked games every three weeks. The count only starts once you are in; fall short and you are left out until you have played them.\nAlso in 1.9: StarCraft II chat and bot friends, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
  "file": "update/KuroLadder_update.zip",
- "size": 531834,
- "sha256": "7677fba993626770e2b455e572d95806dc11a5a62dcd1da1a1b4c9bd07821f2e"
+ "size": 532156,
+ "sha256": "343c8b3f187448917816e6266e4bb4fb0833fce1cf46132151ae2f3d16005a59"
 }
