@@ -98,6 +98,35 @@ function M.TeamLane(bot)
 	return best
 end
 
+-- Ahead on what everyone can see: the kill score and the towers standing. A team that is clearly ahead plays like
+-- it has an extra hero (it pushes without waiting for a pick). Worked out once every ten seconds per team.
+local aheadAt, aheadIs = {}, {}
+local TOWERS = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3, TOWER_MID_1, TOWER_MID_2, TOWER_MID_3, TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3 }
+local function towersUp(team)
+	local n = 0
+	for _, t in ipairs(TOWERS) do
+		local u = GetTower(team, t)
+		if u ~= nil and not u:IsNull() and u:IsAlive() then n = n + 1 end
+	end
+	return n
+end
+local function teamKills(team)
+	local n = 0
+	for _, pid in pairs(GetTeamPlayers(team)) do n = n + (GetHeroKills(pid) or 0) end
+	return n
+end
+function M.Ahead(bot)
+	local team, t = bot:GetTeam(), DotaTime()
+	if t < 60 * knob("ahead_from", 18) then return false end
+	if aheadAt[team] ~= nil and t - aheadAt[team] < 10 then return aheadIs[team] end
+	local other = GetOpposingTeam()
+	local kills = teamKills(team) - teamKills(other)
+	local towers = towersUp(team) - towersUp(other)
+	aheadAt[team] = t
+	aheadIs[team] = (kills >= knob("ahead_kills", 8) and towers >= 0) or towers >= knob("ahead_towers", 2)
+	return aheadIs[team]
+end
+
 function M.TeamHasAegis(bot)
 	for i = 1, 5 do
 		local mate = GetTeamMember(i)
@@ -117,7 +146,7 @@ local function roshan(bot, d, s)
 	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
 	if mine < 4 or bot:GetHealth() < 0.55 * bot:GetMaxHealth() then return d end
 	local lead = mine - theirs
-	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * knob("roshan_level_from", 28))) then return d end
+	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * knob("roshan_level_from", 22))) then return d end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
 	if foes ~= nil and #foes > 0 then return d end
 	local want = slope("roshan", 0.4, 0.84, s)
@@ -135,6 +164,7 @@ local function objective(kind, bot, d, s)
 	if bot:GetHealth() < 0.5 * bot:GetMaxHealth() then return d end
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
 	if M.TeamHasAegis(bot) then lead = lead + 1 end                       -- a second life is worth a hero
+	if M.Ahead(bot) then lead = lead + 1 end                              -- so is a clear lead on the scoreboard
 	-- Early in the mid game a team waits for two kills before it goes for a tower; later one is enough (sooner for
 	-- better teams). Level teams do not group up: they split push, look for a pick or take Roshan (below). Only
 	-- very late, so that no game lasts forever, does a level team walk down mid together.
