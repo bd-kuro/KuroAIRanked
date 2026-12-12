@@ -345,7 +345,7 @@ M.OuterTower, M.RaxOpen = outerTower, raxOpen
 -- Being ahead on the scoreboard alone is no longer enough before a barracks falls. Once up, the team stays until
 -- the lead has hg_leave_before seconds left (a little longer if a building in front of it is nearly dead).
 -- Returns allowed, why, lead, seconds of lead left, seconds to get there. One answer per team and lane a second.
-local upLatch, upCache = {}, {}
+local upLatch, upCache, upState = {}, {}, {}
 local function teamTravel(bot, loc)
 	local ds = {}
 	for i = 1, 5 do
@@ -380,7 +380,38 @@ function M.MayGoUp(bot, lane, s)
 	local ok, why, lead, edge, travel = false, "no lead", 0, 0, 0
 	local latched = upLatch[team] == lane
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * (s or 0.5)
-	if M.TeamHasAegis(bot) then ok, why = true, "aegis"
+	local st = upState[team]
+	if st == nil then st = {} upState[team] = st end
+	M.Edge(bot, 1)                                   -- (who of theirs is dead, and since when, is up to date from here on)
+	-- An entry that gets nothing is over in 20 seconds in real games: nothing of theirs has fallen and nobody of theirs
+	-- has died since the team went up, or it is now outnumbered: out, and no new entry for a minute (90 s once a
+	-- barracks is down). Unless a building in front of them is nearly dead.
+	local standingNow = 0
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local tw, rx = laneTables()
+		if standing(GetTower(GetOpposingTeam(), (tw[l] or {})[3])) then standingNow = standingNow + 1 end
+		for _, id in pairs(rx[l] or {}) do
+			if standing(GetBarracks(GetOpposingTeam(), id)) then standingNow = standingNow + 1 end
+		end
+	end
+	if latched and st.since ~= nil and knob("hg_try_rule", 1) == 1 then
+		local died = false
+		for _, pid in pairs(GetTeamPlayers(GetOpposingTeam())) do
+			if diedAt[pid] ~= nil and diedAt[pid] > st.since then died = true end
+		end
+		local tried = t - st.since
+		local limit = knob("hg_try_lo", 25) + (knob("hg_try_hi", 20) - knob("hg_try_lo", 25)) * (s or 0.5)
+		local behind = aliveCount(team) < aliveCount(GetOpposingTeam())
+		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow))) and not finishing(bot) then
+			upLatch[team], st.since = nil, nil
+			st.outUntil = t + (anyRaxOpen() and knob("hg_reentry", 90) or knob("hg_out", 60))
+			note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. " out: " .. (behind and "outnumbered" or "nothing taken") .. " after " .. math.floor(tried) .. "s")
+			latched = false
+		end
+	end
+	if st.outUntil ~= nil and t < st.outUntil and t / 60 <= late + knob("late_all", 14) then
+		why = "just left"
+	elseif M.TeamHasAegis(bot) then ok, why = true, "aegis"
 	elseif t / 60 > late + knob("late_all", 14) then ok, why = true, "late"
 	else
 		local open = anyRaxOpen()
@@ -394,11 +425,31 @@ function M.MayGoUp(bot, lane, s)
 		elseif latched and lead >= need and edge > knob("hg_leave_before", 4) then ok, why = true, "still up"
 		elseif latched and lead >= 0 and edge > -knob("hg_finish_time", 8) and finishing(bot) then ok, why = true, "finishing"
 		elseif open and lead >= 0 and M.Ahead(bot) then ok, why = true, "ahead, barracks down"
-		elseif lead >= need then why = "lead too short" end
+		elseif lead >= need then why = "lead too short"
+		elseif not open and t / 60 >= knob("hg_first", 24) and GetLaneFrontAmount(team, lane, false) >= knob("hg_wave", 0.6) then
+			-- Fewer than two up. One up: real teams go when they are also ahead on the scoreboard (and it works about half
+			-- the time: always at the top, three times in four in the middle, one in two at the bottom). Level: about one
+			-- real entry in eight is made level without the Aegis (one in fourteen at Immortal); a roll a minute.
+			local minute = math.floor(t / 60)
+			local roll = ((minute * 7333 + team * 911 + lane * 53) % 100) / 100
+			local e1, l1 = M.Edge(bot, 1)
+			if l1 >= 1 and e1 - travel >= knob("hg_min_edge", 22) and M.Ahead(bot)
+			and roll < knob("hg_one_lo", 0.5) + (knob("hg_one_hi", 1.0) - knob("hg_one_lo", 0.5)) * math.min(1, (s or 0.5) / 0.77) then ok, why = true, "one up and ahead"
+			elseif l1 == 0 and roll < knob("hg_level_lo", 0.05) + (knob("hg_level_hi", 0.025) - knob("hg_level_lo", 0.05)) * (s or 0.5) then ok, why = true, "level (a gamble)"
+			end
+		end
 	end
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
-	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then upLatch[team] = lane
-	elseif not ok and latched then upLatch[team] = nil end
+	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
+		upLatch[team] = lane
+	elseif not ok and latched then upLatch[team], st.since = nil, nil end
+	-- the entry's clock starts when the first of the team is actually on their high ground
+	if upLatch[team] == lane and st.since == nil then
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and m:IsAlive() and M.OnTheirHighGround(m) then st.since, st.standing = t, standingNow break end
+		end
+	end
 	local last = c and c.ok
 	upCache[key] = { at = t, ok = ok, why = why, lead = lead, edge = edge, travel = travel }
 	-- for the replay reader: each time the answer for a lane the wave has reached changes
@@ -635,8 +686,10 @@ function M.RoshanState(bot)
 	if unit ~= nil then r.loc, r.hitAt = unit:GetLocation(), t end
 	local function stop(why)
 		if r.latch ~= nil then note(bot, "KLR end " .. why .. " after " .. math.floor(t - r.latch) .. "s") end
+		local wasOn = r.latch ~= nil
 		r.latch, r.call = nil, nil
-		r.restAt = t + knob("rosh_rest", 20)                              -- no new call straight after one that broke
+		-- no new call straight after one that broke; an attempt that was driven off is not tried again for five minutes
+		r.restAt = t + ((wasOn and why ~= "dead") and knob("rosh_retry", 300) or knob("rosh_rest", 20))
 	end
 	if roshanDead() then
 		if r.latch ~= nil or r.call ~= nil then stop("dead") r.restAt = nil end
@@ -694,7 +747,8 @@ local function roshan(bot, d, s)
 		return math.max(d, knob("rosh_latch_want", 0.95))
 	end
 	-- when a team of this rank starts thinking about him at all
-	local from = math.max(knob("roshan_from", 18), slope("roshan_start", 29, 23, s))
+	-- (earliest real attempts: minute 31 at Herald to 26 at Immortal; 22 only in pro games)
+	local from = math.max(knob("roshan_from", 18), slope("roshan_start", 31, 26, s))
 	if t < 60 * from or roshanDead() or M.TeamHasAegis(bot) then return d end
 	local want = math.max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78))
 	if r.call ~= nil then
@@ -703,6 +757,9 @@ local function roshan(bot, d, s)
 		return math.max(d, want)
 	end
 	if r.restAt ~= nil and t < r.restAt then return d end
+	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
+	if r.never == nil then r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s) end
+	if r.never then return d end
 	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
 	local mis = M.Misread(bot, s)
 	if mis == "under" then return d end                                  -- "not now", when it was there
@@ -710,7 +767,7 @@ local function roshan(bot, d, s)
 	local lead = mine - theirs
 	if mis == "over" then lead = lead + 1 end                            -- a bad call: starts it without the numbers
 	-- after a pick at any time from then on; level on heroes a little later (half of real Roshans are taken level)
-	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 2)))) then return d end
+	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 0)))) then return d end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
 	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
 	r.call = t + knob("rosh_call", 40)
@@ -775,8 +832,20 @@ local function split(kind, bot, d, s)
 	local t = DotaTime()
 	if t < 60 * knob("split_from", 14) then return d end
 	local pos = bot.assignedRole or 1
-	if not (pos == 3 or (pos == 1 and s >= knob("split_carry_from", 0.6))) then return d end
-	local share = (s - knob("split_skill", 0.2)) * knob("split_share", 0.9)
+	local share
+	if knob("split_by_rank", 1) == 1 then
+		-- Real split pushing falls with rank and with the clock (building damage by one or two heroes away from the
+		-- team: two thirds at every rank in minutes 10-20; at 20-30 64% at Herald and 27% at Immortal; 38% and 17%
+		-- after that), and the carry does it at every rank.
+		if pos ~= 1 and pos ~= 3 then return d end
+		local m = t / 60
+		if m < 20 then share = knob("split_share_10", 0.5)
+		elseif m < 30 then share = slope("split_share_20", 0.6, 0.3, s)
+		else share = slope("split_share_30", 0.4, 0.2, s) end
+	else
+		if not (pos == 3 or (pos == 1 and s >= knob("split_carry_from", 0.6))) then return d end
+		share = (s - knob("split_skill", 0.2)) * knob("split_share", 0.9)
+	end
 	if share <= 0 then return d end
 	local minute = math.floor(t / 60)
 	if ((minute * 6007 + bot:GetPlayerID() * 7919 + 3) % 100) / 100 >= share then return d end

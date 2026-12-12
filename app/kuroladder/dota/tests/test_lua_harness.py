@@ -6,7 +6,7 @@ RERUN (one command, from the repository root; about 30 seconds on two idle cores
     python3 -m pytest app/kuroladder/dota/tests/test_lua_harness.py -q
 
     -rx                      also list the known findings (the xfail reasons)
-    KL_LUA_FUZZ_GAMES=20     a shorter fuzz run (default 150 games per runtime)
+    KL_LUA_FUZZ_GAMES=20     a shorter fuzz run (default 120 games per runtime)
     KL_LUA_FUZZ_DT=30        a finer fuzz clock (default one tick per 120 simulated seconds; 30 takes four times as long)
     KL_LUA_RESULTS=dir       keep the two worker result files (JSON: every error with its traceback) in dir
 
@@ -20,7 +20,7 @@ What it does
   * builds the bots folder exactly as the app installs it (setup.build_pinned) and compiles every .lua file in it
   * loads it per team and per bot the way Dota does (see lua/harness.lua) on top of lua/mock_api.lua
   * plays a scripted 60-minute game with upstream's own code running under our hooks, on LuaJIT 2.1 and Lua 5.1
-  * plays 150 random games per runtime at one tick per 120 simulated seconds with only our own code loaded (the fuzz)
+  * plays 120 random games per runtime at one tick per 120 simulated seconds with only our own code loaded (the fuzz)
   * checks the behaviour our skill layer is meant to have (the scenario tests below)
 The two long parts run in two background processes started when the session starts; the tests that need them wait.
 
@@ -43,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lua"))
 import harness as hz  # noqa: E402
 
-FUZZ_GAMES = int(os.environ.get("KL_LUA_FUZZ_GAMES", "150"))     # 200 until the support, gank and lane tests were added (time)
+FUZZ_GAMES = int(os.environ.get("KL_LUA_FUZZ_GAMES", "120"))     # 200 until the support, gank, lane, Roshan and high-ground tests were added (time)
 FUZZ_DT = int(os.environ.get("KL_LUA_FUZZ_DT", "120"))          # simulated seconds per fuzz tick
 R, D = hz.TEAM_RADIANT, hz.TEAM_DIRE
 PUSH = {hz.LANE_TOP: "push_top", hz.LANE_MID: "push_mid", hz.LANE_BOT: "push_bot"}
@@ -240,7 +240,7 @@ def test_scripted_game_called_everything(workers, kind):
 
 @pytest.mark.parametrize("kind", hz.RUNTIMES)
 def test_fuzz_no_error(workers, kind):
-    """150 games (by default) of random events and random lineups (a quarter of them deliberately broken lineup files), one tick
+    """120 games (by default) of random events and random lineups (a quarter of them deliberately broken lineup files), one tick
     every 120 simulated seconds, our own code only: no Lua error at all, and none swallowed."""
     res = workers(kind)
     assert res["fuzz_stats"]["games"] == FUZZ_GAMES and res["fuzz_stats"]["ticks"] == (3600 // FUZZ_DT) * FUZZ_GAMES
@@ -667,7 +667,8 @@ def test_closeout_does_not_start_on_heroes_about_to_respawn(rt):
 
 def highground_game(rt, minute=25, **ev):
     """Level teams, Radiant's top lane front at 0.8 (past hg_amount 0.7), every bot at MMR 3000, nobody misreading."""
-    g = rt.game(seed=3, light=True, no_selection=True, traits=hz.default_traits(), skill=hz.default_skill(3000))
+    g = rt.game(seed=3, light=True, no_selection=True, traits=hz.default_traits(), skill=hz.default_skill(3000),
+                knobs={"hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0})      # (the rolled entries have their own test)
     g.set_time(minute * 60)
     g.event("front", lane=hz.LANE_TOP, amount=0.8)
     quiet(g, 0)
@@ -719,7 +720,8 @@ def test_high_ground_needs_an_edge(rt):
 def hg_two_dead(rt, level, minute=25, knobs=None, near=True):
     """Radiant's top wave is at their base (front 0.8, outer towers gone), two Dire heroes of `level` die now; the
     Radiant five stand at the lane front (near) or far away. Respawn guess: 6 + 3.7 x level seconds."""
-    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "trace": 1}
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "trace": 1,
+          "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
     kn.update(knobs or {})
     g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
     g.set_time(minute * 60 - 10)
@@ -796,7 +798,8 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     ahead and level: held (they take Roshan or wait for a pick). A Roshan call nobody acts on is not repeated all
     game."""
     def setup(ahead, dead=0, minute=34):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "solo_share": 0, "roshan": 0, "trace": 1}
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "solo_share": 0, "roshan": 0, "trace": 1,
+              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
         g.set_time(minute * 60 - 10)
         for lane, a in ((hz.LANE_MID, 0.78), (hz.LANE_TOP, 0.5), (hz.LANE_BOT, 0.5)):
@@ -920,7 +923,7 @@ def test_the_lane_is_picked_by_what_is_standing(rt):
     to go up (a short lead): still bottom, and when bottom's outer towers are gone too, mid. Nothing outer left
     anywhere and no right to go up: no close-out at all. With a long lead and a barracks down: that lane."""
     def setup(level, gone=(), rax=None, where=(4500, -6000)):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0}
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
         g.set_time(22 * 60 - 10)
         g.event("front", lane=hz.LANE_TOP, amount=0.8)
@@ -980,6 +983,86 @@ def test_the_lane_is_picked_by_what_is_standing(rt):
     quiet(g, 0)
     assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
     clean(rt, "lane pick")
+
+
+def test_high_ground_with_one_up_or_level_is_a_roll_and_a_failed_entry_is_left(rt):
+    """One hero up and ahead on the scoreboard: allowed on the rank's roll (knobs at 1: always, at 0: never). Level:
+    the small gamble, not before minute 24. And the 20-second rule: up their high ground on a three-hero lead,
+    nothing has fallen and nobody has died 22 s later: out, for a minute; if one of theirs died in the meantime
+    the team stays."""
+    def one_up(knobs, minute=25, dead=1):
+        g = hg_two_dead(rt, 18, minute=minute, knobs=knobs)             # (this helper's team is two towers ahead)
+        g.event("respawn", pid=9)
+        if not dead:
+            g.event("respawn", pid=8)
+        g.set_time(g.time + 12)
+        if dead:
+            g.event("dead_for", pid=8, seconds=200)
+        quiet(g, 0)
+        return g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[:2]
+    assert one_up({"hg_one_lo": 1, "hg_one_hi": 1}) == (True, "one up and ahead")
+    assert one_up({})[0] is False
+    assert one_up({"hg_level_lo": 1, "hg_level_hi": 1}, dead=0) == (True, "level (a gamble)")
+    assert one_up({"hg_level_lo": 1, "hg_level_hi": 1}, dead=0, minute=20)[0] is False
+    # the 20-second rule
+    def entered(extra_kill):
+        g = hg_two_dead(rt, 25)                                          # two dead for 98 s: plenty of lead
+        S = g.S(R)
+        en = g.W.ancient[D]._loc
+        for pid in range(5):
+            g.event("place", pid=pid, x=en.x - 2500 - 50 * pid, y=en.y - 2500, seconds=900)
+        quiet(g, 0)
+        assert S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[0] is True
+        g.set_time(g.time + 10)
+        for pid in (8, 9):
+            g.event("dead_for", pid=pid, seconds=200)
+        quiet(g, 0)
+        assert S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[0] is True      # 10 s in: still trying
+        if extra_kill:
+            g.event("kill", pid=7, by=0)
+            g.event("dead_for", pid=7, seconds=200)
+        g.set_time(g.time + 14)
+        for pid in (8, 9):
+            g.event("dead_for", pid=pid, seconds=200)
+        quiet(g, 0)
+        return g, S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[:2]
+    g, ans = entered(False)
+    assert ans == (False, "just left") and any("KLH top out: nothing taken" in c for c in rt.diag()["chat"])
+    assert g.desire(0, "retreat", 0.2) == pytest.approx(0.85)
+    g.set_time(g.time + 61)
+    for pid in (8, 9):
+        g.event("dead_for", pid=pid, seconds=200)
+    quiet(g, 0)
+    assert g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[1] != "just left"     # a minute later the ban is over
+    assert entered(True)[1][0] is True
+    clean(rt, "high ground rolls")
+
+
+def test_split_push_falls_with_rank(jit):
+    """Share of minutes in which a core takes a side lane alone: half at every rank before minute 20; after it 0.6
+    at the bottom falling to 0.3 at the top, then 0.4 to 0.2. The carry does it at every rank; supports and the mid
+    never. (Before: none at the bottom, most at the top, carry only from 3600 MMR.)"""
+    def share(mmr, lo, hi, pid=0):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "objectives": 0, "closing": 0, "highground": 0, "persona": 0}
+        g = jit.game(seed=5, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
+        lane = "push_bot" if pid == 0 else "push_top"
+        n = 0
+        for minute in range(lo, hi):
+            g.set_time(60 * minute + 20)
+            g.event("alone", pid=pid, seconds=30)
+            g.event("front", lane=hz.LANE_BOT if pid == 0 else hz.LANE_TOP, amount=0.5)
+            quiet(g, 0)
+            front = g.env(R).GetLaneFrontLocation(R, hz.LANE_BOT if pid == 0 else hz.LANE_TOP, 0)
+            g.event("place", pid=pid, x=front.x - 400, y=front.y - 400, seconds=30)
+            quiet(g, 0)
+            n += g.desire(pid, lane, 0.2) > 0.45
+        return n / float(hi - lo)
+    early = share(600, 14, 20, pid=2)
+    assert 0 < early < 1 and early == share(5700, 14, 20, pid=2)          # before 20:00 the same at every rank
+    lo, hi = share(600, 20, 60), share(5700, 20, 60)
+    assert lo >= hi + 0.12 and 0.3 <= lo <= 0.65 and 0.1 <= hi <= 0.4, (lo, hi)
+    assert share(600, 20, 40, pid=2) > 0.3 and share(600, 20, 40, pid=1) == 0 and share(600, 20, 40, pid=4) == 0
+    clean(jit, "split", ours_only=True)
 
 
 def test_high_ground_after_the_first_barracks(rt):
@@ -1128,10 +1211,10 @@ def test_objective_push_after_a_pick(rt):
     clean(rt, "objective")
 
 
-ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0}
+ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0, "rosh_never_lo": 0, "rosh_never_hi": 0}
 
 
-def rosh_game(rt, mmr=4800, minute=27, knobs=None, dead=1):
+def rosh_game(rt, mmr=4800, minute=29, knobs=None, dead=1):
     kn = dict(ROSH_KN)
     kn.update(knobs or {})
     g = rt.game(seed=8, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(mmr), traits=hz.default_traits(), knobs=kn)
@@ -1155,10 +1238,10 @@ def at_the_pit(g, pids, hitting=None):
 
 
 def test_roshan_rule(rt):
-    """From about minute 24 at 4800 (29 at the bottom of the ladder, 23 at the top) with one more hero alive, nobody
+    """From about minute 27 at 4800 (31 at the bottom of the ladder, 26 at the top) with one more hero alive, nobody
     near and Roshan up, a healthy bot calls Roshan and the whole team wants it (0.78 or more). No call with an enemy
     hero close to the caller, while he is dead, while the team holds the Aegis, or from a caller under 55% health."""
-    def setup(minute=27, mmr=4800, **ev):
+    def setup(minute=29, mmr=4800, **ev):
         g = rosh_game(rt, mmr=mmr, minute=minute)
         for name, a in ev.items():
             g.event(name, **a)
@@ -1170,13 +1253,16 @@ def test_roshan_rule(rt):
     assert setup(aegis=dict(pid=3)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(low_hp=dict(pid=0, frac=0.4, seconds=30)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     # when a team starts thinking about him, by rank
-    assert setup(minute=22).desire(0, "roshan", 0.1) == pytest.approx(0.1)
-    assert setup(minute=25, mmr=600).desire(0, "roshan", 0.1) == pytest.approx(0.1)
-    assert setup(minute=25, mmr=5700).desire(0, "roshan", 0.1) >= 0.78
-    assert setup(minute=30, mmr=600).desire(0, "roshan", 0.1) >= 0.78
+    assert setup(minute=25).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert setup(minute=28, mmr=600).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert setup(minute=28, mmr=5700).desire(0, "roshan", 0.1) >= 0.78
+    assert setup(minute=32, mmr=600).desire(0, "roshan", 0.1) >= 0.78
+    # some teams never take him (the roll is the team's, once a game)
+    g = rosh_game(rt, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
     # he is back eleven minutes after he died
     g = setup(roshan_kill=dict())
-    g.set_time(27 * 60 + 11 * 60 + 10)
+    g.set_time(29 * 60 + 11 * 60 + 10)
     g.event("dead_for", pid=9, seconds=40)
     quiet(g)
     g.event("alone", pid=0, seconds=60)
@@ -1187,7 +1273,7 @@ def test_roshan_rule(rt):
 def test_roshan_call_takes_the_team_and_levels_teams_take_him_too(rt):
     """One bot's call is the team's: the others go although an enemy stands near one of them and one is at half
     health (each used to decide alone and drop out); only a badly hurt bot stays away. No push is called over it.
-    With the teams level he is called a couple of minutes later than after a pick."""
+    With the teams level he is called just the same."""
     g = rosh_game(rt)
     assert g.desire(0, "roshan", 0.1) >= 0.78
     g.event("foes_near", pid=2, n=1, dist=900, seconds=30)
@@ -1197,8 +1283,7 @@ def test_roshan_call_takes_the_team_and_levels_teams_take_him_too(rt):
     assert g.desire(4, "roshan", 0.1) == pytest.approx(0.1)
     for kind in PUSH.values():
         assert g.desire(1, kind, 0.3) <= 0.35, kind                  # one enemy is dead, but nobody calls a push now
-    assert rosh_game(rt, minute=25, dead=0).desire(0, "roshan", 0.1) == pytest.approx(0.1)
-    assert rosh_game(rt, minute=27, dead=0).desire(0, "roshan", 0.1) >= 0.78
+    assert rosh_game(rt, minute=29, dead=0).desire(0, "roshan", 0.1) >= 0.78      # level on heroes: taken too
     clean(rt, "roshan call")
 
 
@@ -1206,7 +1291,7 @@ def test_roshan_latch_keeps_the_team_on_him(rt):
     """Three bots are hitting Roshan: from then on every healthy ally wants Roshan at 0.95 and nothing else above 0.3,
     also when two defenders die at the pit and the close-out rule would send everyone to a lane. Only the bot he is
     hitting steps out when low. It ends when he dies, when the team is outnumbered there, or when nobody is hitting."""
-    def latched(minute=27):
+    def latched(minute=29):
         g = rosh_game(rt, minute=minute, dead=0)
         at_the_pit(g, (0, 1, 2))
         st = g.S(R).RoshanState(g.with_bot(0))
@@ -1246,7 +1331,7 @@ def test_roshan_latch_keeps_the_team_on_him(rt):
         g.bot(pid)._attackTarget = ro
     g.W.time = g.W.time + 0.6
     st = g.S(R).RoshanState(g.with_bot(0))
-    assert st.latch is None and st.restAt is not None
+    assert st.latch is None and st.restAt is not None and st.restAt - g.time > 250     # driven off: not again for five minutes
     assert g.desire(3, "roshan", 0.1) == pytest.approx(0.1)
     # they stop hitting him: the latch lets go after a few seconds
     g = latched()
