@@ -1603,7 +1603,17 @@ export default {
             // database rows the ladder itself used, per UTC day (free plan: 5,000,000 read, 100,000 written)
             usage: safeParse(m.usage) });
         }
-        if (path === "/world") { const m = await getMeta(env, ["world"], now); return json(m.world || "null"); }
+        if (path === "/world") {
+          const m = await getMeta(env, ["world"], now);
+          // Apps 1.9.1 and 1.9.2 cannot show any page once they are sent the Grandmaster list (fixed in 1.9.3), and
+          // older apps do not use it: only 1.9.3 and later get it.
+          const ua = /KuroLadder\/(\d+)\.(\d+)\.(\d+)/.exec(req.headers.get("user-agent") || "");
+          const v = ua ? Number(ua[1]) * 1e6 + Number(ua[2]) * 1e3 + Number(ua[3]) : 0;
+          if (v >= 1009003 || !m.world) return json(m.world || "null");
+          const w = typeof m.world === "string" ? safeParse(m.world) : m.world;
+          if (w && w.lines) delete w.lines.gm_ids;
+          return json(w || "null");
+        }
         if (path === "/ladder") return await ladder(env, now);
         if (path === "/roster") return await roster(env, now);
         if (path === "/pro") return await proView(env, now);
