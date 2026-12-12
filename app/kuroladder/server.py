@@ -215,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_get(self, name, q):
         L = LADDER
         if name == "ping":
-            return dict(ok=True, version=VERSION, brand=BRAND)
+            return dict(ok=True, version=VERSION, brand=BRAND, stamp=STAMP)
         if name.startswith("dota") and not dev_cfg().get("dota"):
             raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "state":
@@ -555,6 +555,55 @@ def port_file():
     return os.path.join(data_dir(), "app.port")
 
 
+def code_stamp():
+    """Changes whenever the app's own code on disk changes (an install or an update)."""
+    newest, n = 0.0, 0
+    here = os.path.dirname(os.path.abspath(__file__))
+    for dp, dn, fn in os.walk(here):
+        dn[:] = [d for d in dn if d not in ("__pycache__", "upstream", "web", "tests")]
+        for f in fn:
+            if f.endswith(".py"):
+                try:
+                    newest = max(newest, os.path.getmtime(os.path.join(dp, f)))
+                    n += 1
+                except OSError:
+                    pass
+    return "%d-%d" % (int(newest), n)
+
+
+STAMP = code_stamp()            # the code this copy is running
+
+
+def retire_old_copy(url):
+    """A copy that is already running was started from older code than is on disk now (the window was closed and
+    opened again within seconds, so it never went away). Unless a game is in progress, ask it to stop so this start
+    runs the new code. Returns True when it has gone."""
+    import urllib.request
+
+    def get(ep):
+        with urllib.request.urlopen(url + "api/" + ep, timeout=2) as r:
+            return json.loads(r.read().decode())
+    try:
+        if get("ping").get("stamp") == code_stamp():
+            return False
+        for ep in ("current", "dota"):
+            try:
+                c = (get(ep) or {}).get("current") or {}
+                if c.get("phase") in ("launching", "playing"):
+                    return False
+            except Exception:
+                pass
+        req = urllib.request.Request(url + "api/quit", data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=2).read()
+    except Exception:
+        return False
+    for _ in range(40):
+        time.sleep(0.25)
+        if not already_running():
+            return True
+    return False
+
+
 def already_running():
     """If another copy of the app is running, return its URL."""
     try:
@@ -594,6 +643,9 @@ def main(open_window=True, port=None):
             time.sleep(0.25)
         open_window = False
     url = already_running()
+    if url and not restarted and retire_old_copy(url):
+        url = None
+        log("an older copy was still running; it was stopped so the new code loads")
     if url:
         if open_window:
             winutil.open_app_window(url, profile)
