@@ -352,13 +352,35 @@ class DotaLadder:
             self.social.on_found()
             return self.current_view()
 
-    def cancel(self):
+    def cancel(self, force=False):
         with self.lock:
             c = self.current
-            if c and c["phase"] == "playing":
+            if c and c["phase"] == "playing" and not force:
                 raise ValueError("The game is running. Finish it in Dota; leaving counts as a loss.")
             self.current = None
             return None
+
+    def void_match(self, mid):
+        """Owner tool: call off one of your own Dota games. Your MMR, record and placement game go back; the game
+        stays in the list marked called off. The bots keep what they got from it."""
+        with self.lock:
+            r = self.db.execute("SELECT * FROM matches WHERE id=?", (int(mid),)).fetchone()
+            if not r or r["outcome"] not in ("win", "loss"):
+                raise ValueError("That game has no result to call off.")
+            p = self.player()
+            lineup = json.loads(r["lineup"] or "{}")
+            if not lineup.get("cup") and not lineup.get("tmatch"):
+                p["mmr"] = round(float(p["mmr"]) - float(r["delta"] or 0), 1)
+                p["games"] = max(0, int(p.get("games", 0)) - 1)
+                k = "wins" if r["outcome"] == "win" else "losses"
+                p[k] = max(0, int(p.get(k, 0)) - 1)
+                if r["placement"]:
+                    p["placements_left"] = min(PLACEMENTS, int(p.get("placements_left", 0)) + 1)
+                p["streak"] = 0
+                self.set_kv("player", p)
+            self.db.execute("UPDATE matches SET status='void', outcome='void', delta=0, mmr_after=mmr_before, reason='Called off' WHERE id=?", (int(mid),))
+            self.db.commit()
+            return dict(ok=True, mmr=p["mmr"], placements_left=p.get("placements_left", 0))
 
     def dismiss(self):
         with self.lock:
@@ -395,8 +417,17 @@ class DotaLadder:
             p = setup.paths(root)
             installed = setup.install_script(p)
             setup.write_gsi_config(p, g.port, g.token)
-            setup.write_lineup(p, c["lineup_id"], [b["name"] for b in c["team"]], [b["name"] for b in c["enemy"]],
-                               [b["hero"] for b in c["team"]], [b["hero"] for b in c["enemy"]],
+            # Open Hyper AI gives roles by seat. You sit in the first seat and take your own role; the bot whose seat
+            # had it plays the role your seat came with. Heroes are listed by role, names by seat.
+            mine = int(c.get("my_role") or 2)
+            by_role = {int(b["role"]): b for b in c["team"]}
+            heroes_by_role = [by_role[r]["hero"] if r in by_role else "Random" for r in range(1, 6)]
+            seat_roles = [(1 if s == mine else s) for s in range(2, 6)]
+            names_by_seat = [by_role[r]["name"] for r in seat_roles if r in by_role]
+            if len(names_by_seat) != len(c["team"]):
+                names_by_seat = [b["name"] for b in c["team"]]
+            setup.write_lineup(p, c["lineup_id"], names_by_seat, [b["name"] for b in c["enemy"]],
+                               heroes_by_role, [b["hero"] for b in c["enemy"]], human_role=mine,
                                skill=dict([(b["hero"], b.get("skill", b["mmr"])) for b in c["team"] + c["enemy"]],
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),

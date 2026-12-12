@@ -1170,6 +1170,13 @@ async function pageDota() {
 }
 async function pageDotaMatch(id) {
   const m = await api("dota_match?id=" + (+id));
+  setTimeout(() => {      // owner's copy: call off one of your own games (a bug, a bot in your lane, you had to leave)
+    if (!(S.state && S.state.dev) || !["win", "loss"].includes(m.outcome) || !$("#page") || $("#dvoid")) return;
+    const b = document.createElement("button"); b.id = "dvoid"; b.className = "btn ghost mt"; b.textContent = "Dev: call off this game";
+    b.onclick = async () => { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Click again"; return; }
+      try { const r = await api("dota_void", { id: +id }); toast(`Called off. MMR back to ${Math.round(r.mmr)}.`); pageDotaMatch(id); } catch (e) { toast(e.message); } };
+    $("#page").appendChild(b);
+  }, 50);
   const word = m.outcome === "win" ? "VICTORY" : m.outcome === "loss" ? "DEFEAT" : "NO RESULT";
   const rating = m.outcome === "void" ? `<div class="muted">${esc(m.reason)}</div>` : m.tmatch ? `<div><div class="delta">${m.tmatch.league ? esc(m.tmatch.league) : "Team match"}</div><div class="muted">${esc(m.tmatch.team)} against ${esc(m.tmatch.opp_name)}. Team games move your team's rating, not your MMR.</div></div>` : m.cup ? `<div><div class="delta">Cup ${esc(m.cup.round_name.toLowerCase())}</div><div class="muted">against ${esc(m.cup.opp)}. Cup games don't move MMR.</div></div>` : m.placement ? `<div><div class="delta">Placement game</div><div class="muted">MMR stays hidden until placements are done</div></div>`
     : `<div><div class="delta num ${m.delta >= 0 ? "win" : "loss"}">${signed(m.delta)} MMR</div><div class="muted num">${Math.round(m.mmr_before)} to ${Math.round(m.mmr_after)}, ${esc(m.medal_after)}</div></div>`;

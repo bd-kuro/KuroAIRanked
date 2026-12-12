@@ -142,6 +142,48 @@ do
 	end
 end
 """
+_ROLE_HOOK = """
+-- KuroLadder: the person plays the role they queued as (Customize.KuroHumanRole). Open Hyper AI gives roles by seat
+-- (first seat = carry), so the bot holding that role swaps with the person's seat, and every bot then takes the hero
+-- written for its role (Customize.Radiant_Heros is listed by role when KuroHumanRole is set).
+do
+	local kuroRoleDone, kuroThink = false, Think
+	local function kuroRoles()
+		local want = Customize and tonumber(Customize.KuroHumanRole)
+		if not want or want < 1 or want > 5 or GetTeam() ~= TEAM_RADIANT then return true end
+		local players = GetTeamPlayers(GetTeam())
+		local ra = Role.RoleAssignment['TEAM_RADIANT']
+		local seat = nil
+		for idx, pid in pairs(players) do
+			if not IsPlayerBot(pid) then seat = idx break end
+		end
+		if seat == nil then return #players >= 5 end            -- nobody has sat down yet: look again
+		if ra[seat] ~= want then
+			for j = 1, 5 do
+				if ra[j] == want and j ~= seat then ra[seat], ra[j] = ra[j], ra[seat] break end
+			end
+		end
+		local picks = Customize.Radiant_Heros
+		if type(picks) == 'table' then
+			for idx, pid in pairs(players) do
+				local hero = picks[ra[idx]]
+				if IsPlayerBot(pid) and type(hero) == 'string' and hero ~= 'Random' then sSelectList[idx] = hero end
+			end
+		end
+		if AlignLanesBasedOnRoles then pcall(AlignLanesBasedOnRoles, 'TEAM_RADIANT') end
+		return true
+	end
+	if kuroThink then
+		function Think()
+			if not kuroRoleDone then
+				local ok, done = pcall(kuroRoles)
+				if not ok or done then kuroRoleDone = true end
+			end
+			return kuroThink()
+		end
+	end
+end
+"""
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
     ("mode_push_tower_top_generic.lua", None, _DESIRE_HOOK % "push_top"),
@@ -151,6 +193,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("mode_farm_generic.lua", "if bEarlyGame and nDeaths < 5 then", "if bEarlyGame and nDeaths < 5 and not KuroCamps(bot) then", "replace"),
     ("mode_farm_generic.lua", None, _KFARM_HOOK),
     ("mode_farm_generic.lua", "", "local okKuroC, KuroCS = pcall(require, GetScriptDirectory()..'/kuro/skill')\nlocal function KuroCamps(b) return okKuroC and KuroCS ~= nil and KuroCS.PreferCamps(b) end -- KuroLadder: camps between waves\n", "prepend"),
+    ("hero_selection.lua", None, _ROLE_HOOK),
     ("mode_roam_generic.lua", None, _DESIRE_HOOK % "roam"),
     ("mode_roshan_generic.lua", None, _DESIRE_HOOK % "roshan"),
     ("mode_ward_generic.lua", None, _DESIRE_HOOK % "ward"),
@@ -281,7 +324,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None):
+                  skill=None, knobs=None, human_role=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -298,6 +341,8 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
     sub(r"Customize\.Radiant_Names = \{.*?\n\}", "Customize.Radiant_Names = " + _lua_list(radiant_names or ["Random"]))
     sub(r"Customize\.Dire_Names = \{.*?\n\}", "Customize.Dire_Names = " + _lua_list(dire_names or ["Random"]))
     extra = "Customize.KuroLineupId = %s\n" % _lua_str(lineup_id)
+    if human_role:      # the person's role; Radiant_Heros is then listed by role, 'Random' in theirs (see _ROLE_HOOK)
+        extra += "Customize.KuroHumanRole = %d\n" % int(human_role)
     if skill:           # {"npc_dota_hero_x": mmr, ..., "radiant": team average, "dire": team average}
         extra += "Customize.KuroSkill = {\n" + "".join("    [%s] = %d,\n" % (_lua_str(k), int(v)) for k, v in skill.items()) + "}\n"
     if knobs:

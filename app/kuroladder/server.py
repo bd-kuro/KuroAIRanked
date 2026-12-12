@@ -474,8 +474,12 @@ class Handler(BaseHTTPRequestHandler):
         if name == "dota_launch":
             dota().launch()
             return dota().view()
+        if name == "dota_void":
+            if not dev_cfg().get("admin_key"):
+                raise ValueError("Dev tools are not turned on in this copy.")
+            return dota().void_match(int(b.get("id") or 0))
         if name == "dota_cancel":
-            dota().cancel()
+            dota().cancel(force=bool(b.get("force")) and bool(dev_cfg().get("admin_key")))
             return dota().view()
         if name == "dota_dismiss":
             dota().dismiss()
