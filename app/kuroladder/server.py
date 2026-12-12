@@ -99,11 +99,15 @@ def num(v, default=0):
     return n
 
 
-def clean(fields):
+def clean(fields, route=""):
     """Check a request's fields in place: numbers are whole numbers, text is text."""
     if not isinstance(fields, dict):
         return {}
     for k in INT_FIELDS:
+        if k == "id" and route == "title":             # a title's id is its name (text), not a number
+            if fields.get(k) is not None and not isinstance(fields[k], str):
+                raise ValueError("That is not text.")
+            continue
         if k in fields:
             fields[k] = num(fields[k], None)
     for k in TEXT_FIELDS:
@@ -257,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         path = urllib.parse.urlparse(self.path).path
         try:
-            out = self.api_post(path[5:] if path.startswith("/api/") else path, clean(body))
+            route = path[5:] if path.startswith("/api/") else path
+            out = self.api_post(route, clean(body, route))
             update_presence()
             return self.send_json(out)
         except ValueError as e:

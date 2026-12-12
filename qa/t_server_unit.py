@@ -25,6 +25,20 @@ R.ok(server.clean(None) == {} and server.clean([1]) == {} and server.clean("x") 
 R.ok(server.clean(dict(id="5", name=7, text=None, opts={"a": 1})) == dict(id=5, name="7", text=None, opts={"a": 1}), "clean should turn ids into numbers and numbers into text")
 for body in [dict(id=[]), dict(id={}), dict(name=[]), dict(text={}), dict(channel=True), dict(role="x")]:
     R.ok(refused(server.clean, dict(body)) is not None, "clean(%r) should be refused" % body)
+R.ok(server.clean(dict(id="first_win"), "title") == dict(id="first_win"), "a title is picked by its name: the title route must take a text id")
+R.ok(refused(server.clean, dict(id="first_win"), "show_replay") is not None, "other routes take a number as id")
+# every request the window itself makes must get through the cleaning unchanged in meaning
+import re
+js = open(server.WEB + "/app.js", encoding="utf-8").read()
+samples = dict(id=3, role=2, what="say", name="Kuro", start="new", kind="cup", league="3200", mmr=3200, code="ABC123", remove=True, which="logs", where="desktop", online=False, matchup="zvt",
+               build="", race="zerg", region="NA", mode="ranked", opts={"mmr": 3000}, clear=True)
+for route, keys in sorted(set(re.findall(r'api\("(\w+)", \{([^}]*)\}', js))):
+    body = {}
+    for part in [k.strip() for k in keys.split(",") if k.strip()]:
+        key = part.split(":")[0].strip()
+        if re.fullmatch(r"\w+", key):
+            body[key] = "turn_pro" if (route, key) == ("title", "id") else samples.get(key, "x")
+    R.ok(refused(server.clean, dict(body), route) is None, "the window's own request %s %s is refused by the cleaning: %s" % (route, body, refused(server.clean, dict(body), route)))
 for ch in [None, "", "general", "party", "w:12"]:
     R.ok(refused(server.channel_ok, ch) is None, "channel %r should be allowed" % ch)
 for ch in ["w:", "w:abc", "w:-1", "w:1 OR 1=1", "nochannel", "w:" + "9" * 40]:
