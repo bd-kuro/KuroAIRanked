@@ -101,6 +101,7 @@ class FakeBot(kurobot.KuroBot):
         self._t = t
         self.cfg["misjudge"] = 0.0          # read fights exactly, so the tests are about the rules
         self.cfg["decide"] = 0.0
+        self.hands_u = 0.5                  # every fake bot has the median hands (APM_BANDS, ORDERS_PM)
         self.race = Race.Zerg
         self.lines = []
         self.units = FakeUnits()

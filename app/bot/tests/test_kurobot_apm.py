@@ -72,7 +72,7 @@ def longest_gap(times, start, end):
 @pytest.mark.parametrize("mmr", LEVELS)
 def test_army_is_never_starved_by_economy_orders(mmr):
     b = FakeBot(mmr)
-    rate = b.apm_target() / 60
+    rate = b.order_apm() / 60
     wait = kb.knob(kb.ARMY_WAIT, mmr)
     # economy orders at three times the level's whole APM, for ten minutes (the lock-out case)
     b, passed_at, econ_acts, army_acts, lowest = run(mmr, 600, econ_per_s=3 * rate / 2)
@@ -82,22 +82,26 @@ def test_army_is_never_starved_by_economy_orders(mmr):
     assert lowest >= -rate * kb.APM_DEBT_S - 1e-6       # the debt is bounded (it reached -2,600 before)
     # and the army did not get a free pass: one order group per ARMY_WAIT, no more
     assert army_acts <= 2 * (600 / wait + 2)
-    assert army_acts * 60 / 600 <= 0.5 * b.apm_target() + 1
+    # (at the low ranks' small order budgets the owed rule alone can be most of it: that is the point)
+    assert army_acts * 60 / 600 <= max(0.5 * b.order_apm(), 2 * 60 / wait) + 1
 
 
 @pytest.mark.parametrize("mmr", LEVELS)
 def test_army_orders_alone_stay_inside_the_levels_apm(mmr):
     b, passed_at, econ_acts, army_acts, lowest = run(mmr, 600, econ_per_s=0, army="flood")
-    budget = b.apm_target() / 60 * (600 + 8)            # ten minutes plus the 8 second burst it may save up
+    budget = b.order_apm() / 60 * (600 + 8)            # ten minutes plus the 8 second burst it may save up
     assert army_acts <= budget + 2, (mmr, army_acts, budget)
-    assert army_acts >= 0.9 * b.apm_target() / 60 * 600  # and it does get to use its hands
+    assert army_acts >= 0.9 * b.order_apm() / 60 * 600  # and it does get to use its hands
 
 
 @pytest.mark.parametrize("mmr", LEVELS)
 def test_total_stays_inside_the_apm_when_economy_is_in_budget(mmr):
-    rate = FakeBot(mmr).apm_target() / 60
+    rate = FakeBot(mmr).order_apm() / 60
     b, passed_at, econ_acts, army_acts, lowest = run(mmr, 600, econ_per_s=0.5 * rate / 2, army="flood")
-    assert econ_acts + army_acts <= rate * (600 + 8) + 2, (mmr, econ_acts, army_acts)
+    # the order budget, plus at most the owed-army guarantee (one group per ARMY_WAIT), which at the small
+    # low-rank budgets (Silver: 20 commands a minute) can go past what the economy leaves
+    owed = 2 * 600 / kb.knob(kb.ARMY_WAIT, mmr)
+    assert econ_acts + army_acts <= rate * (600 + 8) + owed + 2, (mmr, econ_acts, army_acts)
     assert army_acts >= 0.4 * rate * 600                # the army gets what the economy leaves
 
 
@@ -105,7 +109,7 @@ def test_total_stays_inside_the_apm_when_economy_is_in_budget(mmr):
 def test_recovers_at_once_after_an_economy_burst(mmr):
     """The traced game: ~70 warp-in orders every 5 seconds for a minute, then quiet."""
     b = FakeBot(mmr, t=600.0)
-    rate = b.apm_target() / 60
+    rate = b.order_apm() / 60
     for i in range(int(60 / STEP)):
         b._t = 600 + i * STEP
         b.human_filter(econ_orders(3))
