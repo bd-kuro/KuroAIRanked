@@ -684,6 +684,43 @@ def already_running():
     return None
 
 
+def starting_file():
+    return os.path.join(data_dir(), "app.starting")
+
+
+def other_copy_starting(limit=120):
+    """Another copy began starting a moment ago and has no address yet (after days away, working out what the ladder
+    did takes a while, and a second double-click is easy). Wait for it and return its URL, so two copies never run a
+    ladder on the same save. Returns None to go ahead: no such copy, it died, or anything here went wrong."""
+    try:
+        with open(starting_file(), "r") as f:
+            pid, ts = f.read().split()
+        pid, ts = int(pid), float(ts)
+        if pid == os.getpid() or not 0 <= time.time() - ts < limit or not winutil.pid_alive(pid):
+            return None
+        for _ in range(limit * 4):
+            url = already_running()
+            if url:
+                return url
+            if not winutil.pid_alive(pid):
+                return None
+            time.sleep(0.25)
+    except Exception:
+        pass
+    return None
+
+
+def mark_starting(on=True):
+    try:
+        if on:
+            with open(starting_file(), "w") as f:
+                f.write("%d %f" % (os.getpid(), time.time()))
+        elif os.path.exists(starting_file()):
+            os.remove(starting_file())
+    except Exception:
+        pass
+
+
 def free_port(preferred=47815):
     for port in [preferred] + list(range(preferred + 1, preferred + 30)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -712,10 +749,15 @@ def main(open_window=True, port=None):
     if url and not restarted and retire_old_copy(url):
         url = None
         log("an older copy was still running; it was stopped so the new code loads")
+    if not url and not restarted:
+        url = other_copy_starting()
+        if url:
+            log("another copy was already starting; using it")
     if url:
         if open_window:
             winutil.open_app_window(url, profile)
         return 0
+    mark_starting()
     # our own identity on the Windows taskbar instead of "Python"
     try:
         if sys.platform == "win32":
@@ -747,6 +789,7 @@ def main(open_window=True, port=None):
     httpd.daemon_threads = True
     with open(port_file(), "w") as f:
         f.write(str(port))
+    mark_starting(False)
     threading.Thread(target=background, daemon=True, name="kl-bg").start()
 
     def updates():
