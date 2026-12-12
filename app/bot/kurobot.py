@@ -9,6 +9,7 @@ when it attacks, and how much it micros. Races follow standard ladder styles:
   Protoss - gate-nexus-core into stalker/immortal/colossus, chargelots later
 """
 
+import math
 import os
 import random
 import time
@@ -68,10 +69,31 @@ UPGRADE_GAPS = (120, 140)
 UPGRADE_BUILDING_AHEAD = 40  # seconds before an upgrade is due its building goes down
 # Reaction. cfg["decide"] (seconds to act on what it is looking at: a new threat, moving out) follows
 # the measured look-to-act latency by league, 2.7x from Bronze to Pro, with a pro at DECIDE_PRO_S (E).
-# The rest of a low-ranked player's slowness is looking elsewhere: with chance 1 - attention it notices
-# a threat at home 1 to LOOK_AWAY_MAX_S seconds later (E).
+# The rest of a low-ranked player's slowness is attention lapses (LAPSES, below): a threat that comes
+# during one is noticed when it ends. (Pass 2's separate "look elsewhere" roll, LOOK_AWAY_MAX_S, and the
+# harassment notice delay are gone: lapses are the one mechanism.)
 DECIDE_PRO_S = 0.6
-LOOK_AWAY_MAX_S = 10.0
+# Attention lapses (2017 ladder pack, measured Silver-Grandmaster; Bronze and Pro E): stretches with no
+# command at all. LAPSES = (stretches of 10 s+ per 10 minutes, of 20 s+ per 10 minutes), means per league.
+# Lapse lengths follow the exponential tail those two give (scale = 10 / ln(r10 / r20) s), starting at
+# LAPSE_MIN_S (E), so lapses of LAPSE_MIN_S+ come at r10 x e^((10 - LAPSE_MIN_S) / scale) per 10 minutes;
+# the same tail gives the measured longest idle stretch per game (median: Platinum 10.5 s, Diamond 7.4,
+# Grandmaster 4.2). Grandmaster's 20 s+ rate is from its 0.2% of games with one (E).
+# During a lapse it gives no orders (no macro, army, worker moves or scouting); units keep their last
+# order. A lapse that falls due in a fight or with its bases under attack waits for a quiet moment (E),
+# so it never walks away from a fight it is winning. Per game the rate is x lapse_mult(h), h = the hands
+# draw: the 1 - h quantile of an exponential with mean 1 (LAPSE_MULT_MIN to LAPSE_MULT_MAX), so fast hands lapse
+# little and a few slow games lapse a lot. A single league-wide rate put 10-15 points too many games with
+# a 10 s+ stretch (measured: Silver 82%, Gold 69, Platinum 55, Diamond 25, Master 10, GM 6%); the shape
+# is (E). LAPSE_SPREAD = False gives every game the league mean. LAPSES_ON = False switches lapses off.
+LAPSES = {"Bronze": (4.5, 0.6), "Silver": (3.23, 0.37), "Gold": (1.85, 0.17), "Platinum": (1.11, 0.09),
+          "Diamond": (0.36, 0.03), "Master": (0.14, 0.02), "Grandmaster": (0.07, 0.002), "Pro": (0.05, 0.0015)}
+LAPSE_MIN_S = 4.0
+LAPSE_MAX_S = 45.0
+LAPSE_SPREAD = True
+LAPSE_MULT_MAX = 4.0
+LAPSE_MULT_MIN = 0.05          # never perfect: even the fastest hands lapse now and then
+LAPSES_ON = True
 # Bases and openings. Third, fourth and fifth base times are drawn per game from the league's measured
 # times for its race (LEAGUE_BASES; a game that never takes one in the measured share takes it late,
 # LATE_BASE), with one quantile per game (1 - u +- BASE_NOISE): that alone gives the league's mix of
@@ -566,6 +588,15 @@ def quantile_time(q4: tuple, q: float) -> float:
     return knob(pts, max(0.0, min(1.0, q)))
 
 
+def lapse_mult(h: float) -> float:
+    """This game's lapse rate / its league's mean, from the hands draw h (0 = slowest, 1 = fastest): the
+    quantile 1 - h of an exponential (mean 1), so most of a league's lapses come from a few games, as
+    measured (LAPSE_SPREAD)."""
+    if not LAPSE_SPREAD:
+        return 1.0
+    return max(LAPSE_MULT_MIN, min(LAPSE_MULT_MAX, -math.log(max(1e-3, min(1.0, h)))))
+
+
 def pick_league(mmr: float, rng=random) -> str:
     """One league for this game's draws, by the MMR's blend weights."""
     r, acc = rng.random(), 0.0
@@ -744,8 +775,8 @@ def add_decision_tiers(cfg: dict, mmr: float) -> dict:
     # the instant something shows up, and does not size up a fight exactly; a pro nearly does.
     # decide: the measured look-to-act latency of its league (SkillCraft1: Bronze 95 ms ... Pro 35 ms, a
     # 2.7x spread) scaled so a pro takes DECIDE_PRO_S. It used to run 9.0 s to 0.3 s (30x). Low ranks are
-    # slow because they look elsewhere, not because they react slowly: that part is LOOK_AWAY_MAX_S,
-    # taken with chance 1 - attention (noticed_threats; track_harassment does the same for raids).
+    # slow because they look elsewhere, not because they react slowly: that part is the attention
+    # lapses (LAPSES; noticed_threats and track_harassment wait for a lapse to end).
     pro_latency = LEAGUE_MISC["Pro"]["latency_ms"]
     cfg["decide"] = DECIDE_PRO_S * league_num(mmr, lambda lg: LEAGUE_MISC[lg]["latency_ms"]) / pro_latency
     pts = [(1500, 0.45), (2400, 0.35), (2900, 0.28), (3600, 0.18), (4800, 0.08), (6500, 0.03)]
@@ -1024,6 +1055,10 @@ class KuroBot(BotAI):
         self.macro_u = draw_macro_u(self.profile["style"])     # this game's place in its league's range
         self.hands_u = max(0.0, min(1.0, self.macro_u + random.uniform(-0.15, 0.15)))   # APM draw (APM_BANDS)
         self.upgrade_plan = draw_upgrade_plan(self.cfg["mmr"], self.macro_u)
+        # attention lapses (LAPSES): the first one falls due at a random time like every later one
+        self.lapse_until, self.lapses, self.lapse_total, self.lapse_dropped, self.lapse_look = -1.0, [], 0.0, 0, -99.0
+        self.next_lapse_at = (random.expovariate(self.lapse_rate()[0]) if LAPSES_ON and self.lapse_rate()[0] > 0
+                              else None)
         self.base_q = max(0.02, min(0.98, 1 - self.macro_u + random.uniform(-BASE_NOISE, BASE_NOISE)))
         self.base_times = None          # drawn once the race is known (Random)
         self.offbuild = False           # off-standard opening (LEAGUE_OFFBUILD), drawn with the cheese pick
@@ -1225,7 +1260,8 @@ class KuroBot(BotAI):
             if t - self.incident_end < 8:
                 delay = 0.0
             else:
-                delay = random.uniform(0.4, 1.4) * (1 - att) * 12      # ~0s pro, ~3s plat, ~6s+ bronze
+                # look-to-act latency; looking elsewhere is a lapse (this does not run during one)
+                delay = self.cfg.get("decide", 0) * random.uniform(0.6, 1.4)
             panic = float(self.profile.get("panic", 0.4))
             roll = random.random()
             p_over = min(0.75, panic * (1.15 - att) * 1.6)              # pull everything home for a small raid
@@ -1280,18 +1316,71 @@ class KuroBot(BotAI):
                 th = self.townhalls.ready.closest_to(w)
                 w.gather(self.mineral_field.closest_to(th))
 
+    def lapse_rate(self) -> tuple:
+        """(lapses of LAPSE_MIN_S+ per second, scale of their length past LAPSE_MIN_S in s) this game."""
+        mmr = self.cfg.get("mmr", 3000)
+        r10 = league_num(mmr, lambda lg: LAPSES[lg][0])
+        r20 = league_num(mmr, lambda lg: LAPSES[lg][1])
+        scale = 10.0 / math.log(r10 / r20)
+        h = getattr(self, "hands_u", 0.5)
+        per_10 = r10 * math.exp((10.0 - LAPSE_MIN_S) / scale) * lapse_mult(h)
+        return per_10 / 600.0, scale
+
+    def attention_summary(self) -> str:
+        """One log line for the PC runs: lapses and pokes this game, per 10 minutes (LAPSES, WAVES_PER_10)."""
+        ten = max(self.time, 1.0) / 600.0
+        long = [d for _, d in self.lapses if d >= 10]
+        return (f"attention: {len(self.lapses)} lapses, {len(long)} of 10 s+ ({len(long) / ten:.2f} per 10 min), "
+                f"{sum(d >= 20 for d in long)} of 20 s+, longest {max([d for _, d in self.lapses], default=0):.0f} s, "
+                f"{self.lapse_total:.0f} s in all, {self.lapse_dropped} orders dropped; pokes {self.pokes}")
+
+    def lapsing(self) -> bool:
+        return self.time < self.lapse_until
+
+    def quiet_moment(self) -> bool:
+        """No fight going on and nothing attacking its bases: a lapse may start."""
+        if self.threats_near_bases():
+            return False
+        army = self.army_units()
+        foes = self.enemy_units.filter(lambda e: e.type_id not in IGNORE_ENEMY and e.type_id not in WORKERS)
+        return not (army and foes and any(f.distance_to(u) < 12 for f in foes for u in army))
+
+    def update_lapse(self) -> bool:
+        """Start a lapse when one is due and the moment is quiet. True while lapsing (no orders)."""
+        now = self.time
+        if now < self.lapse_until:
+            return True
+        if self.next_lapse_at is None or now < self.next_lapse_at:
+            return False
+        if now - self.lapse_look < 1.0:
+            return False
+        self.lapse_look = now
+        if not self.quiet_moment():
+            return False                    # due, but not in the middle of a fight: next quiet moment
+        rate, scale = self.lapse_rate()
+        dur = min(LAPSE_MAX_S, LAPSE_MIN_S + random.expovariate(1.0 / scale))
+        self.lapse_until = now + dur
+        self.lapses.append((round(now, 1), round(dur, 1)))
+        self.lapse_total += dur
+        if dur >= 10:
+            self.log(f"{self.time_formatted} attention lapse, {dur:.0f} s with no orders")
+        # the next one: lapses per second of play outside lapses, so the rate per game second holds
+        busy = min(0.5, rate * (LAPSE_MIN_S + scale))
+        self.next_lapse_at = self.lapse_until + random.expovariate(rate / (1 - busy))
+        return True
+
     def noticed_threats(self):
         """Threats near bases this player has actually noticed yet (see track_harassment)."""
         threats = self.threats_near_bases()
         if not threats:
             return threats
+        if self.lapsing():
+            return threats.subgroup([])     # looking elsewhere: noticed when the lapse ends
         # It takes a moment to register that the base is under attack: longer the lower the rank.
         now = self.time
         if getattr(self, "threat_first", None) is None or now - getattr(self, "threat_last", -99) > 8:
             self.threat_first = now
             self.threat_lag = self.cfg.get("decide", 0) * random.uniform(0.6, 1.4)
-            if random.random() > self.cfg.get("attention", 1.0):
-                self.threat_lag += random.uniform(1.0, LOOK_AWAY_MAX_S)      # was looking somewhere else
         self.threat_last = now
         if now - self.threat_first < self.threat_lag:
             return threats.subgroup([])
@@ -1382,6 +1471,7 @@ class KuroBot(BotAI):
         self.result = game_result
         self.take_sample_final()
         self.log(f"Game end: {game_result} as {self.race.name} ({self.level_name}) at {self.time_formatted}")
+        self.log(self.attention_summary())
 
     # ------------------------------------------------------------------ main loop
     async def maybe_gg(self) -> bool:
@@ -1589,6 +1679,7 @@ class KuroBot(BotAI):
             self.log("Error in gg check:\n" + traceback.format_exc())
         await self._safe("chat", self.run_chat)
         self.take_sample()
+        lapse = LAPSES_ON and self.update_lapse()     # attention lapse: no orders of any kind (LAPSES)
         if not self.townhalls:
             # Lost every base: throw everything at the enemy.
             for u in self.units.exclude_type(NON_ARMY):
@@ -1597,17 +1688,21 @@ class KuroBot(BotAI):
 
         await self._safe("mood", self.update_mood)
         await self._safe("events", self.watch_game_events)
+        await self._safe("track", self.track_enemy)
+        await self._safe("bank", self.update_bank)
+        if lapse:
+            await self._safe("camera", self.human_camera)
+            await self._safe("hands", self.invisible_actions)
+            return
         await self._safe("harassment", self.track_harassment)
 
         if self.time - self.last_distribute > 3 + 30 * (1 - self.cfg.get("attention", 1.0)):
             self.last_distribute = self.time
             await self._safe("distribute", self.human_distribute)
 
-        await self._safe("track", self.track_enemy)
         if self.cfg["scout"]:
             await self._safe("scout", self.do_scouting)
 
-        await self._safe("bank", self.update_bank)
         if self.time - self.last_macro >= self.cfg["macro_interval"]:
             self.last_macro = self.time
             # Humans below masters lose track of macro while doing other things:
@@ -1864,6 +1959,9 @@ class KuroBot(BotAI):
         same unit faster than the player's hands, and army orders once the player's APM is used up.
         Economy (building, training, research, abilities) always goes through."""
         now = self.time
+        if LAPSES_ON and self.lapsing():
+            self.lapse_dropped += len(actions)      # backstop: nothing goes out during a lapse
+            return []
         apm = self.apm_target()
         rate = self.order_apm() / 60.0
         if not hasattr(self, "apm_tokens"):

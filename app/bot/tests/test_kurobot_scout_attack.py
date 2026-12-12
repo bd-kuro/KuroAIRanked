@@ -139,15 +139,14 @@ def test_waves_per_ten_minutes_when_the_main_army_never_attacks(league):
     random.seed(16)
     mmr = ANCHORS[league]
     waves, minutes = 0, 0.0
-    for _ in range(40):
+    for _ in range(20):
         b = poke_bot(mmr, t=300.0)
         b.note_wave()
-        n0 = b.pokes
-        while b._t < 300 + 1800:
+        while b._t < 300 + 7200:            # long runs: the wave that starts the run is not counted
             b._t += 2.0
             b.run_poke(b.army_units())
-        waves += 1 + b.pokes - n0
-        minutes += 30
+        waves += b.pokes
+        minutes += 120
     rate = waves / minutes * 10
     assert rate == pytest.approx(kb.WAVES_PER_10[league], rel=0.2), rate
 

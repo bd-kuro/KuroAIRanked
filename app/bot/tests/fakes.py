@@ -109,6 +109,7 @@ class FakeBot(kurobot.KuroBot):
         self.cfg["decide"] = 0.0
         self.hands_u = 0.5                  # every fake bot has the median hands (APM_BANDS, ORDERS_PM)
         self.next_poke_at = None            # no pokes unless a test asks for them
+        self.next_lapse_at = None           # no attention lapses unless a test asks for them
         self.race = Race.Zerg
         self.lines = []
         self.units = FakeUnits()
