@@ -567,6 +567,45 @@ function M.Closing(bot)
 	return cl
 end
 
+-- Grouping up to finish. A team that is clearly ahead late in the game, with the Aegis or a way into their base
+-- (a tier-3 or a barracks of theirs down), takes buildings together, four or five at once: real barracks fall with
+-- 3 to 4 attackers near, and real teams are four or more together a fifth of the time after minute 30. Before
+-- this rule each bot kept the lane the base script had given it (bot.laneToPush) or did its own thing on the
+-- solo_share roll, and an Immortal team 12k ahead spent eight minutes on three lanes at once.
+-- Returns the lane, or nil. Not while that lane is high ground the team may not go up (then it is the map or Roshan).
+local groupAt, groupLane = {}, {}
+local function t3Down()
+	local tw = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local id = (tw[l] or {})[3]
+		if id ~= nil and not standing(GetTower(GetOpposingTeam(), id)) then return true end
+	end
+	return false
+end
+function M.Group(bot)
+	if knob("group", 1) ~= 1 then return nil end
+	local team, t = bot:GetTeam(), DotaTime()
+	if groupAt[team] ~= nil and t - groupAt[team] < 2 and t >= groupAt[team] then return groupLane[team] end
+	groupAt[team] = t
+	groupLane[team] = nil
+	if t < 60 * knob("group_from", 30) then return nil end
+	if aliveCount(team) < math.max(knob("group_min", 4), aliveCount(GetOpposingTeam())) then return nil end
+	local aegis = M.TeamHasAegis(bot)
+	if not (aegis or M.Ahead(bot)) then return nil end
+	if not (aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down())) then return nil end
+	local okS, sk = pcall(M.Skill, bot)
+	sk = (okS and type(sk) == "number") and sk or 0.5
+	local okP, lane = pcall(M.PickLane, bot, sk)
+	if not okP or lane == nil then lane = M.TeamLane(bot) end
+	if lane == nil then return nil end
+	if outerTower(lane) == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
+		local okU, may = pcall(M.MayGoUp, bot, lane, sk)
+		if not (okU and may) then return nil end
+	end
+	groupLane[team] = lane
+	return lane
+end
+
 -- Who answers a close-out. From minute 20 the whole team. Before that a tower is taken by whoever is near it:
 -- at most three, those within reach of it (real towers at 10-20 fall with 4 or more attackers near one time in
 -- eight). A wipe or four of them dead is everyone's at any minute.
@@ -1014,6 +1053,18 @@ function M.Desire(kind, bot, d)
 	if PUSH_LANE[kind] and d > 0 then
 		local okH, hold = pcall(M.HoldOffHighGround, bot, PUSH_LANE[kind], s)
 		if okH and hold then return math.min(d, knob("hg_cap", 0.25)) end
+	end
+	if kind ~= "fight" and kind ~= "roshan" and bot:IsAlive() and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
+		local okG, glane = pcall(M.Group, bot)
+		if okG and glane ~= nil then
+			if PUSH_LANE[kind] == glane then
+				if d < knob("group_want", 0.84) then M.Call(bot, "group " .. LANE_WORD[kind] .. ", all of us", GetLaneFrontLocation(bot:GetTeam(), glane, 0)) end
+				local gw = knob("group_want", 0.84)
+				if knob("aegis_push", 1) == 1 and M.TeamHasAegis(bot) then gw = math.max(gw, knob("aegis_want", 0.88)) end
+				return math.max(d, gw)
+			end
+			if d < 0.9 then return math.min(d, knob("group_other", 0.4)) end      -- other lanes, farm, camps, wards, roaming
+		end
 	end
 	if d >= 0.9 and kind ~= "roshan" then return d end
 	if kind == "roshan" then

@@ -881,6 +881,55 @@ def test_free_towers_are_taken_at_every_rank(rt):
     clean(rt, "free towers")
 
 
+def test_an_ahead_team_groups_to_finish(rt):
+    """Minute 32, Radiant ahead on the scoreboard, their mid tier-3 down, heroes level, the five spread over the map
+    each with a different lane in bot.laneToPush and a loner among them: all five want the same lane at 0.84, and
+    other lanes and farm at 0.4 or less. Not before minute 30, not when not ahead, not without a way in (no T3,
+    barracks or Aegis), not when a hero down, not with group 0."""
+    def setup(minute=32, ahead=True, t3=True, dead=0, knobs=None):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
+              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
+        kn.update(knobs or {})
+        tr = hz.default_traits()
+        tr[hz.RADIANT[3]]["team"] = 0.0
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=tr, skill=hz.default_skill(5400), knobs=kn)
+        g.set_time(minute * 60 - 10)
+        for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+            g.event("front", lane=lane, amount=0.55)
+        for tid in ((3, 4, 5) if t3 else (3, 4)):
+            g.event("tower", team=D, id=tid, gone=True)
+        if ahead:
+            g.event("kills", pid=1, n=12)
+        else:
+            for tid in (0, 3, 6):
+                g.event("tower", team=R, id=tid, gone=True)
+        spots = [(-5000, 1000), (-1000, -1000), (4000, -5500), (-6000, -2000), (1500, -4000)]
+        for pid in range(5):
+            g.event("place", pid=pid, x=spots[pid][0], y=spots[pid][1], seconds=999)
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+        quiet(g, 0)
+        g.set_time(minute * 60)
+        if dead:
+            g.event("dead_for", pid=0, seconds=60)
+        quiet(g, 0)
+        for pid, lane in zip(range(5), (1, 2, 3, 1, 3)):
+            g.bot(pid).laneToPush = lane
+        return g
+    g = setup()
+    lane = g.S(R).Group(g.with_bot(0))
+    assert lane is not None
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.84, pid
+        for other in set(PUSH.values()) - {PUSH[lane]}:
+            assert g.desire(pid, other, 0.6) <= 0.4, (pid, other)
+        assert g.desire(pid, "farm", 0.7) <= 0.4
+    for kw in (dict(minute=27), dict(ahead=False), dict(t3=False), dict(dead=1), dict(knobs={"group": 0})):
+        g = setup(**kw)
+        assert g.S(R).Group(g.with_bot(1)) is None, kw
+    clean(rt, "group")
+
+
 def test_closeout_is_held_after_the_edge_and_is_small_before_minute_20(rt):
     """Two of theirs die at minute 16 and are back 43 s later. The push is not dropped when they respawn: it is held
     until 105 s after the last death (65 s from minute 20), unless the team is outnumbered. Before minute 20 only
