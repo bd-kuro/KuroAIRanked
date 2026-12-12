@@ -16,6 +16,7 @@ from . import discord as discord_mod
 from . import update as update_mod
 from . import learn as learn_mod
 from . import winutil
+from . import clans as clans_mod
 from .core import LEAGUE_NAMES, MAP_NAMES, REGION_NAMES, MAPS, VERSION, app_root, data_dir
 from .game import Ladder
 from .online import OnlineLadder, online_wanted, set_online_wanted
@@ -302,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                 out["rivals"] = L.living.rivals()
             else:
                 out.update(L.world_view(out.get("id")))
+            out.update(clans_mod.profile_bits(L, out))
             return out
         if name == "inbox":
             with L.lock:
@@ -387,6 +389,10 @@ class Handler(BaseHTTPRequestHandler):
         if name == "sc2_orgs":
             from .orgs import Orgs
             return Orgs(L).view()
+        if name == "sc2_clans":
+            return clans_mod.clans_for(L).view()
+        if name == "sc2_clan":
+            return clans_mod.clans_for(L).detail(q.get("id"))
         if name == "sc2_social":
             if q.get("bot"):
                 return sc2_social().bot_state(q["bot"])
@@ -525,6 +531,8 @@ class Handler(BaseHTTPRequestHandler):
             if b.get("what") == "leave":
                 return O.leave()
             raise ValueError("Unknown action.")
+        if name == "sc2_clans":
+            return dict(did=clans_mod.clans_for(L).do(b.get("what"), b))
         if name == "sc2_social":
             return sc2_social().do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
         if name == "dota_social":

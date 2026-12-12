@@ -21,6 +21,7 @@ from . import roster
 from . import winutil
 from .core import (GM_SIZE, merge_players, RACE_KEYS, career, ensure_races, set_active_race, sync_active, is_gm, set_lines, lines as league_lines, START_MMR, MAP_NAMES, MAPS, PLACEMENTS, VERSION, data_dir, fmt_time, league_label, league_of, season_bounds,
                    season_name, REGIONS, hard_act, progress_view)
+from .clans import clans_for
 from .game import Ladder, match_summary, post_webhook
 from .sim import Sim
 
@@ -433,8 +434,9 @@ class OnlineLadder(Ladder):
                 self.last_ping = now
                 try:
                     if token:
-                        r = self.net.call("/ping", dict(status=self.my_status()))
+                        r = self.net.call("/ping", dict(status=self.my_status(), clans=1))
                         world, friends = r.get("world") or {}, r.get("friends") or []
+                        clans_for(self).take_mine(r.get("clan"))
                         with self.lock:
                             self.net_friends = friends
                             if not self.store.get("pending_result"):
@@ -456,6 +458,10 @@ class OnlineLadder(Ladder):
                     with self.lock:
                         self.sim.load_roster(data, friends={f["id"] for f in self.net_friends})
                         self.sim.load_world(self.world or {})
+                    try:
+                        clans_for(self).refresh()       # real players' clan tags (the roster only carries the bots')
+                    except Exception:                   # clans must never stop the ladder's own sync
+                        pass
                 except NetError:
                     pass
             self.retry_pending()

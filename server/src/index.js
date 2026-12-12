@@ -11,6 +11,7 @@ import SEED from "./seed.js";
 import SEED2 from "./seed2.js";
 import SEED3 from "./seed3.js";
 import { convoTick, convosView } from "./convos.js";
+import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
 
 const VERSION = 1;
 const STEP = 60, SLOT = 900, SLOTS_PER_DAY = 96, MAX_CATCHUP = 45 * 86400;
@@ -257,6 +258,7 @@ const batch = async (env, stmts) => { const res = await env.DB.batch(stmts); for
 const go = async (stmt) => { const res = await stmt.run(); count(res.meta); return res; };
 // the database, as server/src/convos.js uses it (so its rows are counted with everything else)
 const convoDb = (env) => ({ all: (sql, ...p) => all(env, sql, ...p), run: (sql, ...p) => run(env, sql, ...p), go, batch: (stmts) => batch(env, stmts) });
+const clanDb = (env) => ({ ...convoDb(env), key: env.DB });      // server/src/clans.js
 
 // ------------------------------------------------------------------ database
 const SCHEMA = [
@@ -1353,7 +1355,9 @@ async function ping(env, p, body, now, req) {
   const friends = res[1].results.map((f) => ({ ...f, mmr: f.ranked ? Math.round(f.mmr) : null, ranked: !!f.ranked,
     status: safeParse(f.status), online: now - f.last_seen < 150 }));
   const hold = res[2].results[0] || null;
-  return json(`{"world":${world},"me":${JSON.stringify(mine(p))},"friends":${JSON.stringify(friends)},"hold":${JSON.stringify(hold)}}`);
+  // clans: only for an app that asks (1.9.4 and older never do, and get the answer they always got)
+  const clan = body.clans ? `,"clan":${JSON.stringify(await clanMine(clanDb(env), -p.id, now).catch(() => null))}` : "";
+  return json(`{"world":${world},"me":${JSON.stringify(mine(p))},"friends":${JSON.stringify(friends)},"hold":${JSON.stringify(hold)}${clan}}`);
 }
 
 // Find an opponent: a bot near your MMR that is online and not in a game, the way the app picks one.
@@ -1600,7 +1604,10 @@ async function friend(env, p, body, now) {
 export default {
   async scheduled(event, env, ctx) {
     const now = Date.now() / 1000;
-    try { await tick(env, now); } finally { await convoTick(env, now, convoDb(env)); }      // bot conversations for general chat: does nothing without the AI binding
+    try { await tick(env, now); } finally {
+      await clanTick(clanDb(env), now);            // clans: bots join, leave and answer invitations (never throws)
+      await convoTick(env, now, convoDb(env));     // bot conversations for general chat: does nothing without the AI binding
+    }
   },
 
   async fetch(req, env, ctx) {
@@ -1627,6 +1634,8 @@ export default {
         if (path === "/catalog") return json({ achievements: ACHIEVEMENTS, level_max: LEVEL_MAX, level_base: 400, level_step: 100 });
         if (path === "/avatar") return await avatarGet(env, Number(url.searchParams.get("id")) || 0);
         if (path === "/convos") return json(await convosView(env, url, now, convoDb(env)));
+        if (path === "/clans") return json(await clansView(clanDb(env), now));
+        if (path === "/clan") { const r = await clanView(clanDb(env), Number(url.searchParams.get("id")) || 0, now); return r.error ? fail(r.status || 400, r.error) : json(r); }
         return fail(404, "Not found.");
       }
       if (req.method !== "POST") return fail(405, "Use GET or POST.");
@@ -1647,6 +1656,7 @@ export default {
       if (path === "/friend_game") return await friendGame(env, p, body, now);
       if (path === "/trophy") return await trophy(env, p, body, now);
       if (path === "/avatar") return await avatarSet(env, p, body, now);
+      if (path === "/clan") { const r = await clanDo(clanDb(env), p, body, now); return r.error ? fail(r.status || 400, r.error) : json(r); }
       if (path === "/me") {
         const race = ["terran", "zerg", "protoss", "random"].includes(body.race) ? body.race : p.race;
         const region = cleanRegion(body.region) || p.region || "NA";
@@ -1704,8 +1714,9 @@ async function admin(env, req, path, body, now) {
   if (path === "/admin/void") return json(await voidGame(env, Number(body.id) || 0));
   if (path === "/admin/tick") {
     const r = await tick(env, Number(body.now) || now, Number(body.steps) || 10);
+    const clans = body.clans === false ? null : await clanTick(clanDb(env), Number(body.now) || now);
     const convo = await convoTick(env, Number(body.now) || now, convoDb(env));
-    return json(convo.did === "off" ? r : { ...r, convo });
+    return json({ ...r, ...(convo.did === "off" ? {} : { convo }), ...(clans ? { clans } : {}) });
   }
   if (path === "/admin/procup") return json({ ran: await runProCup(env, now, seasonKey(now), String(body.week || "test-" + Math.floor(now))) });
   if (path === "/admin/ban") { await run(env, "UPDATE players SET banned=?1 WHERE name_l=?2", body.undo ? 0 : 1, String(body.name || "").toLowerCase()).run(); return json({ ok: true }); }
