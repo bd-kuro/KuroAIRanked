@@ -333,3 +333,55 @@ def test_decision_code_never_reads_the_opponents_state():
                                                  kb.KuroBot.static_defense_value, kb.KuroBot.on_unit_destroyed))
     for banned in ("all_units", "all_enemy_units", "debug", "show_map", "enemy_minerals", "client."):
         assert banned not in src
+
+
+# ---- maxed on a bank: trade armies and remax
+
+def maxed(b, bank=4000):
+    b.supply_used = 196
+    b.minerals, b.vespene = bank, 1000
+
+
+def test_trading_needs_both_max_supply_and_a_bank():
+    b = FakeBot(4800)
+    assert not b.trading()
+    maxed(b)
+    assert b.trading() and b.fight_ratio() == pytest.approx(b.cfg["fight_ratio"] * kb.TRADE_RATIO)
+    b.minerals, b.vespene = 800, 600
+    assert not b.trading()                         # maxed but broke: no remax, no trade
+
+
+def test_maxed_on_a_bank_moves_out_without_waiting_for_the_regroup_timer():
+    b = FakeBot(4800)
+    b.army(30, RALLY)
+    b.attack_threshold = 150
+    b.retreat_until = b.time + 300                 # just lost a wave
+    b.tick()
+    assert not b.attacking
+    maxed(b)
+    b.tick()
+    b.tick()
+    assert b.attacking
+
+
+def test_trades_into_a_somewhat_bigger_army_when_it_can_remax():
+    def stays(bank):
+        b = FakeBot(4800)
+        b.army(20, MID)                            # 2,000
+        b.attack_threshold = 30
+        b.tick()
+        assert b.attacking
+        maxed(b, bank)
+        b.enemy(28, (95, 95))                      # 2,800 = 1.4x: over 1.25 x, under 1.25 x 1.4
+        b.tick()
+        return b.attacking
+    assert stays(4000)
+    assert not stays(500)
+
+
+def test_remax_production_on_a_big_bank():
+    b = FakeBot(4800)
+    b.banked = b.banked_big = True
+    assert b.extra_prod() == kb.BANK_EXTRA_PROD
+    maxed(b)
+    assert b.extra_prod() == kb.MAXED_EXTRA_PROD

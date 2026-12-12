@@ -93,6 +93,15 @@ OFFBUILD_FIRST_UPGRADE = 330
 EXPAND_ENEMY_CLEAR = 15
 EXPAND_FAIL_S = 30
 EXPAND_RETRY_S = 120
+# Maxed out on a bank (headless runs: a 4800 Terran at 200/200 with 25,484 minerals, winning only 7-8
+# minutes after maxing). Real players attack when maxed and remax. At MAXED_SUPPLY+ with REMAX_BANK+
+# minerals + gas it is "trading": it moves out without waiting for its regroup timer, takes fights up to
+# TRADE_RATIO x its usual fight_ratio before pulling back, and on a big bank may have MAXED_EXTRA_PROD
+# production buildings above its target to remax faster (all E).
+MAXED_SUPPLY = 190
+REMAX_BANK = 2500
+TRADE_RATIO = 1.4
+MAXED_EXTRA_PROD = 4
 # Long-distance mining: workers with no mineral line at any of its bases (all mined out or lost) mine
 # the nearest field that has no known enemy building within EXPAND_ENEMY_CLEAR, so it can afford a
 # new base (one game sat 8 minutes on a mined-out base with 0-35 minerals and 3,048 gas).
@@ -2111,7 +2120,16 @@ class KuroBot(BotAI):
 
     def extra_prod(self) -> int:
         """Production buildings it may add above its target because of its bank."""
-        return BANK_EXTRA_PROD if (self.banked and not self.cheese) else 0
+        if self.cheese or not self.banked:
+            return 0
+        return MAXED_EXTRA_PROD if (self.banked_big and self.trading()) else BANK_EXTRA_PROD
+
+    def trading(self) -> bool:
+        """Maxed with money to remax: time to trade armies (MAXED_*)."""
+        return self.supply_used >= MAXED_SUPPLY and self.minerals + self.vespene >= REMAX_BANK
+
+    def fight_ratio(self) -> float:
+        return self.cfg["fight_ratio"] * (TRADE_RATIO if self.trading() else 1.0)
 
     def race_letter(self) -> str:
         return {Race.Terran: "T", Race.Zerg: "Z", Race.Protoss: "P"}.get(self.race, "T")
@@ -2455,7 +2473,7 @@ class KuroBot(BotAI):
                 await self.expand()
 
         # Banked (BANK_*): barracks past the normal target, one at a time; prod_room caps the total.
-        if (self.banked and self.supply_used < 190 and self.count_with_pending(T.BARRACKS) < self.target_rax() + self.extra_prod()
+        if (self.banked and (self.supply_used < 190 or self.trading()) and self.count_with_pending(T.BARRACKS) < self.target_rax() + self.extra_prod()
                 and self.already_pending(T.BARRACKS) < 1):
             await self.build_production(T.BARRACKS, main_spot)
 
@@ -2888,7 +2906,7 @@ class KuroBot(BotAI):
 
         # Banked (BANK_*): gateways past the normal target, one at a time; prod_room caps the total.
         gate_target = max(2, int(round({2: 3, 3: 6, 4: 9, 5: 11}.get(self.bases(), 3) * cfg["prod_mult"])))
-        if (self.banked and self.supply_used < 190 and pylons
+        if (self.banked and (self.supply_used < 190 or self.trading()) and pylons
                 and self.count_with_pending(T.GATEWAY) + self.structures(T.WARPGATE).amount < gate_target + self.extra_prod()
                 and self.already_pending(T.GATEWAY) < 1):
             await self.build(T.GATEWAY, near=near_pylon())
@@ -3345,7 +3363,8 @@ class KuroBot(BotAI):
                          f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
         else:
             self.close_at = None
-        if (not self.attacking and not under_attack and self.time >= getattr(self, "retreat_until", 0)
+        if (not self.attacking and not under_attack
+                and (self.time >= getattr(self, "retreat_until", 0) or self.trading())
                 and (army_supply >= self.attack_threshold or self.supply_used >= 190)):
             # deciding to go takes a moment too (a few seconds at gold, almost none for a pro)
             if getattr(self, "go_at", None) is None:
@@ -3383,13 +3402,13 @@ class KuroBot(BotAI):
                 end = should_fall_back(self.unit_value(wave.closer_than(15, wc)),
                                        self.judged(self.unit_value(near) + self.static_defense_value(wc)) if near else 0,
                                        self.unit_value(wave), self.judged(self.enemy_seen_value()),
-                                       self.cfg["fight_ratio"])
+                                       self.fight_ratio())
             elif self.cfg["micro"] >= 2 and wave:
                 # diamond+: pull back from fights it is clearly losing
                 wc = wave.center
                 near = self.enemy_units.filter(lambda e: e.type_id not in IGNORE_ENEMY and e.type_id not in WORKERS
                                                and e.distance_to(wc) < 15)
-                if near and self.judged(self.unit_value(near)) > self.cfg["fight_ratio"] * self.unit_value(wave.closer_than(15, wc)):
+                if near and self.judged(self.unit_value(near)) > self.fight_ratio() * self.unit_value(wave.closer_than(15, wc)):
                     end = "losing fight, retreating"
             if end:
                 self.log(f"{self.time_formatted} attack over ({end})")
