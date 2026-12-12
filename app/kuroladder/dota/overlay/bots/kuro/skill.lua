@@ -440,7 +440,10 @@ function M.MayGoUp(bot, lane, s)
 		local tried = t - st.since
 		local limit = knob("hg_try_lo", 25) + (knob("hg_try_hi", 20) - knob("hg_try_lo", 25)) * (s or 0.5)
 		local behind = aliveCount(team) < aliveCount(GetOpposingTeam())
-		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow))) and not finishing(bot) then
+		-- (an entry with the Aegis is not timed: it lasts until the Aegis is used or something falls; N1 37:34 walked out
+		-- after 3 s with it)
+		local aegisIn = knob("hg_aegis_stay", 1) == 1 and M.TeamHasAegis(bot)
+		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow) and not aegisIn)) and not finishing(bot) then
 			upLatch[team], st.since = nil, nil
 			st.outUntil = t + (anyRaxOpen() and knob("hg_reentry", 90) or knob("hg_out", 60))
 			note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. " out: " .. (behind and "outnumbered" or "nothing taken") .. " after " .. math.floor(tried) .. "s", M.PING.hg_out, tried)
@@ -1024,7 +1027,19 @@ local function objective(kind, bot, d, s)
 	-- The Aegis is for now: the team that holds it goes for a building with the heroes it has (real teams are on
 	-- the enemy high ground within three minutes of two Roshans in three).
 	if aegis and knob("aegis_push", 1) == 1 then need = math.min(need, 1) end
-	if lead < need then return d end
+	-- Tempo: between minutes 20 and 30 a better team, not behind on heroes, also goes for an outer tower together
+	-- without a pick, a minute at a time (N1, 6000 on script 1.6: outer T1s on time, then the first T2 at 32.9
+	-- against a real 23.7 and one building in 25-35; free towers need nobody of theirs near, the group rule a T3).
+	-- Share of minutes tempo_lo 0 .. tempo_hi 0.3 by skill; real Immortal teams are four together 16% of 20-30.
+	local tempo = false
+	if lead < need then
+		if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+		and aliveCount(bot:GetTeam()) >= 4 then
+			local m = math.floor(t)
+			if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.TeamLane(bot)) ~= nil then tempo = true end
+		end
+		if not tempo then return d end
+	end
 	-- Before the mid game is over a tower taken on a pick is taken by whoever is near it. The carry and the mid stay
 	-- on their farm unless the lane is close by or the lead is a big one (real teams have four or more heroes
 	-- together 7% of the time in minutes 10-20, and four in ten towers there fall with one attacker or none near).
@@ -1039,8 +1054,8 @@ local function objective(kind, bot, d, s)
 	-- together: with a pick or the Aegis (not on the scoreboard alone: then each keeps its lane and its farm, which
 	-- is how real ahead teams spend most of the time), in a minute the team's roll says so, everyone answers for the
 	-- team's lane (M.TeamLane) instead.
-	local together = false
-	if knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then
+	local together = tempo
+	if not together and knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then
 		local m = math.floor(DotaTime() / 60)
 		local roll = ((m * 3571 + bot:GetTeam() * 197 + 7) % 100) / 100        -- the team's roll, the same for all five
 		together = roll < slope("obj_team", 0.2, 0.95, s)

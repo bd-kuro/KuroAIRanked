@@ -970,12 +970,14 @@ def test_high_rank_teams_take_buildings_together(rt):
     alone, stay as before. Also: the base towers only once a T3 is down
     and the Ancient only once both base towers are (M1: 'end: ancient' with every T3 and T4 standing); and after the
     late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
-    def setup(mmr, minute, pick=True):
+    def setup(mmr, minute, pick=True, ahead=True, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0}
+              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0}
+        kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
         g.set_time(minute * 60)
-        g.event("kills", pid=1, n=12)                       # ahead on the scoreboard
+        if ahead:
+            g.event("kills", pid=1, n=12)                   # ahead on the scoreboard
         if pick:
             g.event("dead_for", pid=9, seconds=40)          # and one of theirs dead
         quiet(g, 0)
@@ -999,6 +1001,17 @@ def test_high_rank_teams_take_buildings_together(rt):
     g = setup(6000, 24, pick=False)
     lanes = [g.bot(pid).laneToPush for pid in range(5)]
     assert all(g.desire(pid, PUSH[lanes[pid]], 0.3) >= 0.76 for pid in range(5))
+    # tempo: level on heroes and on the scoreboard, minutes 20-29, a top team goes for an outer tower together in
+    # about three minutes of ten; a bottom team does not; none from minute 30 (the group rule takes over there)
+    def tempo(mmr, minutes=range(20, 30)):
+        n = 0
+        for minute in minutes:
+            g = setup(mmr, minute, pick=False, ahead=False, knobs={"tempo": 1})
+            lane = g.S(R).TeamLane(g.with_bot(0))
+            if all(g.desire(pid, PUSH[lane], 0.3) >= 0.76 for pid in range(5)):
+                n += 1
+        return n
+    assert 1 <= tempo(6000) <= 5 and tempo(600) <= 1 and tempo(6000, range(30, 36)) == 0, (tempo(6000), tempo(600))
     # the end target follows the game's rules
     g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000),
                 knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
@@ -1220,9 +1233,11 @@ def test_high_ground_with_one_up_or_level_is_a_roll_and_a_failed_entry_is_left(r
     assert one_up({"hg_level_lo": 1, "hg_level_hi": 1}, dead=0) == (True, "level (a gamble)")
     assert one_up({"hg_level_lo": 1, "hg_level_hi": 1}, dead=0, minute=20)[0] is False
     # the 20-second rule
-    def entered(extra_kill):
+    def entered(extra_kill, aegis=False):
         g = hg_two_dead(rt, 25)                                          # two dead for 98 s: plenty of lead
         S = g.S(R)
+        if aegis:
+            g.event("aegis", pid=1)
         en = g.W.ancient[D]._loc
         for pid in range(5):
             g.event("place", pid=pid, x=en.x - 2500 - 50 * pid, y=en.y - 2500, seconds=900)
@@ -1250,6 +1265,7 @@ def test_high_ground_with_one_up_or_level_is_a_roll_and_a_failed_entry_is_left(r
     quiet(g, 0)
     assert g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.5)[1] != "just left"     # a minute later the ban is over
     assert entered(True)[1][0] is True
+    assert entered(False, aegis=True)[1][0] is True                      # with the Aegis the entry is not timed (N1 37:34)
     clean(rt, "high ground rolls")
 
 
