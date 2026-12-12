@@ -411,7 +411,14 @@ function Unit:DistanceFromSecretShop() return 3000 end
 function Unit:DistanceFromSideShop() return 3000 end
 function Unit:GetDifficulty() return K.DIFFICULTY_UNFAIR end
 function Unit:WasRecentlyDamagedByAnyHero(t) return (self._hitByHero and World.time - self._hitByHero <= (t or 1)) or false end
-function Unit:WasRecentlyDamagedByHero(_, t) return (self._hitByHero and World.time - self._hitByHero <= (t or 1)) or false end
+function Unit:WasRecentlyDamagedByHero(h, t)
+	-- _hitByPid[pid] = time: damage by that hero (tests set it); otherwise any hero's hit counts
+	if self._hitByPid ~= nil and h ~= nil and h._pid ~= nil then
+		local at = self._hitByPid[h._pid]
+		return (at ~= nil and World.time - at <= (t or 1)) or false
+	end
+	return (self._hitByHero and World.time - self._hitByHero <= (t or 1)) or false
+end
 function Unit:WasRecentlyDamagedByTower(t) return (self._hitByTower and World.time - self._hitByTower <= (t or 1)) or false end
 function Unit:WasRecentlyDamagedByCreep(t) return (self._hitByCreep and World.time - self._hitByCreep <= (t or 1)) or false end
 function Unit:HasModifier(name) return self._mods and self._mods[name] == true or false end

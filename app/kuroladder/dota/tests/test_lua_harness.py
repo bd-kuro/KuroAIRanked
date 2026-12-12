@@ -1605,6 +1605,18 @@ def test_roshan_call_brings_the_team_and_latches_at_two(rt):
     assert st.latch is not None and st.hitting == 2
     g, st = two(False)
     assert st.latch is None
+    # spells count: four damaged him in the last few seconds, one of them is swinging at him right now (N1 30:40)
+    g = rosh_game(rt, dead=0)
+    at_the_pit(g, (0, 1, 2, 3), hitting=(0,))
+    g.W.roshan._hitByPid = g.rt.table({1: g.time - 1, 2: g.time - 2, 3: g.time - 0.5})
+    g.W.time = g.W.time + 0.6
+    st = g.S(R).RoshanState(g.with_bot(0))
+    assert st.latch is not None and st.hitting == 4, st.hitting
+    g = rosh_game(rt, dead=0, knobs={"rosh_by_damage": 0})
+    at_the_pit(g, (0, 1, 2, 3), hitting=(0,))
+    g.W.roshan._hitByPid = g.rt.table({1: g.time - 1, 2: g.time - 2, 3: g.time - 0.5})
+    g.W.time = g.W.time + 0.6
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is None
     # a hitter counts for a few seconds after its last swing: three over two half-seconds is three
     g = rosh_game(rt, dead=0)
     for pid in (3, 4):

@@ -826,13 +826,36 @@ function M.RoshanState(bot)
 	if knob("roshan", 1) ~= 1 then r.call, r.latch = nil, nil return r end
 	-- who is hitting him: an ally counts for a few seconds after its last swing (attack targets flicker while a
 	-- hero casts, moves round him or is bashed, so a count at one instant missed most of the hitters)
+	-- Spells count too (N1, 6000: four heroes damaged him in the same five seconds, two of them with spells, and no
+	-- latch started): Roshan, seen by someone near him, says which of them hurt him in the last few seconds.
 	r.hit = r.hit or {}
 	local hitting, unit = 0, nil
+	local seen = nil
 	for i = 1, 5 do
 		local m = GetTeamMember(i)
 		if m ~= nil and m:IsAlive() then
 			local u = roshanOf(m)
-			if u ~= nil then unit, r.hit[i] = u, t end
+			if u ~= nil then unit, seen, r.hit[i] = u, u, t end
+		end
+	end
+	if seen == nil and knob("rosh_by_damage", 1) == 1 then
+		local pit = pitLoc(r)
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if seen == nil and m ~= nil and m:IsAlive() and GetUnitToLocationDistance(m, pit) < knob("rosh_pit", 1300) + 300 then
+				for _, c in pairs(m:GetNearbyNeutralCreeps(1600) or {}) do
+					if c ~= nil and not c:IsNull() and c:IsAlive() and string.find(c:GetUnitName(), "roshan", 1, true) then seen = c break end
+				end
+			end
+		end
+	end
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then
+			if seen ~= nil and knob("rosh_by_damage", 1) == 1 and seen:WasRecentlyDamagedByHero(m, knob("rosh_hit_mem", 3)) then
+				r.hit[i] = math.max(r.hit[i] or -1000, t - 0.01)
+				unit = seen
+			end
 			if r.hit[i] ~= nil and t - r.hit[i] <= knob("rosh_hit_mem", 3) then hitting = hitting + 1 end
 		else
 			r.hit[i] = nil
