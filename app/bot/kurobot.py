@@ -24,6 +24,69 @@ from sc2.position import Point2
 from sc2.unit import Unit
 
 # ---------------------------------------------------------------------------
+# KNOBS: spending a bank, worker saturation, upgrade timeline, closing out a won game.
+# Added after the 2026-12 "Organost" replay (a ~3050 MMR Terran stayed on 52 SCVs, 8 production
+# buildings, 3,500 minerals and +1 weapons, won a fight and then let the game go).
+# A "level" is the MMR the bot plays at this game (the app passes it; there are no named
+# difficulties). Tables are (MMR, value) rows, interpolated between rows and flat past the ends.
+# Nothing here makes any level perfect: lower rows float more, saturate less, upgrade later, need a
+# bigger lead before they go for the kill and notice it less often. League for orientation:
+# 1500 bronze, 2400 gold, 2900 plat, 3600 diamond, 4800 masters, 6500 pro.
+# ---------------------------------------------------------------------------
+# "Sitting on money" = minerals above OVERBANK x the median unspent of real players at this MMR and
+# minute (FLOAT_CURVES). At 10:00 that is about 2,900 at 1500, 1,770 at 2400, 1,240 at 3050,
+# 1,100 at 3600, 890 at 4800, 570 at 6500. Past it the bot keeps making workers and adds production.
+OVERBANK = [(1500, 1.6), (2400, 1.4), (2900, 1.1), (3600, 1.0), (4800, 0.9), (6500, 0.8)]
+OVERBANK_FROM = 300          # seconds; before 5:00 the opener decides, not the bank
+# Workers it will go up to while sitting on money (never above 16 per base + 3 per gas + 4).
+# Rows at or below the level's normal max_workers change nothing (1500 and 2400 are unchanged).
+SAT_WORKERS = [(1500, 36), (2400, 44), (2900, 66), (3600, 70), (4800, 75), (6500, 80)]
+# Production buildings it may add above the real-player curve (PROD_CURVES) while sitting on money:
+# one as soon as it is over the line, one more per EXTRA_PROD_STEP minerals above it, up to this many.
+EXTRA_PROD_MAX = [(1500, 1), (2400, 2), (2900, 4), (3600, 5), (4800, 6), (6500, 6)]
+EXTRA_PROD_STEP = 400
+# Above the real-player supply curve a bot stops making army and floats, up to this multiple of the
+# median unspent (minerals + gas). Was 2.5 at every level, which let a plat bot sit on ~4,800.
+FLOAT_CAP = [(1500, 2.5), (2400, 2.5), (2900, 1.6), (3600, 1.4), (4800, 1.2), (6500, 1.0)]
+# Upgrade timeline on top of the level's upgrade_level. From this MMR up: earliest game second for
+# (+1 armor and a second upgrade building, +2/+2, +3/+3). None = never. 0 = as soon as it can.
+UPGRADE_TIMELINE = [
+    (0,    (840, None, None)),     # bronze/silver: +1/+1 only in a long game
+    (1950, (660, 1080, None)),     # gold: +1 weapons early (as before), armor 11:00, +2/+2 18:00
+    (2650, (450, 720, 1140)),      # plat: armor 7:30, +2/+2 12:00, +3/+3 19:00
+    (3250, (0, 0, 840)),           # diamond: +1/+1 and +2/+2 as before, +3/+3 from 14:00
+    (4200, (0, 0, 0)),             # masters and up: unchanged (all three tiers as money allows)
+]
+# Closing out. The bot "has the lead" when it just won a fight (army value killed vs lost over
+# FIGHT_WINDOW seconds, from its own score) and its army is CLOSE_LEAD x the enemy army it has
+# SEEN in the last ENEMY_MEMORY seconds and not seen die; or, without a fight, CLOSE_LEAD +
+# LEAD_NO_FIGHT x an enemy army of at least LEAD_MIN_SEEN value it has seen. Seen = in vision of
+# its own units, never the opponent's real state. With the lead it moves out now (ignoring the
+# usual army-size threshold and regroup timer), heads for the nearest enemy base it knows of and
+# keeps reinforcing; it turns around when the enemy in front of it is bigger than fight_ratio x the
+# army it has there (every level, read with the level's usual misjudgement), or when the enemy army
+# it has seen passes CLOSE_ABORT x its attack wave.
+CLOSE_LEAD = [(1500, 2.2), (2400, 1.9), (2900, 1.6), (3600, 1.45), (4800, 1.3), (6500, 1.2)]
+CLOSE_NOTICE = [(1500, 0.5), (2400, 0.6), (2900, 0.75), (3600, 0.85), (4800, 0.95), (6500, 1.0)]  # chance per look to act on it
+CLOSE_RELOOK = 30            # seconds until it looks again after missing the opening
+CLOSE_STYLE = {"turtle": 1.25, "macro": 1.1, "allin": 0.9, "timing": 0.9, "cheese": 0.9}   # x CLOSE_LEAD
+LEAD_NO_FIGHT = 0.5
+LEAD_MIN_SEEN = 1000
+CLOSE_ABORT = 1.15
+CLOSE_HOME_FRAC = 0.4        # while closing it only walks home for a raid worth this share of the attack wave
+CLOSING = True               # False switches the whole closing-push rule off (normal attacks only)
+ENEMY_MEMORY = 120           # seconds an enemy unit it saw stays in its head
+FIGHT_WINDOW = 45
+WON_FIGHT_MEMORY = 60        # seconds a won fight keeps counting as "I just won a fight"
+# APM limiter (human_filter). Economy orders always go through and are charged to the level's APM
+# budget; army orders wait while the budget is used up. Two limits on that waiting:
+APM_DEBT_S = 3.0             # economy orders can put the hands at most this many seconds of APM into debt
+# ...and with an army order waiting, one order group goes out at least this often (seconds), however
+# far the economy has overdrawn the budget. That is 2 actions per ARMY_WAIT: about a third of the
+# level's APM (30 of 60 at 1500, 40 of 110 at 3000, 80 of 180 at 4800, 120 of 300 at 6500).
+ARMY_WAIT = [(1500, 4.0), (2400, 3.5), (2900, 3.0), (3600, 2.5), (4800, 1.5), (6500, 1.0)]
+
+# ---------------------------------------------------------------------------
 # Rank levels. Calibrated against 29 real bronze-gold opponents from PiG's B2GM replays
 # (median: 44 workers at 5:50, 106 supply at 8:00; Zerg 5:07 / 108). Gold sits near that
 # median, plat a bit above it.
@@ -213,6 +276,89 @@ def supply_target(mmr: float, t: float) -> float:
     if t < 180:
         return 200
     return min(200, curve_at(SUPPLY_CURVES, mmr, t, grow=5))
+
+
+def knob(table, mmr: float) -> float:
+    """Value of an (MMR, value) knob table at this MMR: interpolated, flat past both ends."""
+    if mmr <= table[0][0]:
+        return table[0][1]
+    for (m0, v0), (m1, v1) in zip(table, table[1:]):
+        if mmr <= m1:
+            return v0 + (v1 - v0) * (mmr - m0) / (m1 - m0)
+    return table[-1][1]
+
+
+def spend_threshold(mmr: float, t: float) -> float:
+    """Minerals above which a player at this MMR is sitting on money (see OVERBANK)."""
+    return knob(OVERBANK, mmr) * curve_at(FLOAT_CURVES, mmr, t, grow=150)
+
+
+def extra_production(mmr: float, t: float, minerals: float) -> int:
+    """Production buildings allowed above the real-player curve right now (0 unless over the bank line)."""
+    over = minerals - spend_threshold(mmr, t)
+    if t < OVERBANK_FROM or over <= 0:
+        return 0
+    return min(int(round(knob(EXTRA_PROD_MAX, mmr))), 1 + int(over // EXTRA_PROD_STEP))
+
+
+def worker_goal(mmr: float, t: float, saturation: int, max_workers: int, by_time: int, minerals: float) -> int:
+    """Workers to aim for. Normally the lowest of: the level's max, what its bases hold (saturation =
+    16 per ready base + 3 per ready gas + 4), and what real players at this MMR have by this minute.
+    Sitting on money, the last limit goes and the max rises to SAT_WORKERS: idle town halls and a
+    bank mean more workers, at any level that would otherwise float it."""
+    normal = min(max_workers, max(22, saturation), by_time)
+    if t < OVERBANK_FROM or minerals <= spend_threshold(mmr, t):
+        return normal
+    ceiling = max(max_workers, int(round(knob(SAT_WORKERS, mmr))))
+    return max(normal, min(saturation, ceiling))
+
+
+def upgrade_plan(mmr: float, base_level: int, t: float) -> tuple:
+    """(weapons tier, armor tier) this player researches up to at this game time.
+    base_level is the level's upgrade_level: weapons to that tier from the start, armor too from 2."""
+    weapons = base_level
+    armor = base_level if base_level >= 2 else 0
+    row = UPGRADE_TIMELINE[0][1]
+    for m, r in UPGRADE_TIMELINE:
+        if mmr >= m:
+            row = r
+    for tier, start in enumerate(row, start=1):
+        if start is not None and t >= start:
+            weapons, armor = max(weapons, tier), max(armor, tier)
+    return weapons, armor
+
+
+def fight_won(killed: float, lost: float, mmr: float) -> bool:
+    """A real fight (bigger the higher the MMR) in which it killed clearly more army than it lost.
+    Same line the chat reaction uses."""
+    return killed + lost >= 500 + 0.25 * mmr and killed > 1.8 * max(lost, 150)
+
+
+def clearly_ahead(mine: float, enemy_seen: float, won_fight: bool, lead: float,
+                  army_supply: float, min_supply: float):
+    """Why this player thinks it has the game in hand, or None. mine = its army value, enemy_seen =
+    value of the enemy army as it reads it (only what its units saw lately and did not see die)."""
+    if army_supply < min_supply:
+        return None
+    if won_fight and mine >= lead * enemy_seen:
+        return "won a fight"
+    if enemy_seen >= LEAD_MIN_SEEN and mine >= (lead + LEAD_NO_FIGHT) * enemy_seen:
+        return "much bigger army"
+    return None
+
+
+def should_fall_back(mine_here: float, enemy_here: float, wave: float, enemy_seen: float, fight_ratio: float):
+    """While closing: why to turn around, or None. *_here = within the fight, as this player reads it."""
+    if enemy_here > 0 and enemy_here > fight_ratio * mine_here:
+        return "met a bigger army, pulling back"
+    if enemy_seen > CLOSE_ABORT * wave:
+        return "enemy army bigger than it thought, pulling back"
+    return None
+
+
+# What static defense is worth to an army walking into it (only counted on a closing push).
+STATIC_VALUE = {"PHOTONCANNON": 150, "SHIELDBATTERY": 100, "BUNKER": 300, "SPINECRAWLER": 150,
+                "PLANETARYFORTRESS": 550}
 
 
 def league_for(mmr: int) -> str:
@@ -548,6 +694,14 @@ class KuroBot(BotAI):
         self.result = None
         self.workers_prev = (0.0, 12)
         self.kills_prev = (0.0, 0, 0)
+        # --- closing out a won game (see the knobs at the top of the file) ---
+        self.enemy_army_seen = {}       # enemy army unit tag -> (value, when last seen)
+        self.fight_log = []             # (time, army value killed, army value lost), last FIGHT_WINDOW seconds
+        self.fight_t = -99.0
+        self.won_fight_at = -999.0
+        self.closing = False            # the current attack is a push to end the game
+        self.close_at = None            # when it will act on the lead it has noticed
+        self.close_block_until = 0.0    # no new closing push before this (it just had to turn around)
 
     # ------------------------------------------------------------------ personality
     def apply_style(self):
@@ -1129,7 +1283,7 @@ class KuroBot(BotAI):
             self._dbg_t = self.time
             self.log(f"DBG {self.time_formatted} sup {self.supply_used}/{self.supply_cap} target {supply_target(self.cfg.get('mmr', 3000), self.time):.0f} "
                      f"wrk {self.supply_workers} min {self.minerals} gas {self.vespene} larva {self.larva.amount if self.race == Race.Zerg else '-'} "
-                     f"cheese {self.cheese} attack {self.attacking} distracted {getattr(self, 'distracted', None)}")
+                     f"cheese {self.cheese} attack {self.attacking} closing {self.closing} seen {self.enemy_seen_value()} distracted {getattr(self, 'distracted', None)}")
 
     # ------------------------------------------------------------------ cheese openers
     CHEESES = {Race.Terran: ["proxy_rax"], Race.Zerg: ["pool12"], Race.Protoss: ["proxy_gates", "cannon"]}
@@ -1138,6 +1292,9 @@ class KuroBot(BotAI):
     def pick_cheese(self):
         self.cheese_picked = True
         forced = os.environ.get("KUROBOT_FORCE_CHEESE")      # testing only
+        if forced is not None and forced and forced not in self.CHEESE_END:
+            self.log(f"KUROBOT_FORCE_CHEESE={forced!r} is not an opener, ignoring it")
+            forced = None                                    # (an unknown name used to leave the bot doing nothing)
         if forced is not None:
             self.cheese = forced or None
             if not self.cheese:
@@ -1186,6 +1343,24 @@ class KuroBot(BotAI):
         # seconds to notice. (Before, gas only ever got idle or surplus workers, so a base that was
         # not over-saturated could leave its gas empty for minutes and the whole build stalled.)
         mineral_tags = {m.tag for m in self.mineral_field if any(m.distance_to(b) <= 8 for b in bases)}
+        # Gas glut: thousands of gas banked and no minerals -> stop feeding gas and put most gas
+        # workers back on minerals until the bank evens out. Lower ranks notice later (bigger bank).
+        glut_at = 700 + (1 - att) * 2500
+        if self.vespene > glut_at and self.vespene > 3 * self.minerals + 300:
+            self.gas_glut = True
+        elif self.vespene < 0.4 * glut_at or self.minerals > self.vespene:
+            self.gas_glut = False
+        if getattr(self, "gas_glut", False) and mineral_tags:
+            keep_gas = gas_buildings.closest_n_units(self.start_location, 1) if gas_buildings else gas_buildings
+            for g in gas_buildings:
+                if g in keep_gas:
+                    continue
+                for w in self.workers.filter(lambda u: u.order_target == g.tag and not u.is_carrying_vespene):
+                    base = bases.closest_to(w)
+                    local = [m for m in self.mineral_field if m.distance_to(base) <= 8]
+                    if local:
+                        w.gather(max(local, key=lambda m: m.mineral_contents))
+            gas_buildings = keep_gas
         for g in gas_buildings:
             if not g.vespene_contents or g.surplus_harvesters >= 0:
                 self.gas_short_since.pop(g.tag, None)
@@ -1352,14 +1527,34 @@ class KuroBot(BotAI):
             out += grp
             self.apm_tokens -= 2          # a selection + a command in the replay
             self.action_count = getattr(self, "action_count", 0) + 2
-        for grp in groups(army):
+        # Economy orders always go through, but they may only put the hands APM_DEBT_S seconds into
+        # debt. (Without this floor a burst of economy orders - e.g. warp-ins that fail - drove the
+        # balance thousands below zero and every army order was dropped for the rest of the game:
+        # 75 headless games, 2026-12-12.)
+        floor = -rate * APM_DEBT_S
+        self.apm_tokens = max(self.apm_tokens, floor)
+        # The floor alone is not enough: while economy orders keep using more than the level's APM
+        # the balance never gets back above zero. So the army is owed one order group (the biggest
+        # one waiting: normally the whole attack wave) every ARMY_WAIT seconds whatever the balance.
+        army_groups = sorted(groups(army), key=len, reverse=True)
+        owed = 0
+        if army_groups and self.apm_tokens < 2:
+            if getattr(self, "army_wait_since", None) is None:
+                self.army_wait_since = now
+            if now - self.army_wait_since >= knob(ARMY_WAIT, self.cfg.get("mmr", 3000)):
+                owed = 1
+        for grp in army_groups:
             if self.apm_tokens < 2:
-                continue                  # hands busy: these units keep doing what they were doing
+                if owed <= 0:
+                    continue              # hands busy: these units keep doing what they were doing
+                owed -= 1
             self.apm_tokens -= 2
             self.action_count = getattr(self, "action_count", 0) + 2
+            self.army_wait_since = now    # the wait is counted from the last army order that went out
             for a in grp:
                 self.last_cmd[a.unit.tag] = now
             out += grp
+        self.apm_tokens = max(self.apm_tokens, floor)
         return out
 
     async def _after_step(self) -> int:
@@ -1376,6 +1571,7 @@ class KuroBot(BotAI):
         self.log(f"{self.time_formatted} cheese {self.cheese} over ({why}), back to normal macro")
         self.cheese = None
         self.attacking = False
+        self.closing = False
         self.attack_threshold = self.cfg["attack_supply"]
         w = self.workers.find_by_tag(self.cheese_worker) if self.cheese_worker else None
         if w and self.mineral_field:
@@ -1599,7 +1795,17 @@ class KuroBot(BotAI):
             return True
         have = self.structures.of_type(self.PROD_TYPES).amount + sum(self.en_route(b) for b in (T.BARRACKS, T.GATEWAY))
         cap = curve_at(PROD_CURVES, self.cfg.get("mmr", 3000), self.time, grow=0.5)
-        return have < round(cap + 0.4)
+        # Sitting on money: a few more than the curve (it used to stop here with thousands banked).
+        return have < round(cap + 0.4) + self.extra_prod()
+
+    def extra_prod(self) -> int:
+        """Production buildings it may add above the real-player curve because of its bank."""
+        if self.cheese:
+            return 0
+        return extra_production(self.cfg.get("mmr", 3000), self.time, self.minerals)
+
+    def closing_now(self) -> bool:
+        return bool(self.closing and self.attacking)
 
     def bases(self) -> int:
         return self.townhalls.amount
@@ -1609,13 +1815,20 @@ class KuroBot(BotAI):
         # past the bank limit it always spends (gold ~1200, bronze ~1800, diamond ~750).
         # Never ahead of real players at this rank: above the supply curve it stops making army and
         # floats money, like a real player who is behind on production (allowed +10 when defending).
-        if not self.cheese:
-            limit = supply_target(self.cfg.get("mmr", 3000), self.time)
+        # A bot that is closing out a won game keeps reinforcing: holding back there is the throw.
+        if not self.cheese and not self.closing_now():
+            mmr = self.cfg.get("mmr", 3000)
+            limit = supply_target(mmr, self.time)
             if self.threats_near_bases():
                 limit += 10
+            # Workers made past the real-player worker curve (saturating on a bank) do not count
+            # against the supply curve, or better saturation would mean a smaller army.
+            if self.time >= 180:
+                limit += max(0.0, self.supply_workers - curve_at(WORKER_CURVES, mmr, self.time, grow=1.0))
             if self.supply_used >= limit:
-                # Above the curve it floats money like a real player, but not more than real players do.
-                float_cap = 2.5 * curve_at(FLOAT_CURVES, self.cfg.get("mmr", 3000), self.time, grow=150)
+                # Above the curve it floats money like a real player, but not more than real players do
+                # (FLOAT_CAP: less the higher the level).
+                float_cap = knob(FLOAT_CAP, mmr) * curve_at(FLOAT_CURVES, mmr, self.time, grow=150)
                 if self.minerals + self.vespene < float_cap:
                     return False
         bank_limit = 500 + 2400 * self.cfg["skip_prod"]
@@ -1627,7 +1840,6 @@ class KuroBot(BotAI):
 
     def worker_target(self) -> int:
         per_base = 16 * self.townhalls.ready.amount + 3 * self.gas_buildings.ready.amount
-        target = min(self.cfg["max_workers"], max(22, per_base + 4))
         # Real players at this rank only get so many workers by a given time (Zerg bots overshot to
         # 53 drones at 6:00 at plat; real plat median is ~39).
         if self.time < 180:
@@ -1635,7 +1847,10 @@ class KuroBot(BotAI):
         else:
             race_mult = {Race.Zerg: 1.15, Race.Protoss: 1.06}.get(self.race, 1.0)   # real players by race
             by_time = int(round(race_mult * self.worker_mult * curve_at(WORKER_CURVES, self.cfg.get("mmr", 3000), self.time, grow=1.0)))
-        return min(target, by_time)
+        # A cheese or a one/two-base all-in keeps its cut economy whatever it has banked.
+        cut = bool(self.cheese) or (self.profile["style"] == "allin" and self.cfg["max_bases"] <= 2)
+        return worker_goal(self.cfg.get("mmr", 3000), self.time, per_base + 4, self.cfg["max_workers"], by_time,
+                           0 if cut else self.minerals)
 
     def make_workers(self, worker_type: T):
         if getattr(self, "distracted", False):
@@ -1700,13 +1915,20 @@ class KuroBot(BotAI):
 
     async def expand(self):
         th_type = {Race.Terran: T.COMMANDCENTER, Race.Zerg: T.HATCHERY, Race.Protoss: T.NEXUS}[self.race]
-        if self.already_pending(th_type) or self.bases() >= self.cfg["max_bases"]:
+        if self.already_pending(th_type) or self.live_bases() >= self.cfg["max_bases"]:
             return
         if self.can_afford(th_type):
             await self.expand_now()
 
+    def live_bases(self) -> int:
+        """Bases that still have minerals to mine. A mined-out base must not count toward max_bases:
+        otherwise a long game ends with every mineral line empty, dozens of idle workers and no
+        new expansion ever taken."""
+        fields = self.mineral_field
+        return sum(1 for th in self.townhalls if fields.closer_than(10, th).amount >= 3)
+
     def want_next_base(self) -> bool:
-        b = self.bases()
+        b = self.live_bases()
         if self.early_rush and self.time < 330 and b >= 2:
             return False
         if b < 2:
@@ -1719,14 +1941,31 @@ class KuroBot(BotAI):
     def research_list(self, upgrades):
         for up in upgrades:
             if self.already_pending_upgrade(up) == 0 and self.can_afford(up):
-                self.research(up)
+                # One new research per look: the library picks the first idle building, so two orders
+                # in one step both landed in the same engineering bay while the second one sat idle.
+                if self.research(up):
+                    return
+
+    def up_levels(self, ahead: float = 0.0) -> tuple:
+        """(weapons tier, armor tier) it researches up to now (or `ahead` seconds from now)."""
+        return upgrade_plan(self.cfg.get("mmr", 3000), self.cfg["upgrade_level"], self.time + ahead)
 
     def upgrade_tiers(self, weapon1, armor1):
-        """Return weapon/armor upgrades allowed for this level (1-3)."""
-        lvl = self.cfg["upgrade_level"]
-        weapons = [weapon1, U(weapon1.value + 1), U(weapon1.value + 2)][:lvl]
-        armors = [armor1, U(armor1.value + 1), U(armor1.value + 2)][:lvl]
-        return weapons, armors
+        """The next weapon and armor upgrade to research, if this level goes that far by this time
+        (UPGRADE_TIMELINE). One tier at a time: +2 is only asked for once +1 is done."""
+        w_lvl, a_lvl = self.up_levels()
+
+        def nxt(first, lvl):
+            for up in [first, U(first.value + 1), U(first.value + 2)][:lvl]:
+                if self.already_pending_upgrade(up) < 1:
+                    return [up]
+            return []
+        return nxt(weapon1, w_lvl), nxt(armor1, a_lvl)
+
+    def upgrade_buildings(self) -> int:
+        """Engineering bays / evolution chambers wanted: one for weapons, two once armor is on the plan."""
+        w_lvl, a_lvl = self.up_levels()
+        return 2 if a_lvl >= 1 else (1 if w_lvl >= 1 else 0)
 
     # ------------------------------------------------------------------ TERRAN
     async def terran_macro(self):
@@ -1780,7 +2019,7 @@ class KuroBot(BotAI):
                 await self.build_production(T.BARRACKS, main_spot)
 
         # Engineering bays at ~3:52 (+1 weapons, +1 armor)
-        ebays_wanted = min(2, cfg["upgrade_level"])
+        ebays_wanted = self.upgrade_buildings()
         if rax.amount >= 3 and self.supply_used >= 38 and self.count_with_pending(T.ENGINEERINGBAY) < ebays_wanted and self.can_afford(T.ENGINEERINGBAY):
             await self.build(T.ENGINEERINGBAY, near=behind.random_on_distance(6))
 
@@ -1802,7 +2041,8 @@ class KuroBot(BotAI):
         if self.attacking or self.time > 400:
             if self.count_with_pending(T.STARPORT) == 0 and self.can_afford(T.STARPORT):
                 await self.build_production(T.STARPORT, main_spot)
-            if cfg["upgrade_level"] >= 2 and self.count_with_pending(T.ARMORY) == 0 and self.can_afford(T.ARMORY):
+            # +2 infantry upgrades need an armory: build it a minute before +2/+2 is due
+            if max(self.up_levels(ahead=60)) >= 2 and self.count_with_pending(T.ARMORY) == 0 and self.can_afford(T.ARMORY):
                 await self.build(T.ARMORY, near=behind.random_on_distance(6))
             target_rax = self.target_rax()
             if self.count_with_pending(T.BARRACKS) < target_rax and self.can_afford(T.BARRACKS) and self.already_pending(T.BARRACKS) < 2:
@@ -1813,10 +2053,12 @@ class KuroBot(BotAI):
             if self.want_next_base():
                 await self.expand()
 
-        # Banking: one extra barracks past the normal target, not a wall of them.
+        # Banking: one extra barracks past the normal target; sitting on real money (OVERBANK), as
+        # many more as EXTRA_PROD_MAX allows for this level, two at a time.
         bank = 700 + 800 * cfg["skip_prod"]
-        if (self.minerals > bank and self.count_with_pending(T.BARRACKS) < self.target_rax() + 1
-                and self.already_pending(T.BARRACKS) < 1):
+        extra = self.extra_prod()
+        if (self.minerals > bank and self.count_with_pending(T.BARRACKS) < self.target_rax() + max(1, extra)
+                and self.already_pending(T.BARRACKS) < (2 if extra >= 2 else 1)):
             await self.build_production(T.BARRACKS, main_spot)
 
         self.terran_addons()
@@ -1826,7 +2068,7 @@ class KuroBot(BotAI):
             self.research_list([U.STIMPACK, U.SHIELDWALL] + ([U.PUNISHERGRENADES] if cfg["micro"] >= 1 else []))
         if self.structures(T.ENGINEERINGBAY).ready:
             w, a = self.upgrade_tiers(U.TERRANINFANTRYWEAPONSLEVEL1, U.TERRANINFANTRYARMORSLEVEL1)
-            self.research_list(w + (a if cfg["upgrade_level"] >= 2 else []))
+            self.research_list(w + a)
         if self.structures(T.ARMORY).ready:
             self.research_list([U.TERRANVEHICLEWEAPONSLEVEL1])
 
@@ -2049,7 +2291,7 @@ class KuroBot(BotAI):
                     self.lair_time = self.time
                     break
         lair = self.townhalls.of_type({T.LAIR, T.HIVE})
-        evos_wanted = min(2, cfg["upgrade_level"])
+        evos_wanted = self.upgrade_buildings()
         if warren and self.supply_used >= 50 and self.count_with_pending(T.EVOLUTIONCHAMBER) < evos_wanted and self.can_afford(T.EVOLUTIONCHAMBER):
             await self.build(T.EVOLUTIONCHAMBER, near=self.start_location.towards(self.game_info.map_center, 5).random_on_distance(5))
         if lair.ready:
@@ -2062,12 +2304,14 @@ class KuroBot(BotAI):
             self.research_list([U.EVOLVEGROOVEDSPINES, U.EVOLVEMUSCULARAUGMENTS])
         if self.structures(T.EVOLUTIONCHAMBER).ready:
             w, a = self.upgrade_tiers(U.ZERGMISSILEWEAPONSLEVEL1, U.ZERGGROUNDARMORSLEVEL1)
-            self.research_list(w + (a if cfg["upgrade_level"] >= 2 else []))
+            self.research_list(w + a)
 
         # Macro hatch when floating larva-starved minerals
         macro_hatches = sum(1 for h in self.townhalls
                             if min(h.distance_to(e) for e in self.expansion_locations_list) > 4)
-        if self.minerals > 700 and not self.larva and not self.already_pending(T.HATCHERY) and macro_hatches < 2:
+        # (sitting on real money, OVERBANK: up to two more macro hatcheries)
+        if (self.minerals > 700 and not self.larva and not self.already_pending(T.HATCHERY)
+                and macro_hatches < 2 + min(2, self.extra_prod() // 2)):
             await self.build(T.HATCHERY, near=self.start_location.towards(self.game_info.map_center, 8))
 
         if (not drones_needed or under_attack) and self.wants_army():
@@ -2229,7 +2473,7 @@ class KuroBot(BotAI):
             if self.want_next_base():
                 await self.expand()
             if self.bases() >= 3 or self.time > 330:
-                if cfg["upgrade_level"] >= 1 and not self.structures(T.FORGE) and self.can_afford(T.FORGE):
+                if self.upgrade_buildings() >= 1 and not self.structures(T.FORGE) and self.can_afford(T.FORGE):
                     await self.build(T.FORGE, near=near_pylon())
                 if not self.structures(T.TWILIGHTCOUNCIL) and self.can_afford(T.TWILIGHTCOUNCIL):
                     await self.build(T.TWILIGHTCOUNCIL, near=near_pylon())
@@ -2240,9 +2484,10 @@ class KuroBot(BotAI):
 
         # Banking: one extra gateway past the normal target, not a wall of them.
         gate_target = max(2, int(round({2: 3, 3: 6, 4: 9, 5: 11}.get(self.bases(), 3) * cfg["prod_mult"])))
+        extra = self.extra_prod()       # sitting on real money (OVERBANK): more than the one extra
         if (self.minerals > 700 + 800 * cfg["skip_prod"] and pylons
-                and self.count_with_pending(T.GATEWAY) + self.structures(T.WARPGATE).amount < gate_target + 1
-                and self.already_pending(T.GATEWAY) < 1):
+                and self.count_with_pending(T.GATEWAY) + self.structures(T.WARPGATE).amount < gate_target + max(1, extra)
+                and self.already_pending(T.GATEWAY) < (2 if extra >= 2 else 1)):
             await self.build(T.GATEWAY, near=near_pylon())
 
         # Research
@@ -2255,7 +2500,7 @@ class KuroBot(BotAI):
             self.research_list([U.EXTENDEDTHERMALLANCE])
         if self.structures(T.FORGE).ready:
             w, a = self.upgrade_tiers(U.PROTOSSGROUNDWEAPONSLEVEL1, U.PROTOSSGROUNDARMORSLEVEL1)
-            self.research_list(w + (a if cfg["upgrade_level"] >= 2 else []))
+            self.research_list(w + a)
 
         if self.wants_army():
             await self.protoss_units()
@@ -2331,17 +2576,29 @@ class KuroBot(BotAI):
         if not warpgates or not pylons:
             return
         rally = self.rally_point()
-        pylon = pylons.closest_to(rally)
+        # Warp in at one of the pylons nearest the rally (not always the same one: the army standing
+        # at the rally blocks the ground around it and the warp-ins fail).
+        near_pylons = pylons.closest_n_units(rally, 3)
         abilities = await self.get_available_abilities(warpgates)
+        warp_tried = self.__dict__.setdefault("warp_tried", {})
+        placed = []
         for wg, abil in zip(warpgates, abilities):
             if A.WARPGATETRAIN_ZEALOT not in abil:
+                continue
+            # one try per warpgate every 2.5 s: a failed warp-in must not be re-ordered every tick
+            if self.time - warp_tried.get(wg.tag, -99) < 2.5:
                 continue
             u = pick_gate_unit()
             if not u or self.supply_left < 2:
                 break
+            pylon = random.choice(near_pylons)
             pos = await self.find_placement(A.WARPGATETRAIN_STALKER, pylon.position.random_on_distance(4), placement_step=1)
-            if pos:
+            # find_placement ignores units: skip spots where something of ours is standing or
+            # where another warp-in was just ordered this tick
+            if pos and not self.units.closer_than(1.2, pos) and all(pos.distance_to(q) > 1.5 for q in placed):
                 wg.warp_in(u, pos)
+                warp_tried[wg.tag] = self.time
+                placed.append(pos)
                 self.look_at(pos)
 
     # ------------------------------------------------------------------ SCOUTING / REACTIONS
@@ -2350,11 +2607,71 @@ class KuroBot(BotAI):
             self.seen_enemy_types.add(u.type_id)
         for u in self.enemy_structures:
             self.seen_enemy_types.add(u.type_id)
+        self.note_enemy_army()
+        self.note_fights()
         if self.time < 300 and self.cfg["react"]:
             near = self.threats_near_bases().filter(lambda e: e.type_id not in WORKERS)
             if near.amount >= 4 and not self.early_rush:
                 self.early_rush = True
                 self.log(f"{self.time_formatted} early aggression spotted ({near.amount} units)")
+
+    def note_enemy_army(self):
+        """Remember the enemy army units its own units can see right now. Fair information only:
+        nothing here comes from outside its vision."""
+        now, seen = self.time, self.enemy_army_seen
+        cache = self.__dict__.setdefault("_value_cache", {})
+        for e in self.enemy_units:
+            if (e.type_id in IGNORE_ENEMY or e.type_id in WORKERS or e.is_snapshot
+                    or getattr(e, "is_hallucination", False)):
+                continue
+            v = cache.get(e.type_id)
+            if v is None:
+                c = self.calculate_unit_value(e.type_id)
+                v = cache[e.type_id] = c.minerals + c.vespene
+            seen[e.tag] = (v, now)
+        for tag in [k for k, (_, ts) in seen.items() if now - ts > ENEMY_MEMORY]:
+            del seen[tag]
+
+    async def on_unit_destroyed(self, unit_tag: int):
+        # The library only reports enemy deaths that happened in vision; a unit it was looking at
+        # a moment ago and saw die leaves its picture of the enemy army.
+        rec = self.enemy_army_seen.get(unit_tag)
+        if rec and self.time - rec[1] <= 3:
+            del self.enemy_army_seen[unit_tag]
+
+    def enemy_seen_value(self) -> int:
+        """Value of the enemy army it has seen in the last ENEMY_MEMORY seconds and not seen die."""
+        return sum(v for v, _ in self.enemy_army_seen.values())
+
+    def note_fights(self):
+        """Army value killed vs lost over the last FIGHT_WINDOW seconds, from its own score."""
+        now = self.time
+        if now - self.fight_t < 5:
+            return
+        self.fight_t = now
+        try:
+            sc = self.state.score
+            killed = sc.killed_minerals_army + sc.killed_vespene_army
+            lost = sc.lost_minerals_army + sc.lost_vespene_army
+        except Exception:
+            return
+        self.fight_log = [x for x in self.fight_log if now - x[0] <= FIGHT_WINDOW] + [(now, killed, lost)]
+        _, k0, l0 = self.fight_log[0]
+        if fight_won(killed - k0, lost - l0, self.cfg.get("mmr", 3000)):
+            self.won_fight_at = now
+
+    def lead_reason(self, mine: float, army_supply: float):
+        """Why it thinks the game is in hand right now (see clearly_ahead), or None."""
+        if not CLOSING or self.cheese or self.time < self.close_block_until:
+            return None
+        mmr = self.cfg.get("mmr", 3000)
+        lead = knob(CLOSE_LEAD, mmr) * CLOSE_STYLE.get(self.profile["style"], 1.0)
+        won = self.time - self.won_fight_at <= WON_FIGHT_MEMORY
+        return clearly_ahead(mine, self.judged(self.enemy_seen_value()), won, lead, army_supply,
+                             max(12, 0.5 * self.cfg["attack_supply"]))
+
+    def static_defense_value(self, pos: Point2, radius: float = 15) -> int:
+        return sum(STATIC_VALUE.get(s.type_id.name, 0) for s in self.enemy_structures if s.distance_to(pos) < radius)
 
     @property
     def air_threat(self) -> bool:
@@ -2482,6 +2799,11 @@ class KuroBot(BotAI):
         return total
 
     def attack_target(self, army_center: Point2) -> Point2:
+        if self.closing_now():
+            # ending the game: go for the nearest base it knows of, not the nearest building
+            bases = self.enemy_structures.of_type(TOWNHALLS)
+            if bases:
+                return bases.closest_to(army_center).position
         if self.enemy_structures:
             return self.enemy_structures.closest_to(army_center).position
         # Nothing known: sweep expansions closest to the enemy start.
@@ -2588,6 +2910,25 @@ class KuroBot(BotAI):
             self.attacking = False
         # After a retreat it regroups for a while instead of walking straight back in.
         under_attack = bool(threats) and self.unit_value(threats) > 300
+        # With the game in hand (just won a fight / much bigger army than it has seen) it goes now:
+        # no waiting for the usual army size or the regroup timer. Lower levels notice it less often.
+        # An attack that is already out and wins its fight becomes a closing push the same way.
+        busy = self.closing_now() or under_attack or bool(getattr(self, "poke_end", None))
+        lead = None if busy else self.lead_reason(self.unit_value(army), army_supply)
+        if lead:
+            mmr = self.cfg.get("mmr", 3000)
+            if self.close_at is None:
+                self.close_at = self.time + self.cfg.get("decide", 0) * random.uniform(0.5, 1.5)
+            if self.time >= self.close_at:
+                if random.random() > knob(CLOSE_NOTICE, mmr):
+                    self.close_at = self.time + CLOSE_RELOOK      # missed the opening; looks again later
+                else:
+                    self.close_at = self.go_at = None
+                    self.attacking = self.closing = True
+                    self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
+                             f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
+        else:
+            self.close_at = None
         if (not self.attacking and not under_attack and self.time >= getattr(self, "retreat_until", 0)
                 and (army_supply >= self.attack_threshold or self.supply_used >= 190)):
             # deciding to go takes a moment too (a few seconds at gold, almost none for a pro)
@@ -2596,6 +2937,7 @@ class KuroBot(BotAI):
             if self.time >= self.go_at:
                 self.go_at = None
                 self.attacking = True
+                self.closing = False
                 self.log(f"{self.time_formatted} moving out with {army_supply:.0f} army supply")
         elif not self.attacking:
             self.go_at = None
@@ -2617,6 +2959,15 @@ class KuroBot(BotAI):
             end = None
             if wave_supply < 0.35 * self.wave_start and not getattr(self, "poke_end", None):
                 end = "wave mostly dead"
+            elif self.closing and wave:
+                # closing push, every level: re-read the fight each look and turn around from a bigger army
+                wc = wave.center
+                near = self.enemy_units.filter(lambda e: e.type_id not in IGNORE_ENEMY and e.type_id not in WORKERS
+                                               and e.distance_to(wc) < 15)
+                end = should_fall_back(self.unit_value(wave.closer_than(15, wc)),
+                                       self.judged(self.unit_value(near) + self.static_defense_value(wc)) if near else 0,
+                                       self.unit_value(wave), self.judged(self.enemy_seen_value()),
+                                       self.cfg["fight_ratio"])
             elif self.cfg["micro"] >= 2 and wave:
                 # diamond+: pull back from fights it is clearly losing
                 wc = wave.center
@@ -2627,6 +2978,11 @@ class KuroBot(BotAI):
             if end:
                 self.log(f"{self.time_formatted} attack over ({end})")
                 self.attacking = False
+                if self.closing:
+                    # the lead was not what it looked like: no new closing push until it has regrouped
+                    self.closing = False
+                    self.won_fight_at = -999.0
+                    self.close_block_until = self.time + 45
                 self.waves_failed += 1
                 self.retreat_until = self.time + (12 if self.cheese else random.uniform(20, 40))
                 if self.tilt > 0.5 and float(self.profile.get("tilt", 0.3)) > 0.5:
@@ -2657,7 +3013,11 @@ class KuroBot(BotAI):
         inc = self.incident
         overreact = bool(inc and inc["noticed"] and inc["reaction"] == "overreact" and not self.cheese)
         if wave and threats and (self.cfg["micro"] >= 1 or overreact):
-            if overreact or self.judged(self.unit_value(threats)) > max(300, 1.5 * self.unit_value(home)):
+            raid = self.judged(self.unit_value(threats))
+            # closing out: a small raid at home does not turn the whole winning army around
+            shrug = self.closing and raid < CLOSE_HOME_FRAC * self.unit_value(wave)
+            if overreact or (raid > max(300, 1.5 * self.unit_value(home)) and not shrug):
+                self.closing = False
                 self.log(f"{self.time_formatted} pulling the army home to defend" + (" (panic)" if overreact else ""))
                 self.attacking = False
                 self.wave_tags = set()
