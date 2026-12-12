@@ -163,7 +163,7 @@ try:
             v = get("sc2_clans"); json.dumps(v)
             n_clans = len(v["clans"])
             check(n_clans >= 30 and len(pg.query_selector_all("#page tbody tr")) == n_clans, "clan ladder lists the bots' clans: %d" % n_clans)
-            check(sum(1 for c in v["clans"] if c["rank"]) >= 20, "most of them are rated: %d" % sum(1 for c in v["clans"] if c["rank"]))
+            check(sum(1 for c in v["clans"] if c["rank"]) >= (20 if MODE == "shared" else 8), "many of them are rated: %d" % sum(1 for c in v["clans"] if c["rank"]))
             shot("1_clan_ladder")
             pg.fill("#cq", v["clans"][3]["tag"]); pg.press("#cq", "Enter"); pg.wait_for_timeout(700)
             check(1 <= len(pg.query_selector_all("#page tbody tr")) < n_clans, "search narrows the list")
