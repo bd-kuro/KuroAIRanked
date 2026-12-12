@@ -342,7 +342,7 @@ def run(mode, quick=False):
                 pg = ctx.new_page()
                 W = Walker(R, a, pg, mode)
                 W.tag = "%s %dx%d" % (mode, w, h)
-                W.allow = r"^(dev_|dota_launch|launch|friend_|net_friend|event_|webhook|title|avatar|update|sc2_orgs|dota_teams|dota_cup|dota_social|sc2_social|queue|learn_pick|show_replay|shortcut|open_folder|me$|onboard)"
+                W.allow = r"^(dev_|dota_find|dota_launch|launch|friend_|net_friend|event_|webhook|title|avatar|update|sc2_orgs|dota_teams|dota_cup|dota_social|sc2_social|queue|learn_pick|show_replay|shortcut|open_folder|me$|onboard)"
                 t0 = time.time()
                 pg.goto(a.base); pg.wait_for_timeout(900)
                 if mode == "unregistered":
