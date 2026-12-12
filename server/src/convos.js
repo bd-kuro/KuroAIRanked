@@ -7,21 +7,38 @@
 // Cost bounds: at most one model call every EVERY seconds, at most DAILY_CAP calls per UTC day, a small output limit,
 // and no calls at all once the window is full and no app has asked for conversations for IDLE_AFTER seconds.
 // With no AI binding (the tests, or a deploy without it) nothing here does anything.
+import { GLOSSARY, EXAMPLES, vocabulary } from "./convowords.js";
 
-// Model ids confirmed on https://developers.cloudflare.com/workers-ai/models/ in December 2026. The 8B Llama instruct
-// models were retired on 2026-11-20 (calls now fail with HTTP 410), so the default is the smallest current instruct
-// model and the second is the fallback the service moves to by itself when the first keeps failing.
-// A Worker variable CONVO_MODEL overrides both.
-// The larger model goes first: the small one runs out of game knowledge (it gave Dota players League items).
-export const MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/ibm-granite/granite-4.0-h-micro"];
-const CHAT_COMPLETIONS = /gemma-4|qwen3|glm-|gpt-oss|deepseek|kimi/;     // models that answer in the OpenAI shape and think first
+// Model ids, input and output shapes read from https://developers.cloudflare.com/workers-ai/models/<name>/ and its
+// sync-input.json / sync-output.json on 2026-12-12; neurons from .../workers-ai/platform/pricing/.
+//   gemma-4-26b-a4b-it   9,091 in / 27,273 out neurons per million tokens. OpenAI shape: { messages, max_completion_tokens,
+//                        temperature, response_format, chat_template_kwargs: { enable_thinking } } -> choices[0].message.content
+//                        (null when the answer was cut off). It reasons before it answers unless enable_thinking is false,
+//                        and the reasoning is paid for out of max_completion_tokens: left on, a small limit is used up
+//                        before the first word of the answer. That is why it never wrote a script before this was set.
+//   glm-4.7-flash        5,500 in / 36,400 out. Same input and output shape as gemma, the same enable_thinking switch.
+//   granite-4.0-h-micro  1,542 in / 10,158 out. { messages, max_tokens, temperature } -> { response }. A 3B model: it is the
+//                        one that gave Dota players League of Legends items. Last resort only.
+// The service moves to the next model after FAILS_TO_SWITCH unusable answers in a row and goes back to the first one
+// RETRY_FIRST seconds later. A Worker variable CONVO_MODEL (one id) overrides the list.
+export const MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/ibm-granite/granite-4.0-h-micro"];
+const CHAT_COMPLETIONS = /gemma-4|qwen3|glm-|gpt-oss|deepseek|kimi/;     // models that take and answer in the OpenAI shape and reason first unless told not to
 
 export const EVERY = 240;          // seconds between model calls (the two games take turns: one script per game every 8 minutes)
-export const DAILY_CAP = 400;      // model calls per UTC day, counted when the call is made
+export const DAILY_CAP = 370;      // model calls per UTC day, counted when the call is made (its own pace is 360 at most)
 export const KEEP = 40;            // scripts kept per game
 export const SEND = 20;            // most scripts sent in one answer
 export const IDLE_AFTER = 6 * 3600;
-const MAX_TOKENS = 380, MAX_LINE = 140, FAILS_TO_SWITCH = 3, CALL_TIMEOUT_MS = 20000;
+export const RETRY_FIRST = 2 * 3600;
+// Scripts carry the number of the prompt that made them. Raise it when the prompt or the checks change in a way that
+// makes the stored ones not worth showing: older ones are no longer sent and are dropped at the next write.
+export const VERSION = 2;
+// Output limit. 7 lines of chat as JSON are about 250 tokens. The prompt is about 4,100 characters: 1,150 tokens by
+// estimate, taken as 1,300 here to be safe. The dearest call (gemma, output limit reached) is then
+// 1,300 x 9,091 + 420 x 27,273 = 23.3 neurons: 8,400 a day at 360 calls, 8,600 at DAILY_CAP. A usual call (200 tokens
+// out) is about 17 neurons, 6,200 a day. The free allowance is 10,000 a day.
+export const MAX_TOKENS = 420;
+const MAX_LINE = 140, FAILS_TO_SWITCH = 3, CALL_TIMEOUT_MS = 20000;
 export const GAMES = ["sc2", "dota"];
 
 const TOPICS = {
@@ -121,22 +138,32 @@ const TOPICS = {
 const MOODS = ["dry and sarcastic", "tilted but funny", "smug after a win", "tired late night", "friendly trash talk", "mock serious",
   "hyped", "deadpan", "self-deprecating", "petty", "relaxed", "competitive and a bit salty"];
 const GAME_NAME = { sc2: "StarCraft II 1v1 ladder", dota: "Dota 2 ranked ladder" };
-const GAME_WORDS = {
-  sc2: "races (Terran, Zerg, Protoss), matchups like TvZ or PvP, builds, units, maps in general, MMR and leagues",
-  dota: "roles (pos 1 to pos 5), heroes, items, lanes, roshan, wards, MMR and medals",
-};
+const RIGHT = { sc2: "a race only has its own units and buildings", dota: "heroes buy items that make sense for their role" };
+const OTHER_GAMES = { sc2: "Dota, League of Legends or any other game", dota: "League of Legends, StarCraft or any other game" };
 export const topicCount = (game) => (TOPICS[game] || []).length;
 
-export function buildPrompt(game, topic, mood, speakers, lines) {
+// The glossary gives the model the real words; two of the four hand-written examples (a different pair each time)
+// give it the voice without giving it one script to copy.
+export function buildPrompt(game, topic, mood, speakers, lines, rand = Math.random) {
   const names = speakers === 3 ? "A, B and C" : "A and B";
-  const system = "You write short chat logs for a video game community. You answer with one JSON object and nothing else.";
-  const user = `Write a short conversation from the public chat channel of a ${GAME_NAME[game]}.
-Speakers: ${names}. They are adult players who know each other from the ladder. ${speakers === 3 ? "All three speak." : "Both speak."} They answer each other, they do not take turns in a fixed order.
+  const all = EXAMPLES[game], first = Math.floor(rand() * all.length), second = (first + 1 + Math.floor(rand() * (all.length - 1))) % all.length;
+  const shown = [all[first], all[second]].map((e) => JSON.stringify({ lines: e })).join("\n");
+  const system = `You write short chat logs for the community of one video game: ${GAME_NAME[game]}. You know this game well and you only use words that exist in it. You answer with one JSON object and nothing else.`;
+  const user = `GAME FACTS (use these names; anything you mention must be real in this game)
+${GLOSSARY[game]}
+
+EXAMPLES of the voice (do not reuse their lines or jokes)
+${shown}
+
+TASK
+Write a new conversation from the public chat channel of a ${GAME_NAME[game]}.
+Speakers: ${names}. They are adults who know each other from the ladder. ${speakers === 3 ? "All three speak." : "Both speak."} They react to each other and do not take turns in a fixed order.
 Topic: ${topic}.
 Mood: ${mood}.
-Style: casual gamer chat, mostly lowercase, short lines (under 110 characters), slang and swearing are fine, some lines only a few words. Be specific to the game: ${GAME_WORDS[game]}. Talk about patches only in general terms.
-Rules: exactly ${lines} lines. No names of real players, streamers, casters or teams. Nobody is called by a name, there are no @ mentions. No slurs, no hate, nothing sexual, no threats, no links, no personal data, no emoji, no hashtags.
-Answer with JSON only, in this exact shape:
+Voice: real players typing fast. Mostly lowercase, short lines (under 110 characters), some only two or three words. Dry, funny, a bit mean to each other. Swearing is fine. Every line says something a player of this game would actually say. At least two lines name a specific unit, hero, item, building, build or rank from GAME FACTS, used correctly (${RIGHT[game]}).
+Never use a word from ${OTHER_GAMES[game]}. Never invent a unit, hero, item or word. If you are not sure a thing exists in this game, leave it out. Talk about patches only in general terms.
+Rules: exactly ${lines} lines. No names of real players, streamers, casters or teams. Nobody is called by a name, no @ mentions. No slurs, no hate, nothing sexual, no threats, no links, no personal data, no emoji, no hashtags.
+Answer with JSON only, in the same shape as the examples:
 {"lines":[{"who":"A","text":"..."},{"who":"B","text":"..."}]}`;
   return [{ role: "system", content: system }, { role: "user", content: user }];
 }
@@ -165,7 +192,8 @@ const WORD_NAMES = new Set(["stats", "trap", "solar", "soo", "special", "cure", 
 
 export function blocked(text) {
   if (BLOCK.some((re) => re.test(text)) || NAMES.test(text)) return true;
-  for (const m of text.matchAll(/(?<=[a-z,] )([A-Z][A-Za-z0-9_]{1,13})\b/g)) if (WORD_NAMES.has(m[1].toLowerCase())) return true;
+  // (Dark Templar, Dark Seer, Dark Willow and Dark Shrine are the game's own names, not the player called Dark)
+  for (const m of text.matchAll(/(?<=[a-z,] )([A-Z][A-Za-z0-9_]{1,13})\b(?! (?:Templars?|Seer|Willow|Shrine)\b)/g)) if (WORD_NAMES.has(m[1].toLowerCase())) return true;
   return false;
 }
 
@@ -215,34 +243,42 @@ function findJson(text) {
   return undefined;
 }
 
-// From whatever the model returned to a clean script's lines, or null if it is not usable.
-export function parseScript(out) {
-  let v = findJson(outputText(out));
-  if (v === undefined || v === null) return null;
+// From whatever the model returned to { lines } (a clean script) or { why } (the reason it is not usable, for the
+// diagnostics). With a game, the script also has to be about that game and no other (convowords.js).
+export function readScript(out, game) {
+  const raw = outputText(out);
+  if (!raw.trim()) {
+    const c = out && out.choices && out.choices[0], cut = c && c.finish_reason === "length";
+    return { why: "no text in the answer" + (cut ? " (output limit reached before any text: is the model reasoning?)" : c && c.finish_reason ? " (finish " + String(c.finish_reason).slice(0, 20) + ")" : "") };
+  }
+  let v = findJson(raw);
+  if (v === undefined || v === null) return { why: "not a script" };
   if (typeof v === "string") v = findJson(v);
   let arr = Array.isArray(v) ? v : v && (v.lines || v.conversation || v.messages || v.chat || v.dialogue);
-  if (!Array.isArray(arr) || arr.length < 3 || arr.length > 12) return null;
-  const who = new Map(), lines = [];
+  if (!Array.isArray(arr) || arr.length < 3 || arr.length > 12) return { why: "not a script of 3 to 12 lines" };
+  const lines = [];
   for (const item of arr) {
-    if (!item || typeof item !== "object") return null;
+    if (!item || typeof item !== "object") return { why: "a line is not an object" };
     const label = String(item.who ?? item.speaker ?? item.name ?? item.role ?? "").trim().toUpperCase().replace(/^(PLAYER|SPEAKER|USER)\s*/, "");
     const rawText = item.text ?? item.line ?? item.message ?? item.content;
-    if (typeof rawText !== "string" || !/^[ABC]$/.test(label)) return null;            // speakers are A, B or C and nothing else
-    if (blocked(rawText)) return null;
+    if (typeof rawText !== "string" || !/^[ABC]$/.test(label)) return { why: "a speaker is not A, B or C" };      // speakers are A, B or C and nothing else
+    if (blocked(rawText)) return { why: "a line tripped the content filter" };
     const text = cleanLine(rawText);
-    if (blocked(text)) return null;
+    if (blocked(text)) return { why: "a line tripped the content filter" };
     if (text.length < 2) continue;
-    who.set(label, 1);
     lines.push({ who: label, text });
   }
   const out7 = lines.slice(0, 7);
-  if (out7.length < 3) return null;
+  if (out7.length < 3) return { why: "fewer than 3 usable lines" };
   const used = [...new Set(out7.map((l) => l.who))].sort();
-  if (used.length < 2) return null;                                                     // a conversation needs two people
-  if (new Set(out7.map((l) => l.text.toLowerCase())).size < out7.length) return null;   // the model repeating itself
+  if (used.length < 2) return { why: "one speaker only" };                                       // a conversation needs two people
+  if (new Set(out7.map((l) => l.text.toLowerCase())).size < out7.length) return { why: "a repeated line" };   // the model repeating itself
+  const wrong = game ? vocabulary(game, out7) : "";
+  if (wrong) return { why: wrong };
   const rename = Object.fromEntries(used.map((w, i) => [w, "ABC"[i]]));                 // A and C only: call them A and B
-  return out7.map((l) => ({ who: rename[l.who], text: l.text }));
+  return { lines: out7.map((l) => ({ who: rename[l.who], text: l.text })) };
 }
+export const parseScript = (out, game) => readScript(out, game).lines || null;
 
 // ------------------------------------------------------------------ the clock and the endpoint
 const parse = (s, d) => { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : d; } catch { return d; } };
@@ -255,13 +291,22 @@ async function readMeta(db, keys) {
 }
 const SET = "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=?2";
 
-async function askModel(env, model, messages) {
-  const thinks = CHAT_COMPLETIONS.test(model);
-  const input = thinks ? { messages, max_completion_tokens: MAX_TOKENS * 2, temperature: 0.9 } : { messages, max_tokens: MAX_TOKENS, temperature: 0.9 };
+// What is sent to the model. `plain` leaves out JSON mode (kept as a second try for a model that rejects it; the
+// parser does not need it). Reasoning is switched off for the models that have it: see the note at MODELS.
+export function modelInput(model, messages, plain) {
+  if (!CHAT_COMPLETIONS.test(model)) return { messages, max_tokens: MAX_TOKENS, temperature: 0.7 };
+  const input = { messages, max_completion_tokens: MAX_TOKENS, temperature: 0.9, chat_template_kwargs: { enable_thinking: false } };
+  if (!plain) input.response_format = { type: "json_object" };
+  return input;
+}
+async function askModel(env, model, messages, plain) {
   let timer;
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("model timeout")), CALL_TIMEOUT_MS); });
-  try { return await Promise.race([env.AI.run(model, input), late]); } finally { clearTimeout(timer); }
+  try { return await Promise.race([env.AI.run(model, modelInput(model, messages, plain)), late]); } finally { clearTimeout(timer); }
 }
+const shortName = (model) => String(model).split("/").pop().slice(0, 40);
+// error text that is safe to show to anybody: short, one line, no long ids or addresses
+const tidy = (e) => String((e && e.message) || e || "").replace(/\s+/g, " ").replace(/https?:\S+/g, "(link)").replace(/\b[0-9a-f]{16,}\b/gi, "(id)").slice(0, 160);
 
 // Called once a minute after the ladder's own tick. Returns what it did (for tests and logs); never throws.
 export async function convoTick(env, now, db) {
@@ -277,11 +322,12 @@ export async function convoTick(env, now, db) {
     const turn = Number(st.turn) || 0;
     const game = GAMES[turn % GAMES.length];
     const have = { sc2: parse(m.convos_sc2, []), dota: parse(m.convos_dota, []) };
-    const full = GAMES.every((g) => Array.isArray(have[g]) && have[g].length >= KEEP);
+    const full = GAMES.every((g) => Array.isArray(have[g]) && have[g].filter((c) => c && c.v === VERSION).length >= KEEP);
     if (full && now - (Number(st.asked) || 0) > IDLE_AFTER) return { did: "idle" };      // nobody is reading them: spend nothing
 
     const models = env.CONVO_MODEL ? [String(env.CONVO_MODEL)] : MODELS;
-    const model = models[(Number(st.mi) || 0) % models.length];
+    if ((Number(st.mi) || 0) % models.length !== 0 && now - (Number(st.sw) || 0) >= RETRY_FIRST) { st.mi = 0; st.fails = 0; }     // the best model gets another go
+    const model = models[(Number(st.mi) || 0) % models.length], name = shortName(model);
     const recent = Array.isArray(st.recent) ? st.recent : [];
     let ti = Math.floor(Math.random() * TOPICS[game].length);
     for (let k = 0; k < 20 && recent.includes(game + ti); k++) ti = Math.floor(Math.random() * TOPICS[game].length);
@@ -290,16 +336,31 @@ export async function convoTick(env, now, db) {
     Object.assign(st, { last: now, n: (st.n || 0) + 1, turn: turn + 1, recent: [...recent, game + ti].slice(-30) });
     await db.go(db.run(SET, "convo_state", JSON.stringify(st)));
 
-    let lines = null, error = "";
-    try { lines = parseScript(await askModel(env, model, buildPrompt(game, topic, mood, speakers, want))); } catch (e) { error = String(e && e.message).slice(0, 120); }
-    if (!lines) {
-      st.fails = (st.fails || 0) + 1; st.err = error || "unusable answer";
-      if (st.fails >= FAILS_TO_SWITCH && models.length > 1) { st.mi = ((Number(st.mi) || 0) + 1) % models.length; st.fails = 0; }
+    // per model, for GET /convos?diag=1: scripts made, answers dropped, tokens used, the last reason for a drop
+    const stats = st.stat && typeof st.stat === "object" ? st.stat : (st.stat = {});
+    for (const k of Object.keys(stats)) if (!models.some((m) => shortName(m) === k)) delete stats[k];
+    const mine = stats[name] || (stats[name] = { made: 0, dropped: 0, tin: 0, tout: 0 });
+    const plain = !!(st.plain && st.plain[name]);
+    let got = {}, threw = false;
+    try {
+      const out = await askModel(env, model, buildPrompt(game, topic, mood, speakers, want), plain);
+      const u = out && out.usage;
+      if (u) { mine.tin += Number(u.prompt_tokens) || 0; mine.tout += Number(u.completion_tokens) || 0; }
+      got = readScript(out, game);
+    } catch (e) { threw = true; got = { why: "call failed: " + (tidy(e) || "no message") }; }
+    if (!got.lines) {
+      st.fails = (st.fails || 0) + 1; st.err = got.why;
+      mine.dropped += 1; mine.err = got.why; mine.at = Math.floor(now);
+      // a call the service refused (not a timeout) is tried without JSON mode next time, and with it again after that
+      if (threw && CHAT_COMPLETIONS.test(model) && !/timeout/.test(got.why)) { st.plain = st.plain && typeof st.plain === "object" ? st.plain : {}; st.plain[name] = plain ? 0 : 1; }
+      if (st.fails >= FAILS_TO_SWITCH && models.length > 1) { st.mi = ((Number(st.mi) || 0) + 1) % models.length; st.fails = 0; st.sw = Math.floor(now); }
       await db.go(db.run(SET, "convo_state", JSON.stringify(st)));
       return { did: "dropped", game, model, error: st.err };
     }
-    st.fails = 0; st.seq = (Number(st.seq) || 0) + 1; delete st.err;
-    const list = (Array.isArray(have[game]) ? have[game] : []).concat([{ id: st.seq, ts: Math.floor(now), topic: topic.slice(0, 80), lines }]).slice(-KEEP);
+    const lines = got.lines;
+    st.fails = 0; st.seq = (Number(st.seq) || 0) + 1; delete st.err; mine.made += 1;
+    const kept = (Array.isArray(have[game]) ? have[game] : []).filter((c) => c && c.v === VERSION);
+    const list = kept.concat([{ id: st.seq, ts: Math.floor(now), topic: topic.slice(0, 80), model: name, v: VERSION, lines }]).slice(-KEEP);
     await db.batch([db.run(SET, "convos_" + game, JSON.stringify(list)), db.run(SET, "convo_state", JSON.stringify(st))]);
     return { did: "made", game, model, id: st.seq, lines: lines.length };
   } catch (e) {
@@ -308,6 +369,9 @@ export async function convoTick(env, now, db) {
 }
 
 // GET /convos?game=sc2|dota&after=<id>: the scripts newer than `after` (the newest SEND of them). Public and small.
+// Each script says which model wrote it. With &diag=1 the answer also has `diag`: which model is in use, the order,
+// calls today, and per model how many scripts it made, how many answers were dropped and why the last one was.
+// Nothing in it is secret: model names, counts and short reasons.
 export async function convosView(env, url, now, db) {
   const game = GAMES.includes(url.searchParams.get("game")) ? url.searchParams.get("game") : "sc2";
   const after = Math.max(0, Math.floor(Number(url.searchParams.get("after")) || 0));
@@ -315,10 +379,21 @@ export async function convosView(env, url, now, db) {
   const list = parse(m["convos_" + game], []);
   const st = parse(m.convo_state, {});
   const all = Array.isArray(list) ? list : [];
-  const convos = all.filter((c) => c && c.id > after).slice(-SEND);
+  const convos = all.filter((c) => c && c.v === VERSION && c.id > after).slice(-SEND);
   // remember that somebody is reading them (at most one write an hour), so an unused ladder makes no model calls
   if (env.AI && now - (Number(st.asked) || 0) > 3600) {
     try { st.asked = Math.floor(now); await db.go(db.run(SET, "convo_state", JSON.stringify(st))); } catch { /* next time */ }
   }
-  return { game, convos, latest: all.length ? all[all.length - 1].id : 0, every: EVERY * GAMES.length };
+  const answer = { game, convos, latest: all.length ? all[all.length - 1].id : 0, every: EVERY * GAMES.length };
+  if (url.searchParams.get("diag")) {
+    const models = env.CONVO_MODEL ? [String(env.CONVO_MODEL)] : MODELS;
+    answer.diag = {
+      on: !!(env.AI && typeof env.AI.run === "function"), version: VERSION,
+      model: shortName(models[(Number(st.mi) || 0) % models.length]), order: models.map(shortName),
+      day: st.day || "", calls_today: Number(st.n) || 0, cap: DAILY_CAP, last_call: Number(st.last) || 0, scripts: Number(st.seq) || 0,
+      fails_in_a_row: Number(st.fails) || 0, last_error: typeof st.err === "string" ? st.err.slice(0, 200) : "",
+      models: st.stat && typeof st.stat === "object" ? st.stat : {},
+    };
+  }
+  return answer;
 }

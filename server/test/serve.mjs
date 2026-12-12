@@ -9,9 +9,11 @@ const port = Number(process.argv[2]) || 8799;
 // KL_FAKE_AI=1 gives the service a stand-in for Workers AI (canned lines, no network), so the bots' conversations
 // (src/convos.js) can be tried end to end; a few are written at once so the app has something to download.
 let said = 0;
-const fakeAI = { run: async () => { const n = ++said; return { response: JSON.stringify({ lines: [
+// The service checks that a script is about its game (src/convowords.js), so the stand-in talks about the game it was asked for.
+const fakeAI = { run: async (model, input) => { const n = ++said, dota = /Dota 2/.test(JSON.stringify(input.messages).slice(0, 400)); return { response: JSON.stringify({ lines: [
   { who: "A", text: `model talk ${n}: lost three in a row tonight` }, { who: "B", text: `model talk ${n}: to what` },
-  { who: "A", text: `model talk ${n}: the same build every time` }, { who: "C", text: `model talk ${n}: sounds like scouting is optional for you` },
+  { who: "A", text: dota ? `model talk ${n}: the same pudge every time` : `model talk ${n}: the same 12 pool every time` },
+  { who: "C", text: dota ? `model talk ${n}: sounds like wards are optional for you` : `model talk ${n}: sounds like scouting is optional for you` },
   { who: "A", text: `model talk ${n}: it is a lifestyle` }] }) }; } };
 const env = makeEnv(process.env.KL_FAKE_AI ? { AI: fakeAI } : {});
 const start = Math.floor(Date.now() / 1000);
