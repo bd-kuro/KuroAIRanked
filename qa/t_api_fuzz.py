@@ -25,7 +25,8 @@ def run(mode):
     R = Report("api fuzz (%s)" % mode)
     a = App(mode, dota_bare=True).start()
     try:
-        a.onboard()
+        if mode != "unregistered":
+            a.onboard()
         if mode == "owner":
             a.post("dota_onboard", dict(name="Kuro", start="new"))
         n, slow = 0, []
@@ -105,6 +106,8 @@ def run(mode):
             code, out, dt = a.raw("GET", ep)
             R.ok(code == 200, "after the fuzz GET %s -> %s %s" % (ep, code, str(out)[:200]))
         st = a.get("state")
+        if mode == "unregistered":
+            R.ok(not st["shared"].get("registered") or st["player"]["name"] not in ("", "Player"), "the fuzz registered a shared-ladder account under a default name: %r" % st["player"]["name"])
         R.ok(len(st["player"]["name"]) <= 40, "player name grew to %d characters" % len(st["player"]["name"]))
         code, out, _ = a.raw("POST", "mode", dict(online=mode != "shared"))
         R.ok(code in (200, 400) and (code == 200 or not INTERNALS.search(str(out))), "mode switch -> %s %s" % (code, str(out)[:200]))
@@ -120,5 +123,5 @@ def run(mode):
 
 if __name__ == "__main__":
     start_service()
-    modes = sys.argv[1:] or ["owner", "friend", "shared"]
+    modes = sys.argv[1:] or ["owner", "friend", "shared", "unregistered"]
     sys.exit(max(run(m) for m in modes))

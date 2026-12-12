@@ -36,7 +36,7 @@ async function game(P, outcome) {
   if (ok(x.status === 200, `result ${P.name}: ${x.status} ${JSON.stringify(x.data).slice(0, 200)}`)) { P.games++; P.wins += outcome === "win" ? 1 : 0; }
   t += 30;
 }
-const seasons = []; let slow = 0; const t00 = Date.now();
+const seasons = []; let slow = 0, maxGm = 0; const t00 = Date.now();
 for (let day = 1; day <= DAYS; day++) {
   const dayStart = T0 + day * 86400;
   const w = Date.now(); await advance(env, dayStart); const took = (Date.now() - w) / 1000;
@@ -72,6 +72,7 @@ for (let day = 1; day <= DAYS; day++) {
   const rows = lad.rows || lad.ladder || lad.players || [];
   if (day === 1) console.log("  note: ladder keys", Object.keys(lad).join(","), "rows", rows.length, rows[0] ? Object.keys(rows[0]).join(",") : "");
   const W = (await call(env, "/world", undefined, { now: t })).data; const L = W.lines || {};
+  maxGm = Math.max(maxGm, (L.gm_ids || []).length);
   if (Array.isArray(L.gm_ids)) {
     ok(new Set(L.gm_ids).size === L.gm_ids.length, `day ${day}: someone is on the Grandmaster list twice`);
     ok(L.gm_ids.length <= 50 && (L.gm_n == null || L.gm_n === L.gm_ids.length), `day ${day}: Grandmaster list has ${L.gm_ids.length} members, gm_n says ${L.gm_n}`);
@@ -92,6 +93,7 @@ for (let day = 1; day <= DAYS; day++) {
     ok(pg.status === 200, `day ${day}: ping ${P.name} -> ${pg.status} ${JSON.stringify(pg.data).slice(0, 200)}`);
   }
 }
+console.log("  note: most Grandmasters on one day:", maxGm);
 console.log("  note: acts seen (key, number, first day, top MMR, bottom MMR, GMs):", JSON.stringify(seasons));
 if (DAYS >= 45) ok(seasons.length >= 3, "the run should cross two act changes: " + JSON.stringify(seasons));
 for (let i = 1; i < seasons.length; i++) ok(seasons[i][1] === seasons[i - 1][1] + 1, `act number went ${seasons[i - 1][1]} -> ${seasons[i][1]}`);

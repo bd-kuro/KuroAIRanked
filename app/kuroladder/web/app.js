@@ -866,6 +866,7 @@ async function pageEvent(id) {
 /* ---------------------------------------------------------------- settings + onboarding */
 async function pageSettings() {
   const st = await refreshState(); const s = st.settings; const p = st.player;
+  if (!S.maps) S.maps = (await api("maps")).maps;          // (a map was ticked while this page was loading)
   const tg = (k, title, text) => `<label class="toggle"><input type="checkbox" data-k="${k}" ${s[k] ? "checked" : ""}><div><b>${title}</b><span>${text}</span></div></label>`;
   const u = S.update || {};
   $("#page").innerHTML = `<h1>Settings</h1><p class="sub">KuroLadder ${esc(u.current || st.version)}. ${u.available ? "" : u.latest ? "You have the newest version." : "Could not check for updates (offline?)."} <a class="link" id="chk">Check for updates</a></p>${updateBanner()}
@@ -909,11 +910,12 @@ async function pageSettings() {
       <p class="muted small mt8">Display: ${esc(st.sc2.display || "unknown")}. Hotkey profile: ${esc(st.sc2.hotkeys || "default")}. Maps in the app: ${st.sc2.maps} of 3. Your StarCraft II settings and hotkeys are only read, never changed, apart from putting the display lines back after each game and a gamma value if you save one for fullscreen.</p>
       <div class="row mt wrap"><button class="btn red" id="testgame">Run a 45-second test game</button><span class="small muted">Checks that both game windows start, yours opens in the display mode and gamma you picked, and your hotkeys and sound are right. Nothing is recorded.</span></div>
       <div class="row mt wrap"><button class="btn" data-open="replays">Replays folder</button><button class="btn" data-open="logs">Logs folder</button><button class="btn" data-open="data">Save data folder</button></div></div>`;
-  $("#page").onchange = async (e) => { const k = e.target && e.target.dataset ? e.target.dataset.k : null; if (k) { await api("settings", { [k]: e.target.checked }); S.state = null; } };
-  $("#save").onclick = async () => { await api("me", { name: $("#name").value, race: $("#race").value, region: $("#region").value }); S.race = $("#race").value; S.state = null; toast("Saved."); pageSettings(); };
-  $("#mappool").onchange = async () => { const off = [...document.querySelectorAll("#mappool input")].filter((i) => !i.checked && !i.disabled).map((i) => i.dataset.map);
-    if (off.length >= S.maps.length) { toast("Keep at least one map on."); S.maps = null; return pageSettings(); }
-    await api("settings", { maps_off: off.join(","), veto_map: "" }); S.maps = null; S.state = null; await refreshState(); };
+  $("#page").onchange = async (e) => { const k = e.target && e.target.dataset ? e.target.dataset.k : null; if (k) { try { await api("settings", { [k]: e.target.checked }); S.state = null; } catch (err) { toast(err.message); } } };
+  $("#save").onclick = async () => { try { await api("me", { name: $("#name").value, race: $("#race").value, region: $("#region").value }); S.race = $("#race").value; S.state = null; toast("Saved."); pageSettings(); } catch (err) { toast(err.message); } };
+  $("#mappool").onchange = async () => { const boxes = [...document.querySelectorAll("#mappool input")]; const off = boxes.filter((i) => !i.checked && !i.disabled).map((i) => i.dataset.map);
+    // (two quick ticks in a row: the list of maps is being fetched again, so count the boxes on the page)
+    try { if (off.length >= boxes.length) { toast("Keep at least one map on."); S.maps = null; return pageSettings(); }
+      await api("settings", { maps_off: off.join(","), veto_map: "" }); S.maps = null; S.state = null; await refreshState(); } catch (err) { toast(err.message); } };
   $("#modeswitch").onclick = async () => { try { $("#modeswitch").disabled = true; await api("mode", { online: !st.shared.on }); location.hash = "#play"; location.reload(); } catch (e) { toast(e.message); $("#modeswitch").disabled = false; } };
   const gnote = () => {
     const mode = $("#dmode").value, g = Number($("#gamma").value), own = st.sc2.gamma || 0;

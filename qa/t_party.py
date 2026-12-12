@@ -54,6 +54,21 @@ v = D.social_view()
 R.ok(len(v["friends"]) == len(pals) + 2, "all requests should be accepted by now, got %d" % len(v["friends"]))
 R.ok({f["state"] for f in v["friends"]} == {"online", "game", "offline"}, "friends list should show online, in a game and offline: %s" % {f["state"] for f in v["friends"]})
 
+# ---- friend requests that come to you: accept one, decline one
+strangers = [b for b in D.sim.bots.values() if b["id"] not in {f["id"] for f in v["friends"]}][:3]
+for b in strangers:
+    S.incoming(b, "gg, add me")
+inc = D.social_view()["incoming"]
+R.ok({f["id"] for f in inc} == {b["id"] for b in strangers} and D.social_view()["unread"] >= 3, "incoming friend requests should be listed and counted")
+D.social_do("accept", id=strangers[0]["id"]); D.social_do("decline", id=strangers[1]["id"]); D.social_do("request", id=strangers[2]["id"])
+v2 = D.social_view()
+R.ok({strangers[0]["id"], strangers[2]["id"]} <= {f["id"] for f in v2["friends"]}, "Accept (or adding them back) should make a friend")
+R.ok(strangers[1]["id"] not in {f["id"] for f in v2["friends"] + v2["incoming"] + v2["outgoing"]}, "Decline should drop the request")
+R.ok(not v2["incoming"], "no requests should be left waiting")
+D.social_do("accept", id=999999); D.social_do("decline", id=999999)          # answering a request that is not there is harmless
+R.ok("not found" in (raises(D.social_do, "request", id=999999) or ""), "adding someone who does not exist should say so")
+for b in strangers[:1] + strangers[2:]:
+    D.social_do("remove", id=b["id"])
 # ---- invites
 R.ok("offline" in (raises(D.social_do, "invite", id=off[0]["id"]) or ""), "inviting an offline friend should say they are offline")
 D.social_do("invite", id=busy[0]["id"])

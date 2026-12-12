@@ -143,6 +143,52 @@ A.net_friend(cb, remove=True)
 B.sync(force=True)
 R.ok(A.net_friends_view()["friends"] == [] and B.net_friends_view()["friends"] == [], "removing a friend should remove it for both")
 R.ok(raises(A.net_friend, cb, True) is None, "removing someone who is not a friend should be harmless")
+# ---- the service goes away in the middle of a ranked game: the result waits, then counts once
+os.environ["KL_RUNNER"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_runner.py")
+os.environ["QA_GAME_S"] = "0"; os.environ["QA_OUTCOME"] = "win"
+C.save_settings(dict(search_feel=False))
+
+
+def ranked_game(Ld, cut_service):
+    Ld.find_match("ranked"); Ld.launch()
+    keep = O.SERVICE
+    if cut_service:
+        O.SERVICE = "http://127.0.0.1:9"
+    try:
+        for _ in range(300):
+            Ld.poll()
+            if Ld.current["phase"] in ("review", "done"):
+                break
+            time.sleep(0.05)
+    finally:
+        O.SERVICE = keep
+    mid = Ld.current.get("result_id"); err = Ld.current.get("error")
+    Ld.close_review()
+    for _ in range(100):
+        Ld.poll()
+        if not Ld.current or Ld.current["phase"] == "done":
+            break
+        time.sleep(0.05)
+    Ld.dismiss()
+    return mid, err
+
+
+C.sync(force=True)
+w0 = C.player()["wins"]
+mid, err = ranked_game(C, cut_service=True)
+R.ok(mid and not err, "a game that ends while the shared ladder is unreachable should still be saved here: %s %s" % (mid, err))
+R.ok(C.state()["shared"]["pending"] is True, "the result should be marked as waiting to be sent")
+m = C.match(mid)
+R.ok(m and m["score"]["rating"].get("pending") is True, "the score screen should say the result is waiting to be sent")
+C.sync(force=True)
+R.ok(C.state()["shared"]["pending"] is False, "once the shared ladder is back the result should be sent")
+C.sync(force=True)
+R.ok(C.player()["wins"] == w0 + 1, "the result sent late should count exactly once (wins %s -> %s)" % (w0, C.player()["wins"]))
+m = C.match(mid)
+R.ok(m["score"]["rating"].get("pending") is False and m["delta"] != 0, "the score screen should show the real MMR change once it is sent: %s" % m["score"]["rating"])
+mid2, err = ranked_game(C, cut_service=False)
+C.sync(force=True)
+R.ok(mid2 and C.player()["wins"] == w0 + 2, "the next ranked game should count as usual")
 # ---- the service goes away: everything still answers
 keep = O.SERVICE
 O.SERVICE = "http://127.0.0.1:9"
