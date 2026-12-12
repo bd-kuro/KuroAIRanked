@@ -197,6 +197,27 @@ do
 	end
 end
 """
+_END_HOOK = """
+-- KuroLadder: with three or more of them dead late in the game, a bot in their base hits the base towers and the
+-- Ancient instead of the next barracks (kuro/skill.lua EndTarget)
+do
+	local okKE, KuroE = pcall(require, GetScriptDirectory()..'/kuro/skill')
+	if okKE and type(KuroE) == 'table' and KuroE.EndTarget and type(____exports.PushThink) == 'function' then
+		local kuroPushThink = ____exports.PushThink
+		____exports.PushThink = function(bot, lane)
+			local ok, u = pcall(KuroE.EndTarget, bot)
+			if ok and u ~= nil then
+				local okA = pcall(function()
+					if GetUnitToUnitDistance(bot, u) > bot:GetAttackRange() + 150 then bot:Action_MoveToLocation(u:GetLocation())
+					else bot:Action_AttackUnit(u, true) end
+				end)
+				if okA then return end
+			end
+			return kuroPushThink(bot, lane)
+		end
+	end
+end
+"""
 _SMOKE_HOOK = """
 -- KuroLadder: Smoke of Deceit by rank: how many a game, when the first one comes, and for a called gank (kuro/support.lua)
 do
@@ -311,6 +332,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     # supports by rank (kuro/support.lua): stacking, smokes, and the other ward type for each support
     ("mode_farm_generic.lua", None, _SUPPORT_HOOK),
     ("mode_roam_generic.lua", None, _GANK_HOOK),
+    (os.path.join("FunLib", "aba_push.lua"), "return ____exports", _END_HOOK),
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),

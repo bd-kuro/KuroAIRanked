@@ -276,6 +276,10 @@ function G.Desire(bot, base)
 		local okR, rs = pcall(S.RoshanState, bot)
 		if okR and type(rs) == "table" and rs.latch ~= nil then finish(r, "roshan") return nil end
 	end
+	if S.Group then
+		local okG, gl = pcall(S.Group, bot)
+		if okG and gl ~= nil then finish(r, "grouping") return nil end
+	end
 	check(r)
 	-- one look a second for the callers (positions 2 to 4) and one for the others, who only ever lead a smoke
 	local pos = posOf(bot)

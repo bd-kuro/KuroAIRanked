@@ -56,8 +56,21 @@ function M.MMR(bot)
 end
 
 -- A line in all chat for whoever reads the replay afterwards (test games only: knob trace = 1).
-local function note(bot, text)
+-- The same, as a map ping a replay keeps (test games only: knob trace_ping = 1). The replay parser the reviewer
+-- uses shows no bot chat, but every map ping is in a replay with its player and its exact spot. So each event is
+-- a danger ping outside the playing area, off the west edge of the map: x = -8200 + 50 x kind, y = -8200 + 25 x
+-- value (kind 1..15, value 0..599). tools/replay_trace.py reads them back. KINDS there must match the numbers here.
+M.PING = { rosh_call = 1, rosh_start = 2, rosh_end = 3, rosh_lapsed = 4, hg_go = 5, hg_no = 6, hg_out = 7, close_lane = 8,
+	end_target = 9, group = 10, lh10 = 11, lh20 = 12, lh30 = 13, farm_walk = 14 }
+local function code(bot, kind, value)
+	if knob("trace_ping", 0) ~= 1 or kind == nil then return end
+	local v = math.max(0, math.min(599, math.floor((tonumber(value) or 0) + 0.5)))
+	pcall(bot.ActionImmediate_Ping, bot, -8200 + 50 * kind, -8200 + 25 * v, false)
+end
+M.Code = code
+local function note(bot, text, kind, value)
 	if knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
+	code(bot, kind, value)
 end
 M.Note = note
 
@@ -405,7 +418,7 @@ function M.MayGoUp(bot, lane, s)
 		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow))) and not finishing(bot) then
 			upLatch[team], st.since = nil, nil
 			st.outUntil = t + (anyRaxOpen() and knob("hg_reentry", 90) or knob("hg_out", 60))
-			note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. " out: " .. (behind and "outnumbered" or "nothing taken") .. " after " .. math.floor(tried) .. "s")
+			note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. " out: " .. (behind and "outnumbered" or "nothing taken") .. " after " .. math.floor(tried) .. "s", M.PING.hg_out, tried)
 			latched = false
 		end
 	end
@@ -454,7 +467,8 @@ function M.MayGoUp(bot, lane, s)
 	upCache[key] = { at = t, ok = ok, why = why, lead = lead, edge = edge, travel = travel }
 	-- for the replay reader: each time the answer for a lane the wave has reached changes
 	if last ~= ok and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
-		note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. (ok and " go: " or " no: ") .. why .. ", lead " .. lead .. ", lasts " .. math.floor(edge) .. "s, there in " .. math.floor(travel) .. "s")
+		note(bot, "KLH " .. (LANE_NAME[lane] or "?") .. (ok and " go: " or " no: ") .. why .. ", lead " .. lead .. ", lasts " .. math.floor(edge) .. "s, there in " .. math.floor(travel) .. "s",
+			ok and M.PING.hg_go or M.PING.hg_no, math.max(0, math.min(5, lead)) * 100 + math.max(0, math.min(99, edge)))
 	end
 	return ok, why, lead, edge, travel
 end
@@ -551,7 +565,7 @@ function M.Closing(bot)
 		local okP, lane, why = pcall(M.PickLane, bot, sk)
 		if okP and lane ~= nil then
 			cl = lane
-			note(bot, "KLC " .. (LANE_NAME[lane] or "?") .. ": " .. tostring(why) .. ", lead " .. lead)
+			note(bot, "KLC " .. (LANE_NAME[lane] or "?") .. ": " .. tostring(why) .. ", lead " .. lead, M.PING.close_lane, lane * 100 + math.max(0, math.min(5, lead)))
 		elseif not hg or knob("lane_pick", 1) ~= 1 then
 			local best, bestA = LANE_MID, -1                -- the older rule: the lane pushed furthest
 			for _, lane2 in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
@@ -565,6 +579,77 @@ function M.Closing(bot)
 	if cl == nil then closeHeld[team] = true return nil end       -- nothing the team may take: no close-out (Roshan, farm, the map)
 	closeHeld[team] = nil
 	return cl
+end
+
+-- Grouping up to finish. A team that is clearly ahead late in the game, with the Aegis or a way into their base
+-- (a tier-3 or a barracks of theirs down), takes buildings together, four or five at once: real barracks fall with
+-- 3 to 4 attackers near, and real teams are four or more together a fifth of the time after minute 30. Before
+-- this rule each bot kept the lane the base script had given it (bot.laneToPush) or did its own thing on the
+-- solo_share roll, and an Immortal team 12k ahead spent eight minutes on three lanes at once.
+-- Returns the lane, or nil. Not while that lane is high ground the team may not go up (then it is the map or Roshan).
+local groupAt, groupLane, lastGroup = {}, {}, {}
+local function t3Down()
+	local tw = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local id = (tw[l] or {})[3]
+		if id ~= nil and not standing(GetTower(GetOpposingTeam(), id)) then return true end
+	end
+	return false
+end
+function M.Group(bot)
+	if knob("group", 1) ~= 1 then return nil end
+	local team, t = bot:GetTeam(), DotaTime()
+	if groupAt[team] ~= nil and t - groupAt[team] < 2 and t >= groupAt[team] then return groupLane[team] end
+	groupAt[team] = t
+	groupLane[team] = nil
+	local function off() lastGroup[team] = nil return nil end
+	if t < 60 * knob("group_from", 30) then return off() end
+	if aliveCount(team) < math.max(knob("group_min", 4), aliveCount(GetOpposingTeam())) then return off() end
+	local aegis = M.TeamHasAegis(bot)
+	if not (aegis or M.Ahead(bot)) then return off() end
+	if not (aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down())) then return off() end
+	local okS, sk = pcall(M.Skill, bot)
+	sk = (okS and type(sk) == "number") and sk or 0.5
+	local okP, lane = pcall(M.PickLane, bot, sk)
+	if not okP or lane == nil then lane = M.TeamLane(bot) end
+	if lane == nil then return off() end
+	if outerTower(lane) == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
+		local okU, may = pcall(M.MayGoUp, bot, lane, sk)
+		if not (okU and may) then return off() end
+	end
+	if lastGroup[team] ~= lane then note(bot, "KLG group " .. (LANE_NAME[lane] or "?"), M.PING.group, lane) end
+	lastGroup[team] = lane
+	groupLane[team] = lane
+	return lane
+end
+
+-- The end. After minute 30 with three or more of them dead (for a while yet), a bot inside their base goes for the
+-- Ancient: the base towers first while they stand, then the Ancient itself, instead of the next barracks (the base
+-- script ranks barracks first). Real fights won on their high ground at 30-40 end at the Ancient 61% of the time,
+-- 80% after 40:00. Returns the building to hit, or nil (FunLib/aba_push.lua's PushThink asks, see setup.py).
+local endNoted = {}
+function M.EndTarget(bot)
+	if knob("end_target", 1) ~= 1 or not bot:IsAlive() then return nil end
+	local t = DotaTime()
+	if t < 60 * knob("end_from", 30) then return nil end
+	local anc = GetAncient(GetOpposingTeam())
+	if not standing(anc) or GetUnitToUnitDistance(bot, anc) > knob("end_range", 3600) then return nil end
+	if missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
+	if aliveCount(bot:GetTeam()) < 2 then return nil end
+	local best, bestD = nil, 1e9
+	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+		local tw = id ~= nil and GetTower(GetOpposingTeam(), id) or nil
+		if standing(tw) and not tw:IsInvulnerable() then
+			local dd = GetUnitToUnitDistance(bot, tw)
+			if dd < bestD then best, bestD = tw, dd end
+		end
+	end
+	if best == nil and not anc:IsInvulnerable() then best = anc end
+	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
+		endNoted[bot:GetTeam()] = t
+		note(bot, "KLA end: " .. (best == anc and "ancient" or "base tower") .. ", " .. (5 - aliveCount(GetOpposingTeam())) .. " of theirs dead", M.PING.end_target, (best == anc and 100 or 0) + 5 - aliveCount(GetOpposingTeam()))
+	end
+	return best
 end
 
 -- Who answers a close-out. From minute 20 the whole team. Before that a tower is taken by whoever is near it:
@@ -685,7 +770,7 @@ function M.RoshanState(bot)
 	end
 	if unit ~= nil then r.loc, r.hitAt = unit:GetLocation(), t end
 	local function stop(why)
-		if r.latch ~= nil then note(bot, "KLR end " .. why .. " after " .. math.floor(t - r.latch) .. "s") end
+		if r.latch ~= nil then note(bot, "KLR end " .. why .. " after " .. math.floor(t - r.latch) .. "s", M.PING.rosh_end, t - r.latch) end
 		local wasOn = r.latch ~= nil
 		r.latch, r.call = nil, nil
 		-- no new call straight after one that broke; an attempt that was driven off is not tried again for five minutes
@@ -700,11 +785,12 @@ function M.RoshanState(bot)
 		-- a call nobody could act on is not repeated every minute: the second in a row buys a long pause
 		r.lapsed = (r.lapsed or 0) + 1
 		r.restAt = t + (r.lapsed >= 2 and knob("rosh_backoff", 150) or knob("rosh_rest", 20))
-		note(bot, "KLR call lapsed (" .. r.lapsed .. ")")
+		note(bot, "KLR call lapsed (" .. r.lapsed .. ")", M.PING.rosh_lapsed, r.lapsed)
 	end
 	if r.latch == nil and hitting >= knob("rosh_latch_n", 3) then
 		r.latch, r.lapsed = t, 0
-		note(bot, "KLR start " .. hitting .. " hitting, alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()))
+		note(bot, "KLR start " .. hitting .. " hitting, alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()),
+			M.PING.rosh_start, hitting * 100 + aliveCount(bot:GetTeam()) * 10 + aliveCount(GetOpposingTeam()))
 	end
 	if r.latch ~= nil and r.loc ~= nil then
 		-- who is there, on both sides (their heroes only when someone on the team can see them)
@@ -771,7 +857,7 @@ local function roshan(bot, d, s)
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
 	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
 	r.call = t + knob("rosh_call", 40)
-	note(bot, "KLR call alive " .. mine .. "v" .. theirs .. (mis == "over" and " (misread)" or ""))
+	note(bot, "KLR call alive " .. mine .. "v" .. theirs .. (mis == "over" and " (misread)" or ""), M.PING.rosh_call, (mis == "over" and 100 or 0) + mine * 10 + theirs)
 	M.Call(bot, "roshan", nil)
 	return math.max(d, want)
 end
@@ -814,7 +900,9 @@ local function objective(kind, bot, d, s)
 	end
 	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
 	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
-	local want = slope("objective", 0.55, 0.86, s)
+	-- (was 0.55 at the bottom to 0.86 at the top: below the farm loop's 0.70 under about 3000 MMR, so low-rank teams
+	-- with the numbers farmed instead; real towers fall on the same clock at every rank)
+	local want = slope("objective", 0.76, 0.86, s)
 	if t > late then want = math.max(want, knob("late_want", 0.8)) end
 	if aegis and knob("aegis_push", 1) == 1 then want = math.max(want, knob("aegis_want", 0.88)) end
 	if want > d then
@@ -823,6 +911,28 @@ local function objective(kind, bot, d, s)
 	end
 	return d
 end
+
+-- A free tower: an outer tower of theirs (tier 1 or 2) with this bot's creep wave at it and no hero of theirs in
+-- sight anywhere near. Real towers fall on the same clock at every rank, mostly to one or two heroes with nobody
+-- defending (1.4-2.0 buildings every five minutes before 20:00 at every medal), so this does not depend on skill:
+-- anyone near hits it. Returns the desire for this lane, or nil.
+local function freeTower(kind, bot, d)
+	local lane = PUSH_LANE[kind]
+	if lane == nil or knob("free_towers", 1) ~= 1 or not bot:IsAlive() then return nil end
+	local t = DotaTime()
+	if t < 60 * knob("free_from", 9) then return nil end
+	if bot:GetHealth() < knob("free_hp", 0.5) * bot:GetMaxHealth() then return nil end
+	local tw = outerTower(lane)
+	if tw == nil then return nil end
+	if GetUnitToUnitDistance(bot, tw) > knob("free_range", 2600) then return nil end
+	-- its wave is there: the lane front within reach of the tower
+	if GetUnitToLocationDistance(tw, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("free_wave", 900) then return nil end
+	for _, u in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+		if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() and GetUnitToUnitDistance(u, tw) < knob("free_clear", 2000) then return nil end
+	end
+	return knob("free_want", 0.76)
+end
+M.FreeTower = function(kind, bot, d) local ok, v = pcall(freeTower, kind, bot, d) if ok then return v end return nil end
 
 -- Split push: with the teams even, a better offlaner (and at the top, the carry) takes a stretch to push the side
 -- lane nearest to them, so the other team has to send someone. Comes in minute-long stretches, never into heroes.
@@ -887,6 +997,9 @@ local function modeName(m)
 	end
 	return MODE_NAMES[m] or tostring(m)
 end
+local function say(bot, text, all)
+	if knob("trace", 0) == 1 then bot:ActionImmediate_Chat(text, all) end
+end
 local function track(bot)
 	local t = DotaTime()
 	if t < 0 or not bot:IsHero() or bot:IsIllusion() then return end
@@ -912,12 +1025,14 @@ local function track(bot)
 			for i = 1, math.min(6, #list) do parts[#parts + 1] = list[i][1] .. math.floor(100 * list[i][2] / math.max(1, total) + 0.5) end
 			local hooks = 0
 			for _, c in pairs(bot.kuroHooks or {}) do hooks = hooks + 1 end
-			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0)
+			say(bot, "KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0)
 				-- last hits it has / creeps it saw become killable in reach / of those, given up by its miss roll: if "seen" is
 				-- far above "lh" the timing is failing; if "seen" is low the bot was not at the wave (retreating, dead, pushed out)
 				-- w: of the time in our farming loop, the share spent walking or waiting (not hitting anything)
 				.. " lh" .. bot:GetLastHits() .. " s" .. (bot.kuroLHSeen or 0) .. " x" .. (bot.kuroLHSkip or 0)
 				.. " w" .. math.floor(100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0) + 0.5), true)
+			code(bot, M.PING["lh" .. ((bot.kuroWindow + 1) * 10)], bot:GetLastHits())
+			code(bot, M.PING.farm_walk, 100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0))
 			bot.kuroFarmW, bot.kuroFarmN = 0, 0
 		end
 		bot.kuroModes = {}
@@ -926,7 +1041,7 @@ local function track(bot)
 end
 
 function M.Track(bot)
-	if knob("trace", 0) == 1 then pcall(track, bot) end
+	if knob("trace", 0) == 1 or knob("trace_ping", 0) == 1 then pcall(track, bot) end
 end
 
 function M.Desire(kind, bot, d)
@@ -991,6 +1106,18 @@ function M.Desire(kind, bot, d)
 		local okH, hold = pcall(M.HoldOffHighGround, bot, PUSH_LANE[kind], s)
 		if okH and hold then return math.min(d, knob("hg_cap", 0.25)) end
 	end
+	if kind ~= "fight" and kind ~= "roshan" and bot:IsAlive() and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
+		local okG, glane = pcall(M.Group, bot)
+		if okG and glane ~= nil then
+			if PUSH_LANE[kind] == glane then
+				if d < knob("group_want", 0.84) then M.Call(bot, "group " .. LANE_WORD[kind] .. ", all of us", GetLaneFrontLocation(bot:GetTeam(), glane, 0)) end
+				local gw = knob("group_want", 0.84)
+				if knob("aegis_push", 1) == 1 and M.TeamHasAegis(bot) then gw = math.max(gw, knob("aegis_want", 0.88)) end
+				return math.max(d, gw)
+			end
+			if d < 0.9 then return math.min(d, knob("group_other", 0.4)) end      -- other lanes, farm, camps, wards, roaming
+		end
+	end
 	if d >= 0.9 and kind ~= "roshan" then return d end
 	if kind == "roshan" then
 		local ok, v = pcall(roshan, bot, d, s)
@@ -1021,6 +1148,10 @@ function M.Desire(kind, bot, d)
 	if PUSH_LANE[kind] and knob("split", 1) == 1 then
 		local ok, v = pcall(split, kind, bot, d, s)
 		if ok and type(v) == "number" then d = v end
+	end
+	if PUSH_LANE[kind] then
+		local v = M.FreeTower(kind, bot, d)
+		if type(v) == "number" and v > d then d = v end
 	end
 	return d
 end

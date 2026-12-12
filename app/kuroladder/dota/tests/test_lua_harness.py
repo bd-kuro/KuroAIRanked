@@ -842,6 +842,149 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     clean(rt, "after the barracks")
 
 
+def test_free_towers_are_taken_at_every_rank(rt):
+    """Minute 14, the Radiant carry's bottom wave is at the Dire tier-1, nobody of theirs in sight: the carry wants
+    the push at 0.76 (above the farm loop's 0.70) at 600 MMR as at 5700. Not with a Dire hero in sight near the
+    tower, not when the wave is elsewhere, not for a bot far away, not under half health, not with free_towers 0.
+    And a numbers-lead push now wants 0.76 or more at the bottom of the ladder (was 0.63 at 1500)."""
+    def setup(mmr, knobs=None, wave_at_tower=True, foe=False, far=False, hp=None):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "persona": 0, "split": 0}
+        kn.update(knobs or {})
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
+        g.set_time(14 * 60)
+        tw = g.W.towers[D][6]
+        a = g.env(R).GetAmountAlongLane(hz.LANE_BOT, tw._loc).amount
+        g.event("front", lane=hz.LANE_BOT, amount=(a - 0.02) if wave_at_tower else 0.45)
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+        if foe:
+            g.event("place", pid=5, x=tw._loc.x + 600, y=tw._loc.y + 600, seconds=999)
+        off = 6000 if far else 900
+        g.event("place", pid=0, x=tw._loc.x - off, y=tw._loc.y - off * 0.3, seconds=999)
+        if hp:
+            g.event("low_hp", pid=0, frac=hp, seconds=60)
+        quiet(g, 0)
+        return g
+    for mmr in (600, 5700):
+        assert setup(mmr).desire(0, "push_bot", 0.3) == pytest.approx(0.76), mmr
+        assert setup(mmr).desire(0, "push_mid", 0.3) == pytest.approx(0.3)
+    for kw in (dict(foe=True), dict(wave_at_tower=False), dict(far=True), dict(hp=0.4), dict(knobs={"free_towers": 0})):
+        assert setup(600, **kw).desire(0, "push_bot", 0.3) < 0.5, kw
+    # the numbers-lead push at the bottom of the ladder
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(600),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "persona": 0, "closing": 0, "free_towers": 0})
+    g.set_time(22 * 60)
+    g.event("dead_for", pid=9, seconds=60)
+    quiet(g)
+    lane = PUSH[g.S(R).TeamLane(g.with_bot(2))]
+    assert g.desire(2, lane, 0.3) >= 0.76
+    clean(rt, "free towers")
+
+
+def test_an_ahead_team_groups_to_finish(rt):
+    """Minute 32, Radiant ahead on the scoreboard, their mid tier-3 down, heroes level, the five spread over the map
+    each with a different lane in bot.laneToPush and a loner among them: all five want the same lane at 0.84, and
+    other lanes and farm at 0.4 or less. Not before minute 30, not when not ahead, not without a way in (no T3,
+    barracks or Aegis), not when a hero down, not with group 0."""
+    def setup(minute=32, ahead=True, t3=True, dead=0, knobs=None):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
+              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
+        kn.update(knobs or {})
+        tr = hz.default_traits()
+        tr[hz.RADIANT[3]]["team"] = 0.0
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=tr, skill=hz.default_skill(5400), knobs=kn)
+        g.set_time(minute * 60 - 10)
+        for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+            g.event("front", lane=lane, amount=0.55)
+        for tid in ((3, 4, 5) if t3 else (3, 4)):
+            g.event("tower", team=D, id=tid, gone=True)
+        if ahead:
+            g.event("kills", pid=1, n=12)
+        else:
+            for tid in (0, 3, 6):
+                g.event("tower", team=R, id=tid, gone=True)
+        spots = [(-5000, 1000), (-1000, -1000), (4000, -5500), (-6000, -2000), (1500, -4000)]
+        for pid in range(5):
+            g.event("place", pid=pid, x=spots[pid][0], y=spots[pid][1], seconds=999)
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+        quiet(g, 0)
+        g.set_time(minute * 60)
+        if dead:
+            g.event("dead_for", pid=0, seconds=60)
+        quiet(g, 0)
+        for pid, lane in zip(range(5), (1, 2, 3, 1, 3)):
+            g.bot(pid).laneToPush = lane
+        return g
+    g = setup()
+    lane = g.S(R).Group(g.with_bot(0))
+    assert lane is not None
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.84, pid
+        for other in set(PUSH.values()) - {PUSH[lane]}:
+            assert g.desire(pid, other, 0.6) <= 0.4, (pid, other)
+        assert g.desire(pid, "farm", 0.7) <= 0.4
+    for kw in (dict(minute=27), dict(ahead=False), dict(t3=False), dict(dead=1), dict(knobs={"group": 0})):
+        g = setup(**kw)
+        assert g.S(R).Group(g.with_bot(1)) is None, kw
+    clean(rt, "group")
+
+
+def test_the_ancient_once_three_are_dead(rt):
+    """Minute 34, a bot inside their base, three of theirs dead for a while: it hits a base tower while one stands,
+    then the Ancient; through the base script's own PushThink (installed hook). Two dead, minute 28, outside the
+    base, or end_target 0: the base script's own choice."""
+    def setup(minute=34, dead=3, inside=True, knobs=None, light=True):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "trace": 1}
+        kn.update(knobs or {})
+        g = rt.game(seed=3, light=light, no_selection=light, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), knobs=kn)
+        g.set_time(minute * 60)
+        for tid in (3, 4, 5):
+            g.event("tower", team=D, id=tid, gone=True)
+        anc = g.W.ancient[D]._loc
+        g.event("place", pid=0, x=anc.x - (1500 if inside else 6000), y=anc.y - (1500 if inside else 6000), seconds=999)
+        for pid in range(5 + 5 - dead, 10):
+            g.event("dead_for", pid=pid, seconds=60)
+        quiet(g, 0)
+        return g
+    g = setup()
+    b = g.with_bot(0)
+    u = g.S(R).EndTarget(b)
+    assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
+    for tid in (9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    quiet(g, 0)
+    assert rt.same(g.S(R).EndTarget(g.with_bot(0)), g.W.ancient[D])
+    assert any("KLA end" in c for c in rt.diag()["chat"])
+    for kw in (dict(dead=2), dict(minute=28), dict(inside=False), dict(knobs={"end_target": 0})):
+        x = setup(**kw)
+        assert x.S(R).EndTarget(x.with_bot(0)) is None, kw
+    clean(rt, "end target")
+
+
+def test_the_ancient_through_the_installed_push_think(jit):
+    g = jit.game(seed=3, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), no_selection=True,
+                 knobs={"form_spread": 0, "tilt": 0, "calls": 0})
+    g.set_time(34 * 60)
+    for tid in (3, 4, 5, 9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    anc = g.W.ancient[D]._loc
+    g.event("place", pid=0, x=anc.x - 1500, y=anc.y - 1500, seconds=999)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    Push = g.g.byTeam[R].loaded["bots/FunLib/aba_push"]
+    b = g.with_bot(0)
+    Push.PushThink(b, hz.LANE_MID)
+    assert b._lastAction == "Action_MoveToLocation"
+    g.event("place", pid=0, x=anc.x - 100, y=anc.y - 100, seconds=999)
+    quiet(g, 0)
+    b = g.with_bot(0)
+    Push.PushThink(b, hz.LANE_MID)
+    assert b._lastAction == "Action_AttackUnit" and jit.same(b._lastActionArg, g.W.ancient[D])
+    clean(jit, "end hook", ours_only=True)
+
+
 def test_closeout_is_held_after_the_edge_and_is_small_before_minute_20(rt):
     """Two of theirs die at minute 16 and are back 43 s later. The push is not dropped when they respawn: it is held
     until 105 s after the last death (65 s from minute 20), unless the team is outnumbered. Before minute 20 only
@@ -2277,6 +2420,40 @@ def test_carry_and_mid_stay_on_their_farm_for_a_far_push_before_minute_20(rt):
 def test_report_lines_reach_the_console(workers):
     lines = workers("luajit21")["real"]["lines"]
     assert any("LOADED" in line for line in lines) and any("BEAT" in line for line in lines), lines[:3]
+
+
+def test_trace_pings_round_trip(jit):
+    """trace_ping = 1: events go out as danger pings off the west edge of the map, which tools/replay_trace.py reads
+    back. A Roshan call, a high-ground answer and the 10:00 last-hit line, encoded in Lua and decoded in Python;
+    nothing with the knob off; the ping table in skill.lua matches the reader's."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import replay_trace as RT
+    g = rosh_game(jit, knobs={"trace_ping": 1})
+    jit.reset()
+    g.desire(0, "roshan", 0.1)
+    pings = jit.diag()["pings"]
+    got = [RT.decode(p["x"], p["y"]) for p in pings]
+    assert got == [("rosh_call", 54)], (got, pings)
+    assert all(p["normal"] is False for p in pings)
+    assert RT.explain("rosh_call", 54) == "Roshan called, alive 5v4"
+    assert RT.decode(-1500, 300) is None and RT.decode(-8200 + 50 * 3 + 9, -8200) is None          # ordinary pings
+    table = dict((int(v), str(k)) for k, v in g.S(R).PING.items())
+    assert table == RT.KINDS
+    g = rosh_game(jit, knobs={"trace_ping": 0})
+    jit.reset()
+    g.desire(0, "roshan", 0.1)
+    assert jit.diag()["pings"] == []
+    # the 10 / 20 / 30 line: last hits and the farm-walk share, as pings, with trace off
+    g = jit.game(seed=15, light=True, no_selection=True, traits=hz.default_traits(), knobs={"trace_ping": 1, "calls": 0})
+    jit.reset()
+    while g.time < 700:
+        g.tick(2.0, real=False, think=False, bases=[0.3])
+    got = [RT.decode(p["x"], p["y"]) for p in jit.diag()["pings"]]
+    assert sum(1 for k in got if k and k[0] == "lh10") == 6 and sum(1 for k in got if k and k[0] == "farm_walk") == 6, got
+    assert not [c for c in jit.diag()["chat"] if " KL" in c]
+    for kind in RT.KINDS.values():
+        RT.explain(kind, 123)
+    clean(jit, "trace pings")
 
 
 def test_report_lines_are_valid_without_the_override(jit):
