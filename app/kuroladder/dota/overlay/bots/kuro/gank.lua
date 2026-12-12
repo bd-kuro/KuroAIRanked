@@ -274,7 +274,7 @@ function G.Desire(bot, base)
 	end
 	if S.RoshanState then
 		local okR, rs = pcall(S.RoshanState, bot)
-		if okR and type(rs) == "table" and rs.latch ~= nil then finish(r, "roshan") return nil end
+		if okR and type(rs) == "table" and (rs.latch ~= nil or (rs.call ~= nil and S.RoshanBusy and S.RoshanBusy(bot))) then finish(r, "roshan") return nil end
 	end
 	if S.Group then
 		local okG, gl = pcall(S.Group, bot)

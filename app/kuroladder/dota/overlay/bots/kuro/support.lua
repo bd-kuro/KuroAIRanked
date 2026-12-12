@@ -59,7 +59,7 @@ local function closing(bot)                    -- the team has something bigger 
 	end
 	if S.RoshanState then
 		local okR, rs = pcall(S.RoshanState, bot)
-		if okR and type(rs) == "table" and rs.latch ~= nil then return true end
+		if okR and type(rs) == "table" and (rs.latch ~= nil or (rs.call ~= nil and S.RoshanBusy and S.RoshanBusy(bot))) then return true end
 	end
 	if not S.Closing then return false end
 	local ok, lane = pcall(S.Closing, bot)

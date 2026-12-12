@@ -754,21 +754,57 @@ local function roshanDead()
 	local killed = GetRoshanKillTime()
 	return killed ~= nil and killed > 0 and DotaTime() - killed < 11 * 60 + 5
 end
+-- Where Roshan is now, as every player knows it: the pit he sits in by day and the one he sits in by night (7.41: by
+-- day the Dire-side pit, at night the Radiant-side one; FunLib J.GetCurrentRoshanLocation). Where the team last
+-- saw him being hit wins over that.
+local PIT_DAY, PIT_NIGHT = nil, nil
+local function pitLoc(r)
+	if r ~= nil and r.loc ~= nil and r.hitAt ~= nil and DotaTime() - r.hitAt < 30 then return r.loc end
+	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(2980, -2816, 1107), Vector(-2984, 2349, 1092) end
+	if DotaTime() % 600 < 300 then return PIT_DAY end
+	return PIT_NIGHT
+end
+local function isSupport(m)
+	local okP, pos = pcall(M.Position, m)
+	return okP and pos ~= nil and pos >= 4
+end
+-- seconds for a hero to walk there
+local function eta(m, loc)
+	local sp = 330
+	local okS, v = pcall(m.GetCurrentMovementSpeed, m)
+	if okS and type(v) == "number" and v > 100 then sp = v end
+	return GetUnitToLocationDistance(m, loc) / sp
+end
+-- Healthy enough to answer a call (a support needs more: Roshan hits whoever is in front, and a support is the one
+-- who dies to him).
+local function answers(m)
+	if m == nil or not m:IsAlive() then return false end
+	local hp = m:GetHealth() / math.max(1, m:GetMaxHealth())
+	return hp >= (isSupport(m) and knob("rosh_go_hp_sup", 0.55) or knob("rosh_go_hp", 0.45))
+end
+M.RoshanPit = function() return pitLoc(nil) end
 -- The team's Roshan state, looked at twice a second: { call = until when, latch = since when, loc }.
 function M.RoshanState(bot)
 	local r, t = roshRec(bot), DotaTime()
 	if t - r.checkAt < 0.5 and t >= r.checkAt then return r end
 	r.checkAt = t
 	if knob("roshan", 1) ~= 1 then r.call, r.latch = nil, nil return r end
+	-- who is hitting him: an ally counts for a few seconds after its last swing (attack targets flicker while a
+	-- hero casts, moves round him or is bashed, so a count at one instant missed most of the hitters)
+	r.hit = r.hit or {}
 	local hitting, unit = 0, nil
 	for i = 1, 5 do
 		local m = GetTeamMember(i)
 		if m ~= nil and m:IsAlive() then
 			local u = roshanOf(m)
-			if u ~= nil then hitting, unit = hitting + 1, u end
+			if u ~= nil then unit, r.hit[i] = u, t end
+			if r.hit[i] ~= nil and t - r.hit[i] <= knob("rosh_hit_mem", 3) then hitting = hitting + 1 end
+		else
+			r.hit[i] = nil
 		end
 	end
 	if unit ~= nil then r.loc, r.hitAt = unit:GetLocation(), t end
+	r.hitting = hitting
 	local function stop(why)
 		if r.latch ~= nil then note(bot, "KLR end " .. why .. " after " .. math.floor(t - r.latch) .. "s", M.PING.rosh_end, t - r.latch) end
 		local wasOn = r.latch ~= nil
@@ -787,9 +823,20 @@ function M.RoshanState(bot)
 		r.restAt = t + (r.lapsed >= 2 and knob("rosh_backoff", 150) or knob("rosh_rest", 20))
 		note(bot, "KLR call lapsed (" .. r.lapsed .. ")", M.PING.rosh_lapsed, r.lapsed)
 	end
-	if r.latch == nil and hitting >= knob("rosh_latch_n", 3) then
+	-- the latch: three hitting, or two hitting with two more healthy ones on their way to him (the call brought them)
+	local coming = 0
+	if r.latch == nil and hitting >= 2 and hitting < knob("rosh_latch_n", 3) then
+		local loc = r.loc or pitLoc(r)
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and (r.hit[i] == nil or t - r.hit[i] > knob("rosh_hit_mem", 3)) and answers(m)
+				and (r.call ~= nil or GetUnitToLocationDistance(m, loc) < knob("rosh_pit", 1300))
+				and eta(m, loc) <= knob("rosh_coming_s", 20) then coming = coming + 1 end
+		end
+	end
+	if r.latch == nil and (hitting >= knob("rosh_latch_n", 3) or (hitting >= knob("rosh_latch_two", 2) and coming >= knob("rosh_latch_coming", 2))) then
 		r.latch, r.lapsed = t, 0
-		note(bot, "KLR start " .. hitting .. " hitting, alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()),
+		note(bot, "KLR start " .. hitting .. " hitting" .. (coming > 0 and (" " .. coming .. " coming") or "") .. ", alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()),
 			M.PING.rosh_start, hitting * 100 + aliveCount(bot:GetTeam()) * 10 + aliveCount(GetOpposingTeam()))
 	end
 	if r.latch ~= nil and r.loc ~= nil then
@@ -813,6 +860,34 @@ function M.RoshanState(bot)
 	end
 	return r
 end
+-- This bot is on the team's Roshan right now: a latch, or a call it is healthy enough to answer. Our own loops
+-- (farm, stacks, ganks) and the other modes give way to it.
+function M.RoshanBusy(bot)
+	if knob("roshan", 1) ~= 1 or not bot:IsAlive() then return false end
+	local r = M.RoshanState(bot)
+	if r.latch ~= nil then return bot:GetHealth() > knob("rosh_tank_hp", 0.4) * bot:GetMaxHealth() end
+	if r.call ~= nil and knob("rosh_call_pull", 1) == 1 then return answers(bot) end
+	return false
+end
+-- Roshan is hitting this bot (someone on the team sees whom he is attacking)
+local function tankingOf(bot)
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then
+			local u = roshanOf(m)
+			if u ~= nil and u:GetAttackTarget() == bot then return true end
+		end
+	end
+	return false
+end
+-- Steps out of Roshan: the one he is hitting when low (a support sooner), anyone very low.
+function M.RoshanStepOut(bot)
+	if not bot:IsAlive() then return false end
+	local hp = bot:GetHealth() / math.max(1, bot:GetMaxHealth())
+	local sup = isSupport(bot)
+	if hp < (sup and knob("rosh_min_hp_sup", 0.3) or knob("rosh_min_hp", 0.2)) then return true end
+	return hp < (sup and knob("rosh_tank_hp_sup", 0.6) or knob("rosh_tank_hp", 0.4)) and tankingOf(bot)
+end
 
 local function roshan(bot, d, s)
 	local t = DotaTime()
@@ -820,16 +895,9 @@ local function roshan(bot, d, s)
 	local r = M.RoshanState(bot)
 	local hp = bot:GetHealth() / math.max(1, bot:GetMaxHealth())
 	if r.latch ~= nil then
-		-- he is being killed: stay. Only the one he is hitting backs off when low (someone else takes the hits).
-		local tanking = false
-		for i = 1, 5 do
-			local m = GetTeamMember(i)
-			if m ~= nil and m:IsAlive() then
-				local u = roshanOf(m)
-				if u ~= nil and u:GetAttackTarget() == bot then tanking = true break end
-			end
-		end
-		if hp < knob("rosh_tank_hp", 0.4) and (tanking or hp < knob("rosh_min_hp", 0.2)) then return d end
+		-- he is being killed: stay. Only the one he is hitting backs off when low (a support sooner: someone else
+		-- takes the hits), and anyone very low.
+		if M.RoshanStepOut(bot) then return math.min(d, knob("rosh_other", 0.3)) end
 		return math.max(d, knob("rosh_latch_want", 0.95))
 	end
 	-- when a team of this rank starts thinking about him at all
@@ -839,8 +907,8 @@ local function roshan(bot, d, s)
 	local want = math.max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78))
 	if r.call ~= nil then
 		-- called: everyone healthy goes, whatever they see from where they stand
-		if hp < knob("rosh_go_hp", 0.45) then return d end
-		return math.max(d, want)
+		if not answers(bot) then return d end
+		return math.max(d, want, knob("rosh_called_want", 0.86))
 	end
 	if r.restAt ~= nil and t < r.restAt then return d end
 	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
@@ -856,10 +924,18 @@ local function roshan(bot, d, s)
 	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 0)))) then return d end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
 	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
-	r.call = t + knob("rosh_call", 40)
+	-- the call lasts long enough for the team to get there: the third-nearest healthy ally's walk, plus a little
+	local pit, ts = pitLoc(r), {}
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if answers(m) then ts[#ts + 1] = eta(m, pit) end
+	end
+	table.sort(ts)
+	local third = ts[math.min(3, math.max(1, #ts))] or 0
+	r.call = t + math.max(knob("rosh_call", 40), math.min(knob("rosh_call_max", 75), third + knob("rosh_call_slack", 15)))
 	note(bot, "KLR call alive " .. mine .. "v" .. theirs .. (mis == "over" and " (misread)" or ""), M.PING.rosh_call, (mis == "over" and 100 or 0) + mine * 10 + theirs)
-	M.Call(bot, "roshan", nil)
-	return math.max(d, want)
+	M.Call(bot, "roshan", pit)
+	return math.max(d, want, knob("rosh_called_want", 0.86))
 end
 
 -- Objectives: with a clear numbers lead after the laning stage, a better team goes for a tower instead of drifting.
@@ -1067,6 +1143,15 @@ function M.Desire(kind, bot, d)
 				if okU and not any and not (okM0 and mis0 == "over") then d = math.max(d, knob("hg_leave_want", 0.85)) end
 			end
 		end
+		-- Roshan is hitting a bot that should not take his hits (a support under 60%, anyone low): it walks out and
+		-- someone else takes them
+		if d < knob("rosh_step_want", 0.7) and bot:IsAlive() and knob("roshan", 1) == 1 then
+			local okR, rs = pcall(M.RoshanState, bot)
+			if okR and type(rs) == "table" and rs.latch ~= nil then
+				local okO, out = pcall(M.RoshanStepOut, bot)
+				if okO and out then d = knob("rosh_step_want", 0.7) end
+			end
+		end
 		if d <= 0 or d >= 0.98 or knob("persona", 1) ~= 1 then return d end
 		local okM, mis = pcall(M.Misread, bot, s0)
 		if not okM then return d end
@@ -1092,6 +1177,12 @@ function M.Desire(kind, bot, d)
 			return d
 		end
 		local okC, lane = pcall(M.Closing, bot)
+		-- called: a bot healthy enough to answer leaves its farm, ward, roam, ganks and pushes to get there in time.
+		-- A close-out (two or more of theirs dead) still wins: a won fight is turned into buildings first.
+		if not (okC and lane ~= nil) and kind ~= "roshan" and okR and type(rs) == "table" and rs.call ~= nil and knob("rosh_call_pull", 1) == 1 then
+			local okB, busy = pcall(M.RoshanBusy, bot)
+			if okB and busy and d < 0.9 then return math.min(d, knob("rosh_call_other", 0.6)) end
+		end
 		local okM, member = true, true
 		if okC and lane ~= nil then okM, member = pcall(M.CloseMember, bot, lane) end
 		if okC and lane ~= nil and not (okM and member == false) and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then

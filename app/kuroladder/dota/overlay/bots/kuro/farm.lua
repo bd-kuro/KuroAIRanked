@@ -216,7 +216,7 @@ function F.Desire(bot, base)
 	end
 	if okS and S and S.RoshanState then             -- nor through a Roshan that is being killed
 		local okR, rs = pcall(S.RoshanState, bot)
-		if okR and type(rs) == "table" and rs.latch ~= nil then bot.kuroFarm = nil return nil end
+		if okR and type(rs) == "table" and (rs.latch ~= nil or (rs.call ~= nil and S.RoshanBusy and S.RoshanBusy(bot))) then bot.kuroFarm = nil return nil end
 	end
 	bot.kuroFarm = nil
 	if not (okS and S) then return nil end

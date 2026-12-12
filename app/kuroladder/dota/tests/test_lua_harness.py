@@ -1382,7 +1382,7 @@ def at_the_pit(g, pids, hitting=None):
 
 def test_roshan_rule(rt):
     """From about minute 27 at 4800 (31 at the bottom of the ladder, 26 at the top) with one more hero alive, nobody
-    near and Roshan up, a healthy bot calls Roshan and the whole team wants it (0.78 or more). No call with an enemy
+    near and Roshan up, a healthy bot calls Roshan and the whole team wants it (0.86). No call with an enemy
     hero close to the caller, while he is dead, while the team holds the Aegis, or from a caller under 55% health."""
     def setup(minute=29, mmr=4800, **ev):
         g = rosh_game(rt, mmr=mmr, minute=minute)
@@ -1390,7 +1390,7 @@ def test_roshan_rule(rt):
             g.event(name, **a)
         return g
     g = setup()
-    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.78)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.86)
     assert setup(foes_near=dict(pid=0, n=1, dist=900, seconds=30)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(roshan_kill=dict()).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(aegis=dict(pid=3)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
@@ -1415,14 +1415,16 @@ def test_roshan_rule(rt):
 
 def test_roshan_call_takes_the_team_and_levels_teams_take_him_too(rt):
     """One bot's call is the team's: the others go although an enemy stands near one of them and one is at half
-    health (each used to decide alone and drop out); only a badly hurt bot stays away. No push is called over it.
+    health (each used to decide alone and drop out); only a badly hurt bot, or a support under 55%, stays away. No push is called over it.
     With the teams level he is called just the same."""
     g = rosh_game(rt)
     assert g.desire(0, "roshan", 0.1) >= 0.78
     g.event("foes_near", pid=2, n=1, dist=900, seconds=30)
+    g.event("low_hp", pid=1, frac=0.5, seconds=30)
     g.event("low_hp", pid=3, frac=0.5, seconds=30)
     g.event("low_hp", pid=4, frac=0.3, seconds=30)
-    assert g.desire(1, "roshan", 0.1) >= 0.78 and g.desire(2, "roshan", 0.1) >= 0.78 and g.desire(3, "roshan", 0.1) >= 0.78
+    assert g.desire(1, "roshan", 0.1) >= 0.78 and g.desire(2, "roshan", 0.1) >= 0.78
+    assert g.desire(3, "roshan", 0.1) == pytest.approx(0.1)          # a support at half health does not (he hits it first)
     assert g.desire(4, "roshan", 0.1) == pytest.approx(0.1)
     for kind in PUSH.values():
         assert g.desire(1, kind, 0.3) <= 0.35, kind                  # one enemy is dead, but nobody calls a push now
@@ -1486,6 +1488,78 @@ def test_roshan_latch_keeps_the_team_on_him(rt):
     g = rt.game(seed=8, light=True, no_selection=True, skill=None, start_at=1700)
     assert g.desire(0, "roshan", 0.95) == 0.95 and g.desire(0, "roshan", 0.1) == 0.1
     clean(rt, "roshan latch")
+
+
+def test_roshan_call_brings_the_team_and_latches_at_two(rt):
+    """M1 (script 1.6): 10 calls, 9 lapsed; two heroes hit Roshan for 21-49 s and nobody else came. Now the call lasts
+    as long as the third-nearest healthy ally needs to walk there (40 to 75 s), every ally healthy enough to answer
+    leaves farm, wards, roaming, ganks and pushes for it (a support needs 55% health), a hitter counts for 3 s after
+    its last swing, and two hitters with two more healthy ones under 20 s away start the latch. A support Roshan is
+    hitting steps out under 60% health (a core under 40%) and walks away."""
+    # the team is spread over the map: the call waits for the walk
+    g = rosh_game(rt, dead=1)
+    for pid, (x, y) in zip((1, 2, 3, 4), ((5000, -5000), (6000, -4000), (-6000, -6000), (4000, 4000))):
+        g.event("place", pid=pid, x=x, y=y, seconds=600)
+    quiet(g, 0)
+    t0 = g.time
+    assert g.desire(0, "roshan", 0.1) >= 0.86
+    st = g.S(R).RoshanState(g.with_bot(0))
+    pit = g.S(R).RoshanPit()
+    etas = sorted(((g.bot(p)._loc.x - pit.x) ** 2 + (g.bot(p)._loc.y - pit.y) ** 2) ** 0.5 / 320 for p in range(5))
+    assert st.call - t0 >= min(75, etas[2] + 14) and st.call - t0 <= 75.5
+    # everyone healthy answers it over farm, wards, roaming and pushes; a support at half health and a core at 30% do not
+    g.event("low_hp", pid=4, frac=0.5, seconds=30)
+    g.event("low_hp", pid=2, frac=0.3, seconds=30)
+    assert g.bot(4).assignedRole == 5 and g.bot(1).assignedRole == 2
+    for pid in (1, 3):
+        assert g.desire(pid, "roshan", 0.1) >= 0.86, pid
+        for kind in ("farm", "ward", "roam", "push_mid", "push_top"):
+            assert g.desire(pid, kind, 0.85) <= 0.6, (pid, kind)
+    for pid in (2, 4):
+        assert g.desire(pid, "roshan", 0.1) == pytest.approx(0.1), pid
+        assert g.desire(pid, "farm", 0.7) > 0.6, pid
+    assert g.desire(1, "farm", 0.95) == pytest.approx(0.95)          # an urgent desire is left alone
+    # two hitting, two more on the way: latched. Two hitting with the rest far away: not yet.
+    def two(near):
+        g = rosh_game(rt, dead=0)
+        g.desire(0, "roshan", 0.1)                                   # the call
+        ro = g.W.roshan
+        for pid in (2, 3, 4):
+            off = 2500 if near else 12000
+            g.event("place", pid=pid, x=ro._loc.x + off * (1 if pid != 3 else -1) / 2, y=ro._loc.y - off / 2, seconds=600)
+        at_the_pit(g, (0, 1))
+        return g, g.S(R).RoshanState(g.with_bot(0))
+    g, st = two(True)
+    assert st.latch is not None and st.hitting == 2
+    g, st = two(False)
+    assert st.latch is None
+    # a hitter counts for a few seconds after its last swing: three over two half-seconds is three
+    g = rosh_game(rt, dead=0)
+    for pid in (3, 4):
+        g.event("place", pid=pid, x=-6500, y=-6000, seconds=600)
+    at_the_pit(g, (0, 1, 2), hitting=(2,))
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is None
+    g.bot(2)._attackTarget = False
+    g.bot(0)._attackTarget = g.W.roshan
+    g.bot(1)._attackTarget = g.W.roshan
+    g.W.time = g.W.time + 0.6
+    st = g.S(R).RoshanState(g.with_bot(0))
+    assert st.latch is not None and st.hitting == 3
+    # Roshan hits the support at 55%: it steps out and walks away; the core he hits at 55% stays
+    g = rosh_game(rt, dead=0)
+    at_the_pit(g, (0, 1, 4))
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is not None
+    g.event("low_hp", pid=4, frac=0.55, seconds=30)
+    g.event("low_hp", pid=0, frac=0.55, seconds=30)
+    for pid in (0, 1, 4):
+        g.bot(pid)._attackTarget = g.W.roshan
+    g.W.roshan._attackTarget = g.bot(4)
+    assert g.desire(4, "roshan", 0.5) <= 0.3 and g.desire(4, "retreat", 0.2) >= 0.7
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.95)
+    g.W.roshan._attackTarget = g.bot(0)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.95) and g.desire(0, "retreat", 0.2) < 0.7
+    assert g.desire(4, "roshan", 0.1) == pytest.approx(0.95)            # not hit any more: back on him
+    clean(rt, "roshan call and latch at two")
 
 
 def test_the_aegis_is_used(rt):
