@@ -196,7 +196,7 @@ local function loadFile(T, rel, bot)
 		recordError("load " .. rel, e, lastTrace, bot and { hero = bot._name } or nil)
 		return env, false
 	end
-	return env, true
+	return env, true, e                 -- e: what the file returned (its table X, for the files that return one)
 end
 
 local function findUp(f, name)
@@ -244,7 +244,7 @@ local KIND_MODE = nil
 
 -- cfg.light: instead of the real mode file, load only the lines our installer added to it (the hook), on top of a
 -- one-line GetDesire/Think. Used for the long fuzz run, where upstream's own code is not what is being tested.
-local function loadLight(T, rel, bot, head)
+local function loadLight(T, rel, bot, head, tail)
 	-- Our added lines keep their line numbers; `head` stands in for upstream's part of the file (on the first line
 	-- that is not ours). A changed line that opens a block ("if ... then") is closed on the spot.
 	local key = "lightchunk:" .. rel
@@ -276,6 +276,7 @@ local function loadLight(T, rel, bot, head)
 			end
 		end
 		out[headAt or 1] = head
+		if tail ~= nil then out[#out + 1] = tail end
 		local err
 		chunk, err = loadstring(table.concat(out, "\n"), "@" .. rel)
 		if chunk == nil then recordError("load(light) " .. rel, err, nil, nil) return nil end
@@ -286,12 +287,12 @@ local function loadLight(T, rel, bot, head)
 	T.game.W.current = bot
 	local okRun, e = xpcall(chunk, handler)
 	if not okRun then recordError("load(light) " .. rel, e, lastTrace, { hero = bot and bot._name }) return env, false end
-	return env, true
+	return env, true, e
 end
 
 local LIGHT_HEAD = {
 	["bots/mode_team_roam_generic.lua"] = "local X = {} local bot = GetBot() function X.GetLastHitCreep() return nil end function GetDesire() return 0 end function Think() end",
-	["bots/ability_item_usage_generic.lua"] = "local X = {} function AbilityUsageThink() end function ItemUsageThink() end function AbilityLevelUpThink() end",
+	["bots/ability_item_usage_generic.lua"] = "local X = { ConsiderItemDesire = { item_tpscroll = function() return 0 end }, GetPushTPLocation = function() return nil end } function AbilityUsageThink() end function ItemUsageThink() end function AbilityLevelUpThink() end",
 	["bots/mode_farm_generic.lua"] = "local bot = GetBot() local bEarlyGame, nDeaths = false, 0 function GetDesire() return 0 end function Think() end",
 }
 local LIGHT_DEFAULT = "local bot = GetBot() function GetDesire() return 0 end function Think() end"
@@ -330,10 +331,18 @@ local function loadBot(T, bot, cfg)
 	end
 	do
 		local rel = "bots/ability_item_usage_generic.lua"
-		local env, ok
-		if cfg.light then env, ok = loadLight(T, rel, bot, LIGHT_HEAD[rel])
-		elseif not cfg.no_ability then env, ok = loadFile(T, rel, bot) end
+		local env, ok, X
+		if cfg.light then env, ok, X = loadLight(T, rel, bot, LIGHT_HEAD[rel], "return X")
+		elseif not cfg.no_ability then env, ok, X = loadFile(T, rel, bot) end
 		B.env.ability, B.loaded.ability = env, ok
+		-- the Town Portal Scroll rule with our closing-out teleport in front of it
+		if type(X) == "table" and type(X.ConsiderItemDesire) == "table" and type(X.ConsiderItemDesire.item_tpscroll) == "function" then
+			B.tp = X.ConsiderItemDesire.item_tpscroll
+			B.probe.tp = probeBase(B.tp, {}, "kuroTP")
+			if B.probe.tp == nil then violation("hook not found on the Town Portal Scroll rule in " .. rel, "X.ConsiderItemDesire.item_tpscroll is not wrapped", { hero = bot._name }) end
+		elseif ok then
+			violation("no Town Portal Scroll rule after loading " .. rel, "X.ConsiderItemDesire.item_tpscroll is missing", { hero = bot._name })
+		end
 		if env ~= nil then
 			local a, i = rawget(env, "AbilityUsageThink"), rawget(env, "ItemUsageThink")
 			if type(a) == "function" then B.probe.ability = probeBase(a, {}, "kuroAbility") end
@@ -342,6 +351,9 @@ local function loadBot(T, bot, cfg)
 				violation("hook not found in " .. rel, "AbilityUsageThink / ItemUsageThink are not wrapped by the installer's hook", { hero = bot._name })
 			end
 		end
+	end
+	if not cfg.light and not cfg.no_purchase then
+		B.env.purchase, B.loaded.purchase = loadFile(T, "bots/item_purchase_generic.lua", bot)
 	end
 	return B
 end
@@ -452,6 +464,8 @@ function H.newGame(cfg)
 		if okS then T.S = S else recordError("require bots/kuro/skill", S, nil, nil) end
 		local okF, F = pcall(T.env.require, "bots/kuro/farm")
 		if okF then T.F = F else recordError("require bots/kuro/farm", F, nil, nil) end
+		local okB, Bd = pcall(T.env.require, "bots/kuro/builds")
+		if okB then T.B = Bd else recordError("require bots/kuro/builds", Bd, nil, nil) end
 		for _, pid in ipairs(W.players[T.team]) do
 			local bot = W.byPid[pid]
 			if not bot._human then
@@ -559,6 +573,27 @@ function Game:event(name, a)
 			h._loc = Mock.alongTeam(a.team, a.lane, amt - 0.02) + Mock.Vector(h._pid * 30, 0, 0)
 			h._pinUntil = W.time + (a.seconds or 30)
 		end
+	elseif name == "level" then                       -- a hero's level, held there (a.level = nil: back to the clock's)
+		local h = W.byPid[a.pid]
+		if h then h._levelFix = a.level or false if a.level then h._level = a.level end end
+	elseif name == "root" then
+		local h = W.byPid[a.pid]
+		if h then h._rooted = a.on ~= false end
+	elseif name == "modifier" then
+		local h = W.byPid[a.pid]
+		if h then
+			if not h._mods then h._mods = {} end
+			h._mods[a.name] = a.on ~= false
+		end
+	elseif name == "hit" then                         -- an enemy hero has just damaged it
+		local h = W.byPid[a.pid]
+		if h then h._hitByHero = W.time end
+	elseif name == "place" then                       -- stands at (x, y) for a.seconds
+		local h = W.byPid[a.pid]
+		if h then
+			h._loc = Mock.Vector(a.x, a.y, 128)
+			h._pinUntil = W.time + (a.seconds or 30)
+		end
 	elseif name == "channel" then
 		local h = W.byPid[a.pid]
 		if h then h._channeling = a.on ~= false end
@@ -640,8 +675,12 @@ H.SYNTH = SYNTH
 local TRAIT_NAMES = { "aggr", "greed", "aware", "team" }
 local DIRECT_KINDS = { "farm", "push_mid", "fight", "retreat", "roshan", "ward", "roam", "no_such_kind" }
 local F_BASES = { 0, 0.4, 0.95 }
-function Game:modules(T, B)
+local ALLOW_KINDS = { "tp", "obs", "sentry", "dust", "no_such_thing" }
+-- lean (the fuzz): the entry points that take a list of inputs are asked one input per frame, in rotation, instead
+-- of all of them every frame
+function Game:modules(T, B, lean)
 	local S, F, bot, W = T.S, T.F, B.unit, self.W
+	local turn = floor(W.time / 30) + bot._pid
 	local game = self
 	local function bad(key, detail) violation(key, tostring(detail), ctx(game, bot)) end
 	if S ~= nil then
@@ -697,8 +736,22 @@ function Game:modules(T, B)
 		if okLe and not (le == nil or isNum(le)) then bad("S.LaneEnd is neither nil nor a number", le) end
 		local okLa, la = self:call("S.Lapse", bot, S.Lapse, bot)
 		if okLa and type(la) ~= "boolean" then bad("S.Lapse is not a boolean", la) end
+		-- asked directly for every second bot only: it answers once a minute, and the others are asked through the
+		-- Town Portal Scroll hook (botTick)
+		if type(S.CloseTP) == "function" and (bot._pid % 2 == 1 or B.tp == nil) then
+			local okTp, loc = self:call("S.CloseTP", bot, S.CloseTP, bot, nil)
+			if okTp and not (loc == nil or (type(loc) == "table" and isNum(loc.x) and isNum(loc.y))) then bad("S.CloseTP is neither nil nor a location", loc) end
+			if okTp and loc ~= nil then Diag.calls["S.CloseTP gave a location"] = (Diag.calls["S.CloseTP gave a location"] or 0) + 1 end
+		end
+		if type(S.HoldOffHighGround) == "function" and okS and isNum(s) then
+			for lane = (lean and 1 + turn % 3 or 1), (lean and 1 + turn % 3 or 3) do
+				local okH, hold = self:call("S.HoldOffHighGround", bot, S.HoldOffHighGround, bot, lane, s)
+				if okH and type(hold) ~= "boolean" then bad("S.HoldOffHighGround is not a boolean", hold) end
+				if okH and hold == true then Diag.calls["S.HoldOffHighGround said hold"] = (Diag.calls["S.HoldOffHighGround said hold"] or 0) + 1 end
+			end
+		end
 		-- S.Desire with things a hook could hand it
-		for i = 1, #DIRECT_KINDS do
+		for i = (lean and 1 + turn % #DIRECT_KINDS or 1), (lean and 1 + turn % #DIRECT_KINDS or #DIRECT_KINDS) do
 			local okD, d = self:call("S.Desire(direct)", bot, S.Desire, DIRECT_KINDS[i], bot, 0.5)
 			if okD and not (isNum(d) and d >= 0 and d <= 1.2) then bad("S.Desire('" .. DIRECT_KINDS[i] .. "', bot, 0.5) is not a number in [0,1.2]", d) end
 		end
@@ -706,7 +759,7 @@ function Game:modules(T, B)
 		if okN and dnil ~= nil then bad("S.Desire with a nil base did not hand the nil back", dnil) end
 	end
 	if F ~= nil then
-		for i = 1, #F_BASES do
+		for i = (lean and 1 + turn % #F_BASES or 1), (lean and 1 + turn % #F_BASES or #F_BASES) do
 			local okD, d = self:call("F.Desire", bot, F.Desire, bot, F_BASES[i])
 			if okD and not (d == nil or (isNum(d) and d >= 0 and d <= 1.2)) then bad("F.Desire is neither nil nor a number in [0,1.2]", d) end
 			local okA, act = self:call("F.Active", bot, F.Active, bot)
@@ -720,6 +773,13 @@ function Game:modules(T, B)
 			end
 		end
 	end
+	if T.B ~= nil and type(T.B.Allow) == "function" then
+		for i = (lean and 1 + turn % #ALLOW_KINDS or 1), (lean and 1 + turn % #ALLOW_KINDS or #ALLOW_KINDS) do
+			local okA, v = self:call("B.Allow", bot, T.B.Allow, bot, ALLOW_KINDS[i])
+			if okA and type(v) ~= "boolean" then bad("B.Allow is not a boolean", v) end
+			if okA and v == false then Diag.calls["B.Allow said no"] = (Diag.calls["B.Allow said no"] or 0) + 1 end
+		end
+	end
 	if T.J ~= nil and type(T.J.IsInLaningPhase) == "function" then
 		local ok, v = self:call("J.IsInLaningPhase", bot, T.J.IsInLaningPhase)
 		if ok and type(v) ~= "boolean" then bad("J.IsInLaningPhase is not a boolean", v) end
@@ -731,7 +791,7 @@ end
 function Game:botTick(T, B, o)
 	local bot = B.unit
 	local best, bestKind = -1, nil
-	if o.modules then self:modules(T, B) end
+	if o.modules then self:modules(T, B, o.lean) end
 	for _, kind in ipairs(H.KINDS) do
 		if o.real then
 			local v = self:desire(B, kind, nil)
@@ -775,6 +835,27 @@ function Game:botTick(T, B, o)
 		local f = rawget(B.env.laning, "Think")
 		if type(f) == "function" then self:call("Think[laning]", bot, f) end
 	end
+	if B.tp ~= nil and B.probe.tp ~= nil then
+		local scroll = bot._items and bot._items[15]
+		if o.real and o.think and bot._alive then
+			local ok, d = self:call("tpscroll rule(real)", bot, B.tp, scroll)
+			if ok and not (isNum(d) and d >= 0 and d <= 1.2) then violation("the Town Portal Scroll rule's desire is not a number in [0,1.2] [real base]", tostring(d), ctx(self, bot)) end
+		end
+		B.probe.tp.set = { v = 0 }
+		local ok, d, loc = self:call("tpscroll rule(hook only)", bot, B.tp, scroll)
+		B.probe.tp.set = nil
+		if ok then
+			if not (isNum(d) and d >= 0 and d <= 1.2) then violation("the Town Portal Scroll hook's desire is not a number in [0,1.2]", tostring(d), ctx(self, bot)) end
+			if isNum(d) and d > 0 then
+				Diag.calls["tpscroll hook teleports"] = (Diag.calls["tpscroll hook teleports"] or 0) + 1
+				if not (type(loc) == "table" and isNum(loc.x) and isNum(loc.y)) then violation("the Town Portal Scroll hook wants to teleport but gives no location", tostring(loc), ctx(self, bot)) end
+			end
+		end
+	end
+	if o.real and o.think and B.env.purchase ~= nil and bot._alive then
+		local f = rawget(B.env.purchase, "ItemPurchaseThink")
+		if type(f) == "function" then self:call("ItemPurchaseThink(real)", bot, f) end
+	end
 	if B.env.ability ~= nil then
 		for _, pair in ipairs({ { "AbilityUsageThink", "ability" }, { "ItemUsageThink", "item" } }) do
 			local f = rawget(B.env.ability, pair[1])
@@ -810,6 +891,7 @@ function Game:tick(dt, o)
 		end
 	end
 	if self.onTick then self:onTick() end
+	if o.quiet then return end                  -- the world moves on, no script is called
 	for _, T in ipairs(self.teams) do
 		local tt = T.teamDesires and rawget(T.teamDesires, "TeamThink")
 		if type(tt) == "function" then self:call("TeamThink", nil, tt) end
@@ -827,7 +909,8 @@ end
 --   lineup  what the app writes for a ladder game: skill by hero and team, four traits per hero, learned corrections
 --   knobs   the same plus every knob moved around its default and every switch flipped (test games do this)
 --   broken  a lineup file that is wrong: missing or mistyped entries, values far out of range
-local FLAGS = { persona = true, calls = true, closing = true, roshan = true, objectives = true, split = true, trace = true, step = true }
+local FLAGS = { persona = true, calls = true, closing = true, roshan = true, objectives = true, split = true, trace = true, step = true,
+	close_tp = true, highground = true, builds = true }
 local function copy(t)
 	local o = {}
 	for k, v in pairs(t) do o[k] = type(v) == "table" and copy(v) or v end
@@ -889,7 +972,7 @@ function H.fuzzLineup(base, knobs, heroes, g, rng)
 	return c, kind
 end
 
--- Random events on a coarse clock (one tick every o.dt simulated seconds, 90 by default). One call plays `games`
+-- Random events on a coarse clock (one tick every o.dt simulated seconds, 120 by default). One call plays `games`
 -- games of 60 simulated minutes.
 function H.fuzz(o)
 	local rng = Mock.newRng(o.seed or 12345)
@@ -908,9 +991,13 @@ function H.fuzz(o)
 			humans = (g % 7 == 0) and { [floor(rng() * 5)] = true } or nil })
 		local W = game.W
 		W.time = 0
-		local dt = o.dt or 90
-		local opts = { real = not o.light, think = not o.light, modules = true }
+		local dt = o.dt or 120
+		local opts = { real = not o.light, think = not o.light, modules = true, lean = o.light }
 		while W.time < 3600 do
+			-- the clock moves first and the events land on the new frame, so the scripts see heroes that have just
+			-- died (with a coarse clock every respawn timer would otherwise have run out before they look)
+			Mock.setWorld(W)
+			Mock.step(W, dt)
 			local nEv = floor(rng() * (2 + dt / 30))
 			for _ = 1, nEv do
 				local r = rng()
@@ -928,12 +1015,15 @@ function H.fuzz(o)
 				elseif r < 0.88 then game:event("gather", { team = pick({ K.TEAM_RADIANT, K.TEAM_DIRE }), lane = 1 + floor(rng() * 3), seconds = 120 })
 				elseif r < 0.91 then game:event("channel", { pid = pid, on = rng() < 0.5 })
 				elseif r < 0.94 then game:event("castable", { on = rng() < 0.7 })
-				elseif r < 0.97 then game:event("kills", { pid = pid, n = floor(rng() * 12) })
+				elseif r < 0.955 then game:event("kills", { pid = pid, n = floor(rng() * 12) })
+				elseif r < 0.96 then game:event("root", { pid = pid, on = rng() < 0.5 })
+				elseif r < 0.965 then game:event("modifier", { pid = pid, name = "modifier_teleporting", on = rng() < 0.5 })
+				elseif r < 0.97 then game:event("level", { pid = pid, level = rng() < 0.7 and (1 + floor(rng() * 30)) or nil })
 				else game:event("camp_empty", { idx = 1 + floor(rng() * 18) }) end
 			end
 			-- every hook on two base desires chosen afresh each tick (one low or middling, one urgent now and then)
 			opts.set = { floor(rng() * 90) / 100, rng() < 0.3 and (0.9 + floor(rng() * 11) / 100) or floor(rng() * 60) / 100 }
-			game:tick(dt, opts)
+			game:tick(0, opts)
 			stats.ticks = stats.ticks + 1
 		end
 		stats.games = stats.games + 1
