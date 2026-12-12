@@ -254,7 +254,7 @@ end
 -- it is doing and takes the lane together: towers, barracks, the Ancient. This is not a style choice and no bot
 -- talks itself out of it: three more alive at any time after the lanes, two more from the mid game, and from
 -- minute 28 (when respawns are long) even one more for a team that is already ahead. Returns the lane, or nil.
-local closeAt, closeLane, closeHeld = {}, {}, {}
+local closeAt, closeLane, closeHeld, closeStart = {}, {}, {}, {}
 -- How long the other team's dead stay dead. Nobody is told a respawn timer, so it is worked out the way a player
 -- does it: who died when, and roughly how long a hero of that level is gone. A hero about to come back does not
 -- count as missing (a "5v3" that is a 5v5 in ten seconds is not a chance to take a base).
@@ -355,7 +355,7 @@ local function teamTravel(bot, loc)
 	table.sort(ds)
 	local d = ds[math.min(3, #ds)] or 99999
 	local secs = d / knob("hg_speed", 330)
-	if d > knob("close_tp_min", 4500) then secs = math.min(secs, knob("hg_tp_time", 8)) end     -- they teleport (CloseTP)
+	if d > knob("close_tp_min", 4500) then secs = math.min(secs, knob("hg_tp_time", 999)) end   -- (8 = assume the team teleports, with close_tp_team 1)
 	return secs
 end
 local function finishing(bot)
@@ -470,7 +470,22 @@ function M.Closing(bot)
 		elseif lead >= 1 and minute >= knob("close_one_from", 28) and (M.Ahead(bot) or M.TeamHasAegis(bot)) then go = true
 		elseif theirs == 0 and gone >= 4 then go = true end
 	end
-	if not go then closeLane[team], closeHeld[team] = nil, nil return nil end
+	-- Real teams do not drop the push the moment the head count evens out: the first building falls 26 to 51 seconds
+	-- after the last death, later than the edge lasts. A close-out under way is held until the team is outnumbered
+	-- or the usual time for it has passed since the last of them died (the real 75th percentile, by minute band).
+	if not go and closeLane[team] ~= nil and knob("close_hold", 1) == 1 and mine >= theirs and mine >= 3 then
+		local last = -1e9
+		for _, pid in pairs(GetTeamPlayers(GetOpposingTeam())) do
+			if diedAt[pid] ~= nil and diedAt[pid] > last then last = diedAt[pid] end
+		end
+		local hold = minute < 20 and knob("close_hold_10", 105) or minute < 30 and knob("close_hold_20", 65) or minute < 40 and knob("close_hold_30", 50) or knob("close_hold_40", 60)
+		if t - last < hold then go = true end
+	end
+	if not go then closeLane[team], closeHeld[team], closeStart[team] = nil, nil, nil return nil end
+	if closeStart[team] == nil then
+		-- a new close-out: how many of the far ones teleport to it (one in half of them, a second in one of ten)
+		closeStart[team] = { at = t, tp = (RandomFloat(0, 1) < knob("close_tp_one", 0.5) and 1 or 0) + (RandomFloat(0, 1) < knob("close_tp_two", 0.1) and 1 or 0), used = 0 }
+	end
 	local okS, sk = pcall(M.Skill, bot)
 	sk = (okS and type(sk) == "number") and sk or 0.5
 	local hg = knob("highground", 1) == 1
@@ -501,6 +516,25 @@ function M.Closing(bot)
 	return cl
 end
 
+-- Who answers a close-out. From minute 20 the whole team. Before that a tower is taken by whoever is near it:
+-- at most three, those within reach of it (real towers at 10-20 fall with 4 or more attackers near one time in
+-- eight). A wipe or four of them dead is everyone's at any minute.
+function M.CloseMember(bot, lane)
+	local t = DotaTime() / 60
+	if t >= knob("close_team_from", 20) or knob("close_few", 1) ~= 1 then return true end
+	if aliveCount(GetOpposingTeam()) <= 1 then return true end
+	local tw = outerTower(lane)
+	local loc = tw ~= nil and tw:GetLocation() or GetLaneFrontLocation(bot:GetTeam(), lane, 0)
+	local mine = GetUnitToLocationDistance(bot, loc)
+	if mine > knob("close_near", 3500) then return false end
+	local nearer = 0
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m ~= bot and m:IsAlive() and GetUnitToLocationDistance(m, loc) < mine then nearer = nearer + 1 end
+	end
+	return nearer < knob("close_few_n", 3)
+end
+
 -- Getting there: a team that wins a fight at its own base does not walk the length of the map while the dead
 -- respawn. It teleports to its building nearest the lane front (Open Hyper AI's own rule only does so from far off
 -- the lane). Returns where to teleport, or nil. Once a minute per bot at most.
@@ -525,6 +559,15 @@ function M.CloseTP(bot, pick)
 	if loc == nil then loc = front end
 	-- not worth it unless it lands a good deal nearer the front than the bot already is
 	if GetUnitToLocationDistance(bot, loc) < knob("close_tp_gain", 3000) then return nil end
+	-- Not a team move: real winners teleport 0.4 to 0.6 heroes per won fight, two or more one time in ten. Each
+	-- close-out has its number (see M.Closing); the first far bots to ask get them. close_tp_team = 1: everyone, as before.
+	if knob("close_tp_team", 0) ~= 1 then
+		local cs = closeStart[bot:GetTeam()]
+		if cs == nil or cs.used >= cs.tp then return nil end
+		local okM, member = pcall(M.CloseMember, bot, lane)
+		if okM and member == false then return nil end
+		cs.used = cs.used + 1
+	end
 	bot.kuroCloseTP = t
 	return loc
 end
@@ -865,7 +908,9 @@ function M.Desire(kind, bot, d)
 			return d
 		end
 		local okC, lane = pcall(M.Closing, bot)
-		if okC and lane ~= nil and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
+		local okM, member = true, true
+		if okC and lane ~= nil then okM, member = pcall(M.CloseMember, bot, lane) end
+		if okC and lane ~= nil and not (okM and member == false) and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
 			if PUSH_LANE[kind] == lane then
 				M.Call(bot, "they are down " .. (5 - aliveCount(GetOpposingTeam())) .. ", all " .. LANE_WORD[kind] .. " and end", GetLaneFrontLocation(bot:GetTeam(), lane, 0))
 				return math.max(d, knob("close_want", 0.93))

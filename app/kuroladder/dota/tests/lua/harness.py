@@ -524,7 +524,9 @@ def worker(kind, out_path, games=200, real_dt=10, real_fuzz=0, fuzz_dt=120):
     res["compile_errors"] = rt.compile_all()
     res["timings"]["compile"] = round(time.time() - t0, 2)
     t0 = time.time()
-    g = rt.game(seed=7, traits=default_traits(), start_at=-60)        # from the horn at -1:00 to 60:00
+    # (close_tp_team: every far bot may teleport to a close-out, so that the hook is reached in every run; the default,
+    # one or two bots per close-out, has its own test)
+    g = rt.game(seed=7, traits=default_traits(), start_at=-60, knobs={"close_tp_team": 1})        # from the horn at -1:00 to 60:00
     scripted_timeline(g)
     ticks = 0
     while g.time < 3600:

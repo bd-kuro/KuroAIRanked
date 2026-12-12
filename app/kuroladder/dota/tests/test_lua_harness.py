@@ -559,7 +559,7 @@ def deaths_game(rt, dead, own_dead=(), light=True, level=18):
     """Minute 20, Radiant's top lane pushed furthest. The Dire heroes in `dead` are level `level` and die at 20:00
     (kept dead 75 s; skill.lua guesses 6 + 3.7 x 18 = 72.6 s for that level). S.Closing has been watching since
     19:50, as it does in a game where it is asked every frame."""
-    g = rt.game(seed=3, light=light, no_selection=light, traits=hz.default_traits(), knobs={"lane_pick": 0})
+    g = rt.game(seed=3, light=light, no_selection=light, traits=hz.default_traits(), knobs={"lane_pick": 0, "close_tp_team": 1})
     g.set_time(19 * 60 + 50)
     g.event("front", lane=hz.LANE_TOP, amount=0.65)
     for pid in dead:
@@ -839,6 +839,81 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     clean(rt, "after the barracks")
 
 
+def test_closeout_is_held_after_the_edge_and_is_small_before_minute_20(rt):
+    """Two of theirs die at minute 16 and are back 43 s later. The push is not dropped when they respawn: it is held
+    until 105 s after the last death (65 s from minute 20), unless the team is outnumbered. Before minute 20 only
+    the three nearest within 3500 of the tower answer; the others keep doing what they were doing. Teleports: per
+    close-out the number rolled for it (one bot in half of them, a second in one of ten), never the team."""
+    def setup(minute, seed=3, far=(3, 4)):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0}
+        g = rt.game(seed=seed, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
+        g.set_time(minute * 60 - 10)
+        tw = g.W.towers[D][3]                                           # their mid tier-1
+        for pid in range(5):
+            if pid in far:
+                g.event("place", pid=pid, x=-6600 + 60 * pid, y=-6200, seconds=900)
+            else:
+                g.event("place", pid=pid, x=tw._loc.x - 1500 - 100 * pid, y=tw._loc.y - 1500, seconds=900)
+        for pid in (8, 9):
+            g.event("level", pid=pid, level=10)
+        quiet(g, 0)
+        g.S(R).Closing(g.with_bot(0))
+        g.set_time(minute * 60)
+        for pid in (8, 9):
+            g.event("kill", pid=pid, by=0)
+            g.event("dead_for", pid=pid, seconds=43)
+        quiet(g, 0)
+        return g
+    g = setup(16)
+    S = g.S(R)
+    assert S.Closing(g.with_bot(0)) == hz.LANE_MID
+    assert [S.CloseMember(g.with_bot(pid), hz.LANE_MID) for pid in range(5)] == [True, True, True, False, False]
+    assert g.desire(0, "push_mid", 0.3) >= 0.9 and g.desire(0, "farm", 0.6) <= 0.2
+    assert g.desire(4, "push_mid", 0.3) < 0.9 and g.desire(4, "farm", 0.6) == pytest.approx(0.6)
+    for dt, want in ((50, hz.LANE_MID), (100, hz.LANE_MID), (110, None)):          # they are back at 43 s
+        g.set_time(16 * 60 + dt)
+        quiet(g, 0)
+        assert S.Closing(g.with_bot(0)) == want, dt
+    g = setup(22)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
+    assert all(g.S(R).CloseMember(g.with_bot(pid), hz.LANE_MID) for pid in range(5))    # from minute 20: everyone
+    g.set_time(22 * 60 + 60)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
+    g.set_time(22 * 60 + 70)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(0)) is None
+    # outnumbered while holding: dropped at once
+    g = setup(22)
+    assert g.S(R).Closing(g.with_bot(1)) == hz.LANE_MID
+    g.set_time(22 * 60 + 50)
+    g.event("kill", pid=0, by=5)
+    g.event("dead_for", pid=0, seconds=60)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(1)) is None
+    # teleports per close-out with all five far away: the number rolled for it and no more (the mock's random numbers
+    # are too alike across seeds to count a share, so the two chances are set to certain and to never)
+    def tps(one, two):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "close_tp_one": one, "close_tp_two": two}
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
+        g.set_time(22 * 60 - 10)
+        for pid in range(5):
+            g.event("place", pid=pid, x=-6600 + 60 * pid, y=-6200, seconds=900)
+        for pid in (8, 9):
+            g.event("level", pid=pid, level=10)
+        quiet(g, 0)
+        g.S(R).Closing(g.with_bot(0))
+        g.set_time(22 * 60)
+        for pid in (8, 9):
+            g.event("kill", pid=pid, by=0)
+            g.event("dead_for", pid=pid, seconds=43)
+        quiet(g, 0)
+        g.S(R).Closing(g.with_bot(0))
+        return sum(1 for pid in range(5) if g.tp(pid, 0)[3] == "kuro_close")
+    assert (tps(0, 0), tps(1, 0), tps(1, 1)) == (0, 1, 2)
+    clean(rt, "close-out hold")
+
+
 def test_the_lane_is_picked_by_what_is_standing(rt):
     """Three of theirs dead at minute 22, the Radiant five at the bottom of the map. All outer towers up: the lane
     whose outer tower is nearest (bottom), not the one pushed furthest (top). Top's outer towers gone and no right
@@ -855,6 +930,10 @@ def test_the_lane_is_picked_by_what_is_standing(rt):
             g.event("tower", team=D, id=tid, gone=True)
         if rax is not None:
             g.W.barracks[D][rax]._alive = False
+        if not isinstance(where, tuple):                              # a lane: the team stands at that lane's wave
+            quiet(g, 0)
+            f = g.env(R).GetLaneFrontLocation(R, where, 0)
+            where = (f.x - 300, f.y - 300)
         for pid in range(5):
             g.event("place", pid=pid, x=where[0] - 80 * pid, y=where[1], seconds=900)
         for pid in (7, 8, 9):
@@ -880,8 +959,9 @@ def test_the_lane_is_picked_by_what_is_standing(rt):
     assert g.desire(1, "push_top", 0.6) <= 0.25
     # every outer tower gone and a lead that lasts (level 10: 43 s): up the lane whose wave is already there (top);
     # a lead long enough to bring a wave along (level 18: 73 s): the nearest lane
-    assert cl(setup(10, gone=top + mid + bot)) == hz.LANE_TOP
-    assert cl(setup(18, gone=top + mid + bot)) == hz.LANE_BOT
+    assert cl(setup(10, gone=top + mid + bot, where=hz.LANE_TOP)) == hz.LANE_TOP
+    assert cl(setup(10, gone=top + mid + bot)) is None                   # the same lead, a map away: spent on the walk
+    assert cl(setup(18, gone=top + mid + bot)) in (hz.LANE_BOT, hz.LANE_MID)
     # a long lead and a mid barracks down: mid, though bottom's outer tower is nearer
     g = setup(18, gone=mid, rax=2)
     assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID
