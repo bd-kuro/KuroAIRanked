@@ -2183,6 +2183,43 @@ def test_pickoff_two_or_three_collapse_on_a_hero_seen_alone(rt):
     clean(rt, "pick-off", ours_only=True)
 
 
+def test_pickoffs_are_team_plans(rt):
+    """With plans on a pick-off is the team's plan while it runs (KLP gank): it is made only when no other plan is on,
+    its members are the plan's followers, and it ends with the gank. A low-rank team still answers most pick-off
+    calls (plan_join_gank_lo 0.75: the coherence floor)."""
+    g = gank_game(rt, 4500, knobs={"trace": 1})
+    for pid in range(5):
+        g.desire(pid, "roam", 0.1)
+    r, gk = gank_of(g)
+    pl = g.S(R).PlanOf(g.with_bot(0))
+    assert gk is not None and pl is not None and pl.goal == "gank"
+    assert any("KLP gank" in c for c in rt.diag()["chat"])
+    for pid in members(gk):
+        assert g.S(R).PlanMember(g.with_bot(pid))
+    g.event("kill", pid=5, by=members(gk)[0])
+    quiet(g, 1)
+    g.desire(members(gk)[0], "roam", 0.1)
+    assert g.S(R).PlanOf(g.with_bot(0)) is None
+    # another plan on: no pick-off
+    g = gank_game(rt, 4500)
+    g.S(R).PlanMake(g.with_bot(0), "push", hz.LANE_MID, 60, "test")
+    for pid in range(5):
+        g.desire(pid, "roam", 0.1)
+    assert gank_of(g)[1] is None
+    # how often a call gets its two, at the bottom, over 40 tries with three in reach
+    def got(mmr):
+        n = 0
+        for sd in range(40):
+            h = gank_game(rt, mmr, seed=sd + 1, team=0.5)
+            for pid in range(5):
+                h.desire(pid, "roam", 0.1)
+            n += 1 if gank_of(h)[1] is not None else 0
+        return n
+    lo = got(600)
+    assert lo >= 24, lo
+    clean(rt, "pick-off plans", ours_only=True)
+
+
 def test_pickoff_is_not_called_when_it_should_not_be(rt):
     """Not alone, under its tower, before the lanes end, a team that is closing out, no skill table, ganks=0, only
     one bot in reach, or a caller in an "under" misread: no gank, and the roam mode's own answer stands."""

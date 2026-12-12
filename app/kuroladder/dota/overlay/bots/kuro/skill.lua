@@ -978,7 +978,7 @@ end
 -- low-rank followers sometimes drift off. What each plan makes a bot do is the same as the rule it replaced (the
 -- Roshan call and latch, the team-lane push, the group). plans 0 = those rules as they were, every bot answering.
 local plans, planNo = {}, 0
-local GOAL_CODE = { roshan = 1, push = 2, tempo = 3, siege = 4 }
+local GOAL_CODE = { roshan = 1, push = 2, tempo = 3, siege = 4, gank = 5, smoke = 6 }
 local function persona(bot)
 	if knob("persona", 1) ~= 1 then return nil end
 	local ok, p = pcall(M.Persona, bot)
@@ -1013,19 +1013,28 @@ function M.PlanOf(bot)
 	if p.expires ~= nil and DotaTime() > p.expires then plans[bot:GetTeam()] = nil return nil end
 	return p
 end
-local function planMake(bot, goal, lane, secs, why)
+local function planNote(bot, p)
+	note(bot, "KLP " .. p.goal .. (p.lane and (" " .. (LANE_NAME[p.lane] or "?")) or "") .. ": " .. (p.why or ""), M.PING.plan, GOAL_CODE[p.goal] * 10 + (p.lane or 0))
+end
+local function planMake(bot, goal, lane, secs, why, silent)
 	planNo = planNo + 1
 	local p = { id = planNo, goal = goal, lane = lane, made = DotaTime(), expires = secs and (DotaTime() + secs) or nil, members = {}, why = why }
 	plans[bot:GetTeam()] = p
-	note(bot, "KLP " .. goal .. (lane and (" " .. (LANE_NAME[lane] or "?")) or "") .. ": " .. (why or ""), M.PING.plan, GOAL_CODE[goal] * 10 + (lane or 0))
+	if not silent then planNote(bot, p) end
 	return p
 end
-M.PlanMake = function(bot, goal, lane, secs, why) return planMake(bot, goal, lane, secs, why) end
-local function planDrop(bot, why)
+M.PlanMake = function(bot, goal, lane, secs, why, silent) return planMake(bot, goal, lane, secs, why, silent) end
+M.PlanAnnounce = function(bot) local p = plans[bot:GetTeam()] if p ~= nil then planNote(bot, p) end end
+local function planDrop(bot, why, quiet)
 	local p = plans[bot:GetTeam()]
 	if p == nil then return end
 	plans[bot:GetTeam()] = nil
-	if knob("trace", 0) == 1 then note(bot, "KLP drop " .. p.goal .. ": " .. why, nil, nil) end
+	if knob("trace", 0) == 1 and not quiet then note(bot, "KLP drop " .. p.goal .. ": " .. why, nil, nil) end
+end
+-- (for kuro/gank.lua: a pick-off is the team's plan while it runs)
+M.PlanDrop = function(bot, goal, why, quiet)
+	local p = plans[bot:GetTeam()]
+	if p ~= nil and (goal == nil or p.goal == goal) then planDrop(bot, why or "over", quiet) end
 end
 -- Does this bot follow the team's current plan? Decided once per plan (and, for the low ranks, a chance a minute
 -- of drifting off it).
@@ -1038,7 +1047,11 @@ function M.PlanMember(bot, goal)
 	local m = p.members[pid]
 	if m == nil then
 		local per = persona(bot)
-		local chance = slope("plan_join", 0.55, 0.95, sk) + ((per and per.team or 0.5) - 0.5) * knob("plan_join_team", 0.4)
+		-- (a pick-off is a short walk with whoever is there: more answer it, at every rank)
+		local quick = p.goal == "gank" or p.goal == "smoke"
+		local lo, hi = knob("plan_join_lo", 0.55), knob("plan_join_hi", 0.95)
+		if quick then lo, hi = knob("plan_join_gank_lo", 0.75), knob("plan_join_gank_hi", 0.95) end
+		local chance = lo + (hi - lo) * sk + ((per and per.team or 0.5) - 0.5) * knob("plan_join_team", 0.4)
 		m = { on = RandomFloat(0, 1) < math.max(knob("plan_join_min", 0.35), math.min(1, chance)), at = DotaTime() }
 		p.members[pid] = m
 	end
@@ -1090,6 +1103,7 @@ function M.PlanThink(bot)
 		if r.call == nil and r.latch == nil then planDrop(bot, "roshan over") end
 		return
 	end
+	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") then return end    -- kuro/gank.lua ends those
 	if r.call ~= nil or r.latch ~= nil then return end
 	if glane ~= nil then
 		if p == nil or p.goal ~= "siege" or p.lane ~= glane then planMake(bot, "siege", glane, nil, "group " .. (LANE_NAME[glane] or "?")) end
@@ -1132,8 +1146,12 @@ local function roshan(bot, d, s)
 		return math.max(d, want, knob("rosh_called_want", 0.86))
 	end
 	if r.restAt ~= nil and t < r.restAt then return d end
-	-- with plans on, the call is the team caller's
-	if knob("plans", 1) == 1 and M.PlanOwner(bot) ~= bot then return d end
+	-- with plans on, the call is the team caller's, and not in the middle of a pick-off
+	if knob("plans", 1) == 1 then
+		if M.PlanOwner(bot) ~= bot then return d end
+		local pl = M.PlanOf(bot)
+		if pl ~= nil and (pl.goal == "gank" or pl.goal == "smoke") then return d end
+	end
 	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
 	if r.never == nil then r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s) end
 	if r.never then return d end
