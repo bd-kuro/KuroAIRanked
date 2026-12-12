@@ -64,17 +64,36 @@ const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["cha
   ["", "Dota 2"], ["dota", "Play"], ["dladder", "Ladder"], ["dchat", "Chat"], ["dfriends", "Friends"], ["dteams", "Teams"], ["dmatches", "Matches"], ["dstats", "Stats"], ["dlearn", "Learn"], ["dcups", "Tournaments"], ["dprofile", "Profile"],
   ["", "KuroLadder"], ["inbox", "Inbox"], ["settings", "Settings"]];
 const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams" };      // pages that light up another entry
+// each game's section of the menu can be folded away; the choice is remembered on this PC
+function navShut() { if (S.navShut) return S.navShut; try { return JSON.parse(localStorage.getItem("kl_nav_shut") || "{}") || {}; } catch (e) { return {}; } }
+document.addEventListener("click", (e) => {
+  const h = e.target.closest && e.target.closest("#nav .navh"); if (!h) return;
+  const shut = navShut(); const k = h.dataset.sec; if (shut[k]) delete shut[k]; else shut[k] = 1;
+  try { localStorage.setItem("kl_nav_shut", JSON.stringify(shut)); } catch (err) { S.navShut = shut; }
+  drawRail();
+});
 function drawRail() {
   const st = S.state; const base = S.route.split("/")[0];
-  $("#nav").innerHTML = NAV.map(([k, label]) => {
-    if (!k) return `<div class="navh">${label}</div>`;
+  let sec = "", secOn = false; const shut = navShut(); const parts = []; let head = -1, pending = 0;
+  const closeHead = () => { if (head >= 0 && shut[sec] && pending) parts[head] = parts[head].replace("<!--n-->", `<span class="tag">${pending}</span>`); };
+  NAV.forEach(([k, label]) => {
+    if (!k) {
+      closeHead(); sec = label; pending = 0; head = parts.length;
+      parts.push(`<button type="button" class="navh${shut[sec] ? " shut" : ""}" data-sec="${esc(label)}" aria-expanded="${shut[sec] ? "false" : "true"}" title="${shut[sec] ? "Show" : "Hide"} ${esc(label)}"><span class="chev">${shut[sec] ? "▸" : "▾"}</span>${label}<!--n--></button>`);
+      return;
+    }
     const on = (k.split("/")[0] === base || NAV_ALSO[base] === k) && (k !== "profile/0" || S.route === "profile/0");
-    const tag = k === "events" && st && st.event && st.event.waiting ? '<span class="tag">match</span>'
-      : k === "inbox" && st && st.inbox_unread ? `<span class="tag">${st.inbox_unread}</span>`
-      : k === "dchat" && SOC.dota.unread ? `<span class="tag">${SOC.dota.unread}</span>` : k === "dfriends" && SOC.dota.requests ? `<span class="tag">${SOC.dota.requests}</span>`
-      : k === "chat" && SOC.sc2.unread + SOC.sc2.requests ? `<span class="tag">${SOC.sc2.unread + SOC.sc2.requests}</span>` : "";
-    return `<a class="${on ? "on" : ""}" href="#/${k}">${label}${tag}</a>`;
-  }).join("");
+    const n = k === "events" && st && st.event && st.event.waiting ? "match"
+      : k === "inbox" && st && st.inbox_unread ? st.inbox_unread
+      : k === "dchat" && SOC.dota.unread ? SOC.dota.unread : k === "dfriends" && SOC.dota.requests ? SOC.dota.requests
+      : k === "chat" && SOC.sc2.unread + SOC.sc2.requests ? SOC.sc2.unread + SOC.sc2.requests : "";
+    if (typeof n === "number") pending += n; else if (n) pending += 1;
+    if (shut[sec]) return;
+    parts.push(`<a class="${on ? "on" : ""}" href="#/${k}">${label}${n ? `<span class="tag">${n}</span>` : ""}</a>`);
+  });
+  closeHead();
+  const nav = $("#nav"); const top = nav.scrollTop;
+  nav.innerHTML = parts.join(""); nav.scrollTop = top;
   if (st) $("#railfoot").innerHTML = `<div title="${esc(st.season.name)}"><b>${esc(st.season.name.split(" (")[0])}</b></div><div title="${st.season.next_hard ? "The next act opens a new episode: everyone goes back to the same starting MMR and plays full placements." : "The next act is a soft reset: every MMR is pulled a quarter of the way back to the start, then five small placement games."}">${st.season.days_left} days left, then ${st.season.next_hard ? "a new episode" : "a soft reset"}</div>
     <div class="mt8"><span class="dot"></span><b>${st.online}</b> online, <b>${st.in_game}</b> in a game</div><div>${fmtNum(st.games_today)} games in the last day</div>${st.shared && st.shared.on ? `<div class="mt8" style="color:var(--violet2)"><b>Shared ladder</b>${st.shared.ok ? "" : " (offline)"}</div>` : ""}`;
 }
@@ -1170,7 +1189,7 @@ async function pageDotaLadder() {
       <td><span class="on-dot ${r.in_game ? "game" : r.online ? "on" : ""}" title="${r.in_game ? "In a game" : r.online ? "Online" : "Offline"}"></span>${esc(r.name)}${r.me ? ' <span class="badge red">you</span>' : ""}</td>
       <td>${regionTag(r.region)}</td><td class="small muted">${esc(r.role_name)}</td><td>${r.ranked ? medalText(r) : `<span class="lg-unranked">Placements ${r.wins + r.losses}/5</span>`}</td><td class="r num"><b>${r.mmr == null ? "–" : r.mmr}</b></td><td class="r num">${r.wins}–${r.losses}</td><td class="r num muted">${pct(r.wins, r.losses)}</td>${streakTd(r.streak)}</tr>`).join("");
   const pages = Math.max(1, Math.ceil(d.total / d.per));
-  $("#page").innerHTML = `<h1>Dota 2 ladder</h1><p class="sub">${d.ranked} ranked, ${d.uncalibrated} still in placements. ${d.online} online, ${d.playing} in a game. This ladder opened ${ago(d.opened)}: everyone started unranked at the same MMR, and medals spread out as games are played. One ladder for every region. Bot games here are worked out from each bot's hidden skill; only your own games run in Dota.</p>
+  $("#page").innerHTML = `<h1>Dota 2 ladder</h1><p class="sub">${d.ranked} ranked, ${d.uncalibrated} still in placements. ${d.online} online, ${d.playing} in a game. <b>${esc(d.season.name.split(" (")[0])}</b>, ${d.season.days_left} days left, then ${d.season.next_hard ? "a new episode" : "a soft reset"}: the same world and calendar as the StarCraft II ladder, opened ${ago(d.opened)}. Everyone started unranked at the same MMR, and medals spread out as games are played. One ladder for every region. Bot games here are worked out from each bot's hidden skill; only your own games run in Dota.</p>
     <div class="row spread wrap mb"><div class="tabs" id="dtabs" style="margin:0">${tabs}</div><div class="row gap6"><div class="seg" id="dregs">${[["", "All"], ["NA", "NA"], ["EU", "EU"], ["CN", "CN"], ["KR", "KR"]].map(([k, n]) => `<button class="${DL.region === k ? "on" : ""}" data-r="${k}">${n}</button>`).join("")}</div><input type="text" id="dq" placeholder="Search a name" value="${esc(DL.q)}" style="width:190px"><button class="btn" id="dfindme">Find me</button></div></div>
     <div class="panel" style="padding:6px 8px">${rows ? `<table><thead><tr><th>Rank</th><th>Player</th><th>Server</th><th>Role</th><th>Medal</th><th class="r">MMR</th><th class="r">Record</th><th class="r">Win rate</th><th class="r">Streak</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">${DL.q ? "Nobody matches that search." : "Nobody here yet."}</div>`}</div>
     <div class="pager"><button class="btn" id="dprev" ${d.page <= 0 ? "disabled" : ""}>Previous</button><span class="muted num">Page ${d.page + 1} of ${pages}</span><button class="btn" id="dnext" ${d.page >= pages - 1 ? "disabled" : ""}>Next</button></div>`;

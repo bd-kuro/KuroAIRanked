@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 
-from ..core import data_dir
+from ..core import SOFT_PULL, data_dir, hard_act, season_name
 from ..roster import make_name
 from . import SCRIPT_VERSION, setup, sim as dsim, watch
 from ..social import DB as _DB
@@ -113,6 +113,8 @@ class DotaLadder:
         self._poller = None
         self.reader_status = "checking"
         threading.Thread(target=self._check_reader, daemon=True).start()
+        if self.kv("world_start") is None and not os.environ.get("KL_NO_WORLD"):
+            threading.Thread(target=self._fetch_world_start, daemon=True).start()
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
         self._ticker.start()
 
@@ -129,10 +131,79 @@ class DotaLadder:
         with self.lock:
             c = self.current
             hold = [b["id"] for b in c["team"] + c["enemy"]] if c and c["phase"] in ("found", "launching", "playing") else []
+            self._timeline(now)
             n = self.sim.advance(now, hold=hold + self.social.hold())
             self.social.tick(now)
             self.teams.tick(now)
             return n
+
+    # ------------------------------------------------------------------ one world, one clock
+    # The Dota ladder lives on the StarCraft II ladder's timeline: it opened when the shared ladder did, and its acts
+    # and episodes turn over on the same days (acts are calendar months, UTC; a new act pulls every MMR a quarter of
+    # the way back to the start, the first act of an episode puts everyone back on it).
+    WORLD_URL = os.environ.get("KL_ONLINE_URL") or "https://kuroladder.bd-enryu.workers.dev"
+
+    def _fetch_world_start(self):
+        """Ask the shared ladder when it opened. Tried in the background until it answers once."""
+        import urllib.request
+        while True:
+            try:
+                with urllib.request.urlopen(self.WORLD_URL + "/health", timeout=8) as r:
+                    h = json.loads(r.read().decode("utf-8"))
+                created = float(h.get("created") or 0)
+                if created > 0:
+                    with self.lock:
+                        self.set_kv("world_start", created)
+                        self.set_kv("world_season_no", int(h.get("season_no") or 0))
+                        self.db.commit()
+                    return
+            except Exception:
+                pass
+            time.sleep(600)
+
+    def _timeline(self, now=None):
+        """Called with the lock held, before each step of the ladder."""
+        now = now or time.time()
+        start, opened = self.kv("world_start"), self.kv("ladder_start")
+        if start and opened and self.kv("timeline") != start:
+            gap = float(opened) - float(start)
+            if gap > 60 and self.kv("sim_time") is not None:
+                # the ladder opened earlier than it thought: play out the hours that were missing
+                self.set_kv("ladder_start", float(start))
+                self.set_kv("sim_time", float(self.kv("sim_time")) - gap)
+                self.sim.live, self.sim.busy, self.sim.sessions, self.sim.ready = [], set(), {}, {}
+            self.set_kv("timeline", start)
+            if self.kv("world_season_no") is not None and not self.kv("season_synced"):
+                self.set_kv("season_no", int(self.kv("world_season_no")))
+                self.set_kv("season_synced", 1)
+        key = time.strftime("%Y-%m", time.gmtime(now))
+        have = self.kv("season_key")
+        if have is None:
+            self.set_kv("season_key", key)
+            self.set_kv("season_no", int(self.kv("season_no") or 0))
+        elif have != key:
+            no = int(self.kv("season_no") or 0) + 1
+            pull = 1.0 if hard_act(no) else SOFT_PULL
+            for b in self.sim.bots.values():
+                b["mmr"] = round(b["mmr"] + (dsim.START_MMR - b["mmr"]) * pull, 1)
+                self.sim.dirty.add(b["id"])
+            self.sim._rank = None
+            p = self.player()
+            if p and not p.get("placements_left"):
+                p["mmr"] = round(p["mmr"] + (dsim.START_MMR - p["mmr"]) * pull, 1)
+                self.set_kv("player", p)
+            self.set_kv("season_key", key)
+            self.set_kv("season_no", no)
+            self.sim.save()
+
+    def season_view(self, now=None):
+        now = now or time.time()
+        key, no = self.kv("season_key") or time.strftime("%Y-%m", time.gmtime(now)), int(self.kv("season_no") or 0)
+        y, m = [int(x) for x in key.split("-")]
+        import calendar
+        end = calendar.timegm((y + (m == 12), 1 if m == 12 else m + 1, 1, 0, 0, 0))
+        return dict(key=key, number=no, name=season_name(key, no), end=end, days_left=max(0, int((end - now) // 86400)),
+                    next_hard=hard_act(no + 1))
 
     def _check_reader(self):
         try:
@@ -530,7 +601,8 @@ class DotaLadder:
             return dict(rows=rows[page * per:(page + 1) * per], total=len(rows), page=page, per=per, ranked=total_all,
                         uncalibrated=sum(1 for b in self.sim.bots.values() if not self.sim.is_ranked(b)),
                         medals=[dict(key=k, name=n, floor=lo, count=counts.get(k, 0)) for k, n, lo in MEDALS],
-                        playing=len(self.sim.live) * 10, online=len(self.sim.sessions), opened=self.kv("ladder_start"))
+                        playing=len(self.sim.live) * 10, online=len(self.sim.sessions), opened=self.kv("ladder_start"),
+                        season=self.season_view())
 
     def bot_view(self, bid):
         with self.lock:
