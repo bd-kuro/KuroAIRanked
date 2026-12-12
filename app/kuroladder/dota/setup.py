@@ -101,6 +101,17 @@ do
 		local kuroAbility, kuroItem = AbilityUsageThink, ItemUsageThink
 		function AbilityUsageThink() if KuroS.Lapse(GetBot()) then return end return kuroAbility() end
 		function ItemUsageThink() if KuroS.Lapse(GetBot()) then return end return kuroItem() end
+		-- closing out: teleport to the lane instead of walking there (kuro/skill.lua CloseTP)
+		if X and type(X.ConsiderItemDesire) == "table" and X.ConsiderItemDesire["item_tpscroll"] and KuroS.CloseTP then
+			local kuroTP = X.ConsiderItemDesire["item_tpscroll"]
+			X.ConsiderItemDesire["item_tpscroll"] = function(hItem)
+				local a, b, c, d = kuroTP(hItem)
+				if type(a) == "number" and a > 0 then return a, b, c, d end
+				local okT, loc = pcall(KuroS.CloseTP, GetBot(), X.GetPushTPLocation)
+				if okT and loc ~= nil then return BOT_ACTION_DESIRE_HIGH, loc, 'ground', 'kuro_close' end
+				return a, b, c, d
+			end
+		end
 	end
 end
 

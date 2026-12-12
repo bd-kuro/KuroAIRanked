@@ -201,19 +201,46 @@ end
 -- talks itself out of it: three more alive at any time after the lanes, two more from the mid game, and from
 -- minute 28 (when respawns are long) even one more for a team that is already ahead. Returns the lane, or nil.
 local closeAt, closeLane = {}, {}
+-- How long the other team's dead stay dead. Nobody is told a respawn timer, so it is worked out the way a player
+-- does it: who died when, and roughly how long a hero of that level is gone. A hero about to come back does not
+-- count as missing (a "5v3" that is a 5v5 in ten seconds is not a chance to take a base).
+local seenAlive, diedAt = {}, {}
+local function respawnGuess(pid)
+	local lvl = nil
+	local okL, v = pcall(GetHeroLevel, pid)
+	if okL and type(v) == "number" and v > 0 then lvl = v end
+	if lvl == nil then lvl = math.min(30, 1 + DotaTime() / 100) end
+	return math.min(100, knob("respawn_base", 6) + knob("respawn_per_level", 3.7) * lvl)
+end
+local function missingFor(team, atLeast)
+	local t, n = DotaTime(), 0
+	for _, pid in pairs(GetTeamPlayers(team)) do
+		local alive = IsHeroAlive(pid)
+		if seenAlive[pid] ~= false and not alive then diedAt[pid] = t end
+		seenAlive[pid] = alive
+		if not alive then
+			local back = (diedAt[pid] or t) + respawnGuess(pid)
+			if atLeast <= 0 or back - t >= atLeast then n = n + 1 end
+		end
+	end
+	return n
+end
 function M.Closing(bot)
 	if knob("closing", 1) ~= 1 then return nil end
 	local team, t = bot:GetTeam(), DotaTime()
-	if closeAt[team] ~= nil and t - closeAt[team] < 2 then return closeLane[team] end
+	if closeAt[team] ~= nil and math.abs(t - closeAt[team]) < 2 then return closeLane[team] end
 	closeAt[team] = t
 	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
-	local lead, minute = mine - theirs, t / 60
+	local minute = t / 60
+	-- only those gone for a while yet count; once a close-out is under way, anyone still dead does
+	local gone = missingFor(GetOpposingTeam(), closeLane[team] ~= nil and 0 or knob("close_min_dead", 18))
+	local lead = gone - (5 - mine)
 	local go = false
 	if mine >= 3 and minute >= knob("close_from", 8) then
 		if lead >= 3 then go = true
 		elseif lead >= 2 and minute >= knob("close_two_from", 15) then go = true
 		elseif lead >= 1 and minute >= knob("close_one_from", 28) and (M.Ahead(bot) or M.TeamHasAegis(bot)) then go = true
-		elseif theirs == 0 then go = true end
+		elseif theirs == 0 and gone >= 4 then go = true end
 	end
 	if not go then closeLane[team] = nil return nil end
 	if closeLane[team] == nil then                     -- picked when the chance opens, then kept until it closes
@@ -225,6 +252,50 @@ function M.Closing(bot)
 		closeLane[team] = best
 	end
 	return closeLane[team]
+end
+
+-- Getting there: a team that wins a fight at its own base does not walk the length of the map while the dead
+-- respawn. It teleports to its building nearest the lane front (Open Hyper AI's own rule only does so from far off
+-- the lane). Returns where to teleport, or nil. Once a minute per bot at most.
+function M.CloseTP(bot, pick)
+	if knob("close_tp", 1) ~= 1 or not bot:IsAlive() then return nil end
+	local lane = M.Closing(bot)
+	if lane == nil then return nil end
+	local t = DotaTime()
+	if bot.kuroCloseTP ~= nil and t - bot.kuroCloseTP < 60 then return nil end
+	if bot:GetHealth() < 0.5 * bot:GetMaxHealth() then return nil end
+	if bot:HasModifier("modifier_teleporting") or bot:IsRooted() or bot:IsChanneling() then return nil end
+	if bot:WasRecentlyDamagedByAnyHero(3) then return nil end
+	local foes = bot:GetNearbyHeroes(1300, true, BOT_MODE_NONE)
+	if foes ~= nil and #foes > 0 then return nil end
+	local front = GetLaneFrontLocation(bot:GetTeam(), lane, 0)
+	if GetUnitToLocationDistance(bot, front) < knob("close_tp_min", 4500) then return nil end
+	local loc = nil
+	if type(pick) == "function" then
+		local okP, v = pcall(pick, lane)
+		if okP and v ~= nil then loc = v end
+	end
+	if loc == nil then loc = front end
+	-- not worth it unless it lands a good deal nearer the front than the bot already is
+	if GetUnitToLocationDistance(bot, loc) < knob("close_tp_gain", 3000) then return nil end
+	bot.kuroCloseTP = t
+	return loc
+end
+
+-- The enemy high ground. Walking up it level is how a team hands the game back: the defenders have the hill, the
+-- towers and short walks from the fountain. Without a real edge (numbers, the Aegis, a clear lead) a team stays
+-- off it and takes Roshan, the outer towers and the map instead. Very late, the rule lapses so every game ends.
+function M.HoldOffHighGround(bot, lane, s)
+	if knob("highground", 1) ~= 1 then return false end
+	local t = DotaTime() / 60
+	if t < knob("hg_from", 12) then return false end
+	if GetLaneFrontAmount(bot:GetTeam(), lane, false) < knob("hg_amount", 0.7) then return false end
+	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
+	if t > late + knob("late_all", 14) then return false end
+	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
+	if lead >= 1 or M.TeamHasAegis(bot) or M.Ahead(bot) then return false end
+	if M.Misread(bot, s) == "over" then return false end                  -- the classic bad call: "we can go high ground"
+	return true
 end
 
 function M.TeamHasAegis(bot)
@@ -411,6 +482,10 @@ function M.Desire(kind, bot, d)
 			end
 			if d < 0.9 or PUSH_LANE[kind] then return math.min(d, knob("close_other", 0.15)) end    -- farm, camps, wards, Roshan, other lanes: not now
 		end
+	end
+	if PUSH_LANE[kind] and d > 0 then
+		local okH, hold = pcall(M.HoldOffHighGround, bot, PUSH_LANE[kind], s)
+		if okH and hold then return math.min(d, knob("hg_cap", 0.25)) end
 	end
 	if d >= 0.9 then return d end
 	if kind == "roshan" then
