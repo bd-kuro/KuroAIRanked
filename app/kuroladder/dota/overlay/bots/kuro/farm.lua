@@ -36,8 +36,18 @@ end
 local function safe(bot)
 	if not bot:IsAlive() or bot:IsChanneling() then return false end
 	if bot:GetHealth() < knob("kfarm_hp", 0.45) * bot:GetMaxHealth() then return false end
-	local foes = bot:GetNearbyHeroes(1500, true, BOT_MODE_NONE)
-	if foes ~= nil and #foes > 0 then return false end
+	-- a weak player stops farming the moment an enemy is on screen; a strong one keeps going unless they are close
+	-- or outnumber the friends beside him
+	local s = bot.kuroS or 0
+	local foes = bot:GetNearbyHeroes(knob("kfarm_foe_range", 1500) - knob("kfarm_foe_range_gain", 550) * s, true, BOT_MODE_NONE)
+	if foes ~= nil and #foes > 0 then
+		if s < knob("kfarm_brave_from", 0.5) then return false end
+		local friends = bot:GetNearbyHeroes(1200, false, BOT_MODE_NONE)
+		if friends == nil or #friends - 1 < #foes then return false end
+		for _, f in pairs(foes) do
+			if GetUnitToUnitDistance(bot, f) < 700 then return false end
+		end
+	end
 	return true
 end
 

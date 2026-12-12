@@ -710,4 +710,11 @@ class DotaLadder:
     def learn_view(self):
         from . import learn
         with self.lock:
-            return learn.view(self.stats_view(), self.profile_view())
+            out = learn.view(self.stats_view(), self.profile_view())
+            try:        # your own links (a personal guide, notes): my_links.json next to the app folder, never shipped
+                from ..core import app_root
+                links = json.load(open(os.path.join(app_root(), "my_links.json"), encoding="utf-8"))
+                out["links"] = [dict(title=str(x["title"])[:80], url=str(x["url"])) for x in links if str(x.get("url", "")).startswith("https://")][:6]
+            except Exception:
+                out["links"] = []
+            return out

@@ -1235,6 +1235,7 @@ async function pageDotaLearn() {
   const bench = (key) => { const r = L.compare.find((x) => x.key === key); return r ? `<div class="small muted mt8">Real medians, position ${L.role}: ${r.medals.map((m) => `${m.name} <b>${m.v}</b>`).join(" · ")}${r.you != null ? ` · you <b style="color:var(--red2)">${r.you}</b>` : ""}</div>` : ""; };
   $("#page").innerHTML = `<h1>Learn Dota 2</h1><p class="sub">A short course for someone new, with real numbers from ranked games at every medal.</p>
     ${L.focus ? `<div class="banner violet"><span><b>Work on this next:</b> ${esc(L.focus.text)}</span><button class="btn" onclick="document.getElementById('les-${L.focus.lesson}').scrollIntoView({behavior:'smooth'})">Show me</button></div>` : L.games ? "" : `<div class="banner"><span>Play a game and this page starts comparing your numbers with each medal.</span></div>`}
+    ${(L.links || []).map((x) => `<div class="banner"><span><b>${esc(x.title)}</b></span><a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">Open</a></div>`).join("")}
     ${L.lessons.map((l, i) => `<div class="panel mt" id="les-${l.id}"><h2>${i + 1}. ${esc(l.title)}</h2>${l.text.map((t) => `<p>${esc(t)}</p>`).join("")}${l.metric ? bench(l.metric) : ""}</div>`).join("")}
     <div class="mt">${dotaCompare(L)}</div>`;
 }

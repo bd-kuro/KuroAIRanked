@@ -142,6 +142,8 @@ end
 
 function GetBestLastHitCreep(hCreepList)
 	local dmgDelta = attackDamage * 0.7
+	-- KuroLadder: a melee hero has to walk to the creep, so it starts earlier (it was arriving after the creep died)
+	if kuroSkill and botAttackRange <= 310 then dmgDelta = attackDamage * Kuro.Knob("melee_delta", 1.6) end
 
 	local moveToCreep = nil
 	for _, creep in pairs(hCreepList) do
@@ -223,6 +225,10 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 		local fLaneFrontAmount_enemy = GetLaneFrontAmount(GetOpposingTeam(), botAssignedLane, false)
 
 		local nLongestAttackRange = math.max(botAttackRange, 250, nFurthestEnemyAttackRange)
+		-- KuroLadder: melee waits closer to the wave than the enemy's full attack range (still out of melee reach)
+		if kuroSkill and botAttackRange <= 310 then
+			nLongestAttackRange = math.max(250, math.min(nLongestAttackRange, Kuro.Knob("melee_stand_max", 430), nFurthestEnemyAttackRange * Kuro.Knob("melee_stand", 0.65)))
+		end
 
 		local target_loc = GetLaneFrontLocation(GetTeam(), botAssignedLane, -nLongestAttackRange)
 		if fLaneFrontAmount_enemy < fLaneFrontAmount then
