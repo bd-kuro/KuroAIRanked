@@ -392,6 +392,14 @@ local function objective(kind, bot, d, s)
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
 	if t > late + knob("late_all", 14) then need = 0 end
 	if lead < need then return d end
+	-- Before the mid game is over a tower taken on a pick is taken by whoever is near it. The carry and the mid stay
+	-- on their farm unless the lane is close by or the lead is a big one (real teams have four or more heroes
+	-- together 7% of the time in minutes 10-20, and four in ten towers there fall with one attacker or none near).
+	if t < knob("objective_core_until", 20) and lead < knob("objective_core_lead", 3) then
+		local okPos, pos = pcall(M.Position, bot)
+		if okPos and pos ~= nil and pos <= knob("objective_core_pos", 2)
+		and GetUnitToLocationDistance(bot, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("objective_core_range", 3500) then return d end
+	end
 	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
 	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
 	local want = slope("objective", 0.55, 0.86, s)
@@ -482,7 +490,10 @@ local function track(bot)
 			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0)
 				-- last hits it has / creeps it saw become killable in reach / of those, given up by its miss roll: if "seen" is
 				-- far above "lh" the timing is failing; if "seen" is low the bot was not at the wave (retreating, dead, pushed out)
-				.. " lh" .. bot:GetLastHits() .. " s" .. (bot.kuroLHSeen or 0) .. " x" .. (bot.kuroLHSkip or 0), true)
+				-- w: of the time in our farming loop, the share spent walking or waiting (not hitting anything)
+				.. " lh" .. bot:GetLastHits() .. " s" .. (bot.kuroLHSeen or 0) .. " x" .. (bot.kuroLHSkip or 0)
+				.. " w" .. math.floor(100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0) + 0.5), true)
+			bot.kuroFarmW, bot.kuroFarmN = 0, 0
 		end
 		bot.kuroModes = {}
 		bot.kuroWindow = window

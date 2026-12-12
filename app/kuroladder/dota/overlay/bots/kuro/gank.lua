@@ -199,7 +199,7 @@ local function scan(bot, r, s)
 	end
 	if not smoke and not members[bot:GetPlayerID()] then return end
 	r.gank = { target = best, pid = best ~= nil and best:GetPlayerID() or nil, loc = loc, seenAt = t, start = t,
-		till = t + knob("gank_time", 28) + (smoke and knob("smoke_walk", 20) or 0), members = members, n = n,
+		till = t + knob("gank_time", 22) + (smoke and knob("smoke_walk", 20) or 0), members = members, n = n,
 		smoke = smoke, hunt = best == nil, reckless = mis == "over", caller = s }
 	r.count = r.count + 1
 	if smoke then lead.kuroSmokeWant = t + knob("smoke_want", 8) end
@@ -279,7 +279,9 @@ function G.Desire(bot, base)
 	if r.gank == nil and t >= (r[key] or 0) and bot:IsAlive() and t >= 60 * knob("gank_from", 10) then
 		r[key] = t + knob("gank_scan", 1)
 		-- nearly the same at every rank: real teams make about 3 pick-offs per 10 minutes from Herald to Immortal
-		local gap = slope("gank_gap", 60, 50, s) * (1.3 - 0.6 * persona(bot).aggr)
+		-- (about one made every 200 s; an attempt every 80-90 s leaves room for the ones that come to nothing without
+		-- keeping the mid and the offlaner off their farm)
+		local gap = slope("gank_gap", 90, 75, s) * (1.3 - 0.6 * persona(bot).aggr)
 		if t - r.lastEnd >= gap and fit(bot) then
 			local okScan = pcall(scan, bot, r, s)
 			if not okScan then r.gank = nil end

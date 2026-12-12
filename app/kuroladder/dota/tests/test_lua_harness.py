@@ -6,7 +6,7 @@ RERUN (one command, from the repository root; about 30 seconds on two idle cores
     python3 -m pytest app/kuroladder/dota/tests/test_lua_harness.py -q
 
     -rx                      also list the known findings (the xfail reasons)
-    KL_LUA_FUZZ_GAMES=20     a shorter fuzz run (default 200 games per runtime)
+    KL_LUA_FUZZ_GAMES=20     a shorter fuzz run (default 150 games per runtime)
     KL_LUA_FUZZ_DT=30        a finer fuzz clock (default one tick per 120 simulated seconds; 30 takes four times as long)
     KL_LUA_RESULTS=dir       keep the two worker result files (JSON: every error with its traceback) in dir
 
@@ -20,7 +20,7 @@ What it does
   * builds the bots folder exactly as the app installs it (setup.build_pinned) and compiles every .lua file in it
   * loads it per team and per bot the way Dota does (see lua/harness.lua) on top of lua/mock_api.lua
   * plays a scripted 60-minute game with upstream's own code running under our hooks, on LuaJIT 2.1 and Lua 5.1
-  * plays 200 random games per runtime at one tick per 120 simulated seconds with only our own code loaded (the fuzz)
+  * plays 150 random games per runtime at one tick per 120 simulated seconds with only our own code loaded (the fuzz)
   * checks the behaviour our skill layer is meant to have (the scenario tests below)
 The two long parts run in two background processes started when the session starts; the tests that need them wait.
 
@@ -43,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lua"))
 import harness as hz  # noqa: E402
 
-FUZZ_GAMES = int(os.environ.get("KL_LUA_FUZZ_GAMES", "200"))
+FUZZ_GAMES = int(os.environ.get("KL_LUA_FUZZ_GAMES", "150"))     # 200 until the support, gank and lane tests were added (time)
 FUZZ_DT = int(os.environ.get("KL_LUA_FUZZ_DT", "120"))          # simulated seconds per fuzz tick
 R, D = hz.TEAM_RADIANT, hz.TEAM_DIRE
 PUSH = {hz.LANE_TOP: "push_top", hz.LANE_MID: "push_mid", hz.LANE_BOT: "push_bot"}
@@ -240,7 +240,7 @@ def test_scripted_game_called_everything(workers, kind):
 
 @pytest.mark.parametrize("kind", hz.RUNTIMES)
 def test_fuzz_no_error(workers, kind):
-    """200 games of random events and random lineups (a quarter of them deliberately broken lineup files), one tick
+    """150 games (by default) of random events and random lineups (a quarter of them deliberately broken lineup files), one tick
     every 120 simulated seconds, our own code only: no Lua error at all, and none swallowed."""
     res = workers(kind)
     assert res["fuzz_stats"]["games"] == FUZZ_GAMES and res["fuzz_stats"]["ticks"] == (3600 // FUZZ_DT) * FUZZ_GAMES
@@ -537,7 +537,7 @@ def test_e_persona_off_removes_the_team_trait_from_the_push_call(rt):
     """(e), was F3. Enemy two down in the mid game (closing switched off so the objective rule
     is what answers): with persona=0 a loner (team 0) and a team player (team 1) should want the push the same."""
     g = traits_game(rt, dict(aggr=0.5, greed=0.5, aware=0.5, team=0.0), dict(aggr=0.5, greed=0.5, aware=0.5, team=1.0),
-                    knobs={"persona": 0, "closing": 0})
+                    knobs={"persona": 0, "closing": 0, "objective_core_until": 0})
     differ = []
     for minute in range(12, 40):
         g.set_time(minute * 60 + 5)
@@ -816,7 +816,8 @@ def test_builds_for_the_whole_pool(rt):
 def test_objective_push_after_a_pick(rt):
     """Two enemies dead at minute 12 (before the closing rule's minute 15): a healthy bot's desire for the team's
     lane goes up to at least 0.55, the other lanes are not raised, and a bot under half health does not go."""
-    g = traits_game(rt, hz.default_traits()[hz.RADIANT[0]], hz.default_traits()[hz.RADIANT[1]], minute=12, knobs={"solo_share": 0})
+    g = traits_game(rt, hz.default_traits()[hz.RADIANT[0]], hz.default_traits()[hz.RADIANT[1]], minute=12,
+                    knobs={"solo_share": 0, "objective_core_until": 0})       # (the carry / mid exception has its own test)
     for pid in (5, 6):
         g.event("dead_for", pid=pid, seconds=50)
     quiet(g)
@@ -1604,6 +1605,176 @@ def test_melee_carry_last_hits_in_a_simulated_lane(jit):
     clean(jit, "lane", ours_only=True)
 
 
+# ------------------------------------------------------------------------------------------------- mid-game farm
+FARM_ON = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "kfarm_from": -5, "kfarm_full": 0.1,
+           "careless_lo": 0, "careless_min": 0, "drift_lo": 0, "ganks": 0, "stacks": 0}
+
+
+def farm_game(rt, mmr=5400, minute=14, knobs=None, seed=3):
+    kn = dict(FARM_ON)
+    kn.update(knobs or {})
+    g = rt.game(seed=seed, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(mmr), traits=hz.default_traits(),
+                knobs=kn, start_at=60 * minute)
+    for pid in range(5, 10):                           # nobody of theirs anywhere near
+        g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=99999)
+    return g
+
+
+def no_lane_creeps(g):
+    for c in list(g.W.creeps.values()):
+        if c._kind == "creep":
+            c._alive, c._gone = False, True
+
+
+def farm_pick(g, pid):
+    b = g.with_bot(pid)
+    d = g.F(R).Desire(b, 0.3)
+    return d, (b.kuroFarm.kind if b.kuroFarm is not None else None), b.kuroFarm
+
+
+def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
+    """The wave is fighting under the enemy tier-1 and the core's last camp was a moment ago. Before: an enemy
+    tower within 1300 meant "no creeps", the lane still counted as the place to be, and the core stood at it. Now
+    that lane is not a place to farm and it goes to a camp or another lane; creeps outside the tower's reach are
+    still taken."""
+    def setup(fix):
+        g = farm_game(rt, knobs={"kfarm_fix": fix} if fix == 0 else None)
+        tw = g.W.towers[D][6]                                           # Dire bottom tier-1: the Radiant carry's lane
+        b = g.with_bot(0)
+        a = g.env(R).GetAmountAlongLane(hz.LANE_BOT, tw._loc).amount
+        g.event("front", lane=hz.LANE_BOT, amount=a - 0.01)
+        quiet(g, 0)
+        front = g.env(R).GetLaneFrontLocation(R, hz.LANE_BOT, 0)
+        g.event("place", pid=0, x=front.x - 500, y=front.y - 500, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        g.bot(0).kuroCampDone = g.time
+        return g, tw, front
+    g, tw, front = setup(1)
+    d, kind, tgt = farm_pick(g, 0)
+    assert d is not None and (kind == "camp" or (kind == "walk" and (abs(tgt.loc.x - front.x) + abs(tgt.loc.y - front.y)) > 1500)), kind
+    # creeps on the near side of the tower's reach are farmed, the ones under it are not
+    b = g.bot(0)
+    mk = lambda dx: rt.mock.newUnit("creep", "npc_dota_creep_badguys_melee", D, g.env(R).Vector(tw._loc.x + dx, tw._loc.y + dx, 0), 550)
+    far_c, near_c = mk(-800), mk(-300)
+    for c in (far_c, near_c):
+        c._lane = hz.LANE_BOT
+    g.W.creeps[len(list(g.W.creeps.keys())) + 1] = far_c
+    g.W.creeps[len(list(g.W.creeps.keys())) + 1] = near_c
+    g.event("place", pid=0, x=tw._loc.x - 1300, y=tw._loc.y - 1300, seconds=999)
+    quiet(g, 0)
+    no_lane = [c for c in g.W.creeps.values() if c._kind == "creep" and c._alive]
+    b.kuroCamp = None
+    d, kind, tgt = farm_pick(g, 0)
+    if any(rt.same(c, far_c) for c in no_lane):                        # (the mock's own wave may have replaced them)
+        assert kind == "lane" and [c for c in tgt.creeps.values() if rt.same(c, near_c)] == [], kind
+    g0, tw0, front0 = setup(0)
+    d, kind, tgt = farm_pick(g0, 0)
+    assert kind == "walk" and abs(tgt.loc.x - front0.x) + abs(tgt.loc.y - front0.y) < 50      # the old rule: stands at it
+    clean(rt, "farm at a tower", ours_only=True)
+
+
+def test_farm_takes_a_camp_instead_of_waiting_for_the_next_wave(rt):
+    """At an empty lane, its last camp only just done: a strong core waits two or three seconds and goes to the
+    camp beside the lane; a weak one stands there much longer. The time allowed for a camp starts when the core
+    reaches it."""
+    def waited(mmr):
+        g = farm_game(rt, mmr=mmr)
+        g.event("front", lane=hz.LANE_BOT, amount=0.4)
+        quiet(g, 0)
+        front = g.env(R).GetLaneFrontLocation(R, hz.LANE_BOT, 0)
+        g.event("place", pid=0, x=front.x - 200, y=front.y - 100, seconds=999)
+        quiet(g, 0)
+        g.bot(0).kuroCampDone = g.time
+        for sec in range(0, 30):
+            no_lane_creeps(g)
+            d, kind, tgt = farm_pick(g, 0)
+            if kind == "camp":
+                return sec, g
+            assert kind == "walk", kind
+            g.W.time = g.W.time + 1
+        return 99, g
+    hi, g = waited(5400)
+    lo, _ = waited(1500)
+    assert 2 <= hi <= 5 and lo >= hi + 6, (hi, lo)
+    # the camp is a long walk: still on it 20 s later, and for 30 s after arriving (35 allowed from arrival)
+    b = g.bot(0)
+    idx = b.kuroCamp.idx
+    g.W.time = g.W.time + 20
+    assert farm_pick(g, 0)[1] == "camp" and g.bot(0).kuroCamp.idx == idx
+    loc = g.bot(0).kuroFarm.loc
+    g.event("place", pid=0, x=loc.x - 200, y=loc.y, seconds=999)
+    quiet(g, 0)
+    assert farm_pick(g, 0)[1] == "camp"
+    g.W.time = g.W.time + 30
+    assert farm_pick(g, 0)[1] == "camp" and g.bot(0).kuroCamp.idx == idx
+    g.W.time = g.W.time + 10
+    farm_pick(g, 0)
+    assert g.bot(0).kuroCamp is None or g.bot(0).kuroCamp.idx != idx
+    clean(rt, "farm waits", ours_only=True)
+
+
+def test_cores_do_not_farm_on_top_of_each_other(rt):
+    """Carry and mid stand together with no wave near: they take different camps, and the mid does not walk to the
+    lane the carry is standing on."""
+    g = farm_game(rt)
+    for pid in (0, 1):
+        g.event("place", pid=pid, x=-1200 + 60 * pid, y=-3600, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    k0, k1 = farm_pick(g, 0), farm_pick(g, 1)
+    assert k0[1] == "camp" and (k1[1] != "camp" or k1[2].idx != k0[2].idx), (k0[1], k1[1])
+    g2 = farm_game(rt, knobs={"kfarm_share": 0})
+    for pid in (0, 1):
+        g2.event("place", pid=pid, x=-1200 + 60 * pid, y=-3600, seconds=999)
+    quiet(g2, 0)
+    no_lane_creeps(g2)
+    a, b = farm_pick(g2, 0), farm_pick(g2, 1)
+    assert a[1] == "camp" and b[1] == "camp" and a[2].idx == b[2].idx       # without the rule: the same camp
+    # the lane the carry stands on
+    g = farm_game(rt)
+    g.event("front", lane=hz.LANE_MID, amount=0.45)
+    quiet(g, 0)
+    front = g.env(R).GetLaneFrontLocation(R, hz.LANE_MID, 0)
+    g.event("place", pid=0, x=front.x - 100, y=front.y - 100, seconds=999)
+    g.event("place", pid=1, x=front.x - 2400, y=front.y - 2400, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    g.bot(1).kuroCampDone = g.time + 600                                   # no camp due for the mid
+    d, kind, tgt = farm_pick(g, 1)
+    assert not (kind == "walk" and abs(tgt.loc.x - front.x) + abs(tgt.loc.y - front.y) < 50), kind
+    clean(rt, "farm shared", ours_only=True)
+
+
+def test_carry_and_mid_stay_on_their_farm_for_a_far_push_before_minute_20(rt):
+    """Minute 16, one enemy dead for a while, the team calls a push. The offlaner and supports answer from anywhere;
+    the carry and the mid answer only if the lane is near. From minute 20, or with the knob at 0, everyone does."""
+    def wants(minute, knobs=None, near=False):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "solo_share": 0, "closing": 0, "highground": 0}
+        kn.update(knobs or {})
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(5400), traits=hz.default_traits(),
+                    knobs=kn, start_at=60 * minute)
+        g.event("front", lane=hz.LANE_MID, amount=0.6)
+        g.event("front", lane=hz.LANE_TOP, amount=0.4)
+        g.event("front", lane=hz.LANE_BOT, amount=0.4)
+        quiet(g, 0)
+        front = g.env(R).GetLaneFrontLocation(R, hz.LANE_MID, 0)
+        for pid in range(5):
+            if near:
+                g.event("place", pid=pid, x=front.x - 900 - 60 * pid, y=front.y - 900, seconds=999)
+            else:
+                g.event("place", pid=pid, x=-6000 + 80 * pid, y=-5600, seconds=999)
+        g.event("kill", pid=9, by=0)
+        quiet(g, 1)
+        return [g.desire(pid, "push_mid", 0.3) for pid in range(5)]
+    far = wants(16)
+    assert far[0] < 0.5 and far[1] < 0.5 and min(far[2:]) > 0.7, far
+    assert min(wants(16, near=True)) > 0.7
+    assert min(wants(21)) > 0.7
+    assert min(wants(16, knobs={"objective_core_until": 0})) > 0.7
+    clean(rt, "core push", ours_only=True)
+
+
 @pytest.mark.xfail(strict=True, reason="F4: Open Hyper AI replaces print() for the whole team VM (FunLib/aba_global_overrides.lua:74, "
                                        "a no-op unless Utils.DebugMode), so kuro/report.lua's [KUROLADDER] LOADED / BEAT / END "
                                        "lines never reach the console once upstream's files are loaded")
@@ -1643,7 +1814,7 @@ def test_trace_knob_reports_mode_shares(jit):
     lines = [c for c in jit.diag()["chat"] if " KL" in c]
     assert len(lines) == 18, lines
     for line in lines:
-        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+$", line), line
+        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+$", line), line
     speakers = set(line.split(" ")[2].rstrip(":") for line in lines)
     assert speakers == set(h[14:] for h in hz.RADIANT[:3] + hz.DIRE[:3]), speakers
     clean(jit, "trace")

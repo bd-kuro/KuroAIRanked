@@ -51,6 +51,46 @@ local function safe(bot)
 	return true
 end
 
+-- Enemy towers still standing (everyone can see those on the map).
+local TOWER_IDS = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3, TOWER_MID_1, TOWER_MID_2, TOWER_MID_3, TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3 }
+local function underTheirTower(loc, range)
+	for _, id in ipairs(TOWER_IDS) do
+		local tw = GetTower(GetOpposingTeam(), id)
+		if tw ~= nil and not tw:IsNull() and tw:IsAlive() and GetUnitToLocationDistance(tw, loc) < range then return true end
+	end
+	return false
+end
+-- The enemy lane creeps in reach that can be hit without standing under an enemy tower. (Before: any enemy tower
+-- within 1300 of the bot meant "no creeps here", and the bot stood at the lane front doing nothing.)
+local function farmableCreeps(bot)
+	local creeps = bot:GetNearbyLaneCreeps(1500, true)
+	if creeps == nil or #creeps == 0 then return nil end
+	local out, keep = {}, knob("kfarm_tower", 900)
+	for _, c in pairs(creeps) do
+		if not underTheirTower(c:GetLocation(), keep) then out[#out + 1] = c end
+	end
+	if #out == 0 then return nil end
+	return out
+end
+-- Cores do not farm on top of each other: a lane where a core with more claim to farm (the carry before the mid
+-- before the offlaner) already stands is left to it, and a camp someone is walking to or hitting is theirs.
+local campClaim = {}
+local function laneTaken(bot, loc)
+	if knob("kfarm_share", 1) ~= 1 then return false end
+	local mine = bot.assignedRole or 1
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m ~= bot and m:IsAlive() and (m.assignedRole or 5) < mine and (m.assignedRole or 5) <= 3
+		and GetUnitToLocationDistance(m, loc) < knob("kfarm_share_range", 1400) then return true end
+	end
+	return false
+end
+local function campTaken(bot, idx)
+	if knob("kfarm_share", 1) ~= 1 then return false end
+	local c = campClaim[idx]
+	return c ~= nil and c.pid ~= bot:GetPlayerID() and DotaTime() - c.at < knob("kfarm_claim", 12)
+end
+
 -- The nearest lane whose creeps are fighting somewhere safe for this bot: on its own side of the map, no enemy tower
 -- on top of them, no enemy hero in sight there.
 local LANES = { LANE_TOP, LANE_MID, LANE_BOT }
@@ -60,7 +100,9 @@ local function safeLane(bot)
 		if GetLaneFrontAmount(bot:GetTeam(), lane, false) <= knob("kfarm_lane_depth", 0.62) + knob("kfarm_lane_depth_gain", 0.16) * (bot.kuroS or 0) then
 			local loc = GetLaneFrontLocation(bot:GetTeam(), lane, 0)
 			local d = GetUnitToLocationDistance(bot, loc)
-			if d < bestD then best, bestD, bestLoc = lane, d, loc end
+			-- not a lane whose wave is fighting under an enemy tower, and not one a richer core is already on
+			local fix = knob("kfarm_fix", 1) == 1
+			if d < bestD and not (fix and underTheirTower(loc, knob("kfarm_tower", 900) + 100)) and not (fix and laneTaken(bot, loc)) then best, bestD, bestLoc = lane, d, loc end
 		end
 	end
 	return best, bestLoc, bestD
@@ -69,7 +111,7 @@ end
 local function nearestCamp(bot, range)
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
-		if campOk(bot, c) and cleared[i] ~= minute then
+		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) then
 			local d = GetUnitToLocationDistance(bot, c.location)
 			if d < bestD then best, bestD = i, d end
 		end
@@ -82,24 +124,35 @@ end
 -- How often depends on the seat: a carry about every 30 seconds, a mid every 50, an offlaner every 75.
 local function startCamp(bot, idx, t)
 	bot.kuroCamp = { idx = idx, at = t }
+	campClaim[idx] = { pid = bot:GetPlayerID(), at = t }
 	return { kind = "camp", idx = idx, loc = camps[idx].location }
 end
 
 local function pick(bot)
 	local t = DotaTime()
 	if bot.kuroCamp ~= nil then                                           -- a camp already started is finished (within reason)
-		if t - bot.kuroCamp.at < knob("kfarm_camp_time", 35) and cleared[bot.kuroCamp.idx] ~= math.floor(t / 60) then
-			return { kind = "camp", idx = bot.kuroCamp.idx, loc = camps[bot.kuroCamp.idx].location }
+		-- the time allowed for a camp runs from when the bot gets there, not from when it set off (a camp a long walk
+		-- away used to be given up half killed); the walk itself has its own limit
+		local kc = bot.kuroCamp
+		if kc.arrived == nil and GetUnitToLocationDistance(bot, camps[kc.idx].location) <= 500 then kc.arrived = t end
+		local inTime = (kc.arrived ~= nil and t - kc.arrived < knob("kfarm_camp_time", 35)) or (kc.arrived == nil and t - kc.at < knob("kfarm_camp_walk", 25))
+		if inTime and cleared[kc.idx] ~= math.floor(t / 60) then
+			campClaim[kc.idx] = { pid = bot:GetPlayerID(), at = t }
+			return { kind = "camp", idx = kc.idx, loc = camps[kc.idx].location }
 		end
 		bot.kuroCamp, bot.kuroCampDone = nil, t
 	end
 	local pos = bot.assignedRole or 1
 	local cycle = pos == 1 and knob("kfarm_cycle1", 30) or pos == 2 and knob("kfarm_cycle2", 50) or knob("kfarm_cycle3", 75)
 	local due = t - (bot.kuroCampDone or 0) > cycle
-	local towers = bot:GetNearbyTowers(1300, true)
-	local nearTower = towers ~= nil and #towers > 0
-	local creeps = (not nearTower) and bot:GetNearbyLaneCreeps(1500, true) or nil
+	local creeps = farmableCreeps(bot)
+	if knob("kfarm_fix", 1) ~= 1 then                                     -- the older rule, for comparison in a test game
+		local towers = bot:GetNearbyTowers(1300, true)
+		creeps = (towers == nil or #towers == 0) and bot:GetNearbyLaneCreeps(1500, true) or nil
+		if creeps ~= nil and #creeps == 0 then creeps = nil end
+	end
 	if creeps ~= nil and #creeps > 0 then
+		bot.kuroWaitSince = nil
 		if due then
 			local near = nearestCamp(bot, knob("kfarm_hop", 2600))
 			if near ~= nil then return startCamp(bot, near, t) end
@@ -111,6 +164,21 @@ local function pick(bot)
 		if near ~= nil then return startCamp(bot, near, t) end
 	end
 	local lane, loc, d = safeLane(bot)
+	-- Standing at a lane with no wave: a good player does not wait for the next one, it takes the camp beside the
+	-- lane now (whatever its usual rhythm) and is back for the wave. A weak one stands and waits.
+	if knob("kfarm_fix", 1) == 1 then
+		if lane ~= nil and d < knob("kfarm_at_lane", 800) then
+			bot.kuroWaitSince = bot.kuroWaitSince or t
+			local s = bot.kuroS or 0
+			local patience = knob("kfarm_wait_lo", 16) + (knob("kfarm_wait_hi", 2) - knob("kfarm_wait_lo", 16)) * s
+			if t - bot.kuroWaitSince >= patience then
+				local near = nearestCamp(bot, knob("kfarm_near", 3000))
+				if near ~= nil then bot.kuroWaitSince = nil return startCamp(bot, near, t) end
+			end
+		else
+			bot.kuroWaitSince = nil
+		end
+	end
 	if lane ~= nil and d < knob("kfarm_back", 3200) then return { kind = "walk", loc = loc } end
 	local far = nearestCamp(bot, knob("kfarm_range", 5200))
 	if far ~= nil then return startCamp(bot, far, t) end
@@ -211,6 +279,11 @@ end
 function F.Think(bot)
 	local target = bot.kuroFarm
 	if target == nil then return end
+	-- for the trace line: how much of this farming is walking or waiting rather than hitting something
+	bot.kuroFarmN = (bot.kuroFarmN or 0) + 1
+	if target.kind == "walk" or target.kind == "idle" or (target.kind == "camp" and GetUnitToLocationDistance(bot, target.loc) > 450) then
+		bot.kuroFarmW = (bot.kuroFarmW or 0) + 1
+	end
 	if target.kind == "lane" then
 		local u = weakest(target.creeps)
 		if u ~= nil then
