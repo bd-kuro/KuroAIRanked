@@ -57,6 +57,7 @@ ROLE_NAMES = {1: "carry", 2: "mid", 3: "offlane", 4: "soft support", 5: "hard su
 
 
 class Social(SocialBase):
+    CONVO_GAME = "dota"
     GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY = GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY
 
     def __init__(self, ladder):

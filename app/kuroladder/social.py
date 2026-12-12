@@ -1,13 +1,23 @@
 """Chat, friends, whispers and party, for whichever game's ladder. Everyone else is one of that ladder's bots: what
-they say is picked from written lines by their mood, record and habit. It is scripted chatter, not a language model,
-it is kept on this PC only, and nothing is sent anywhere.
+they say one line at a time is picked from written lines by their mood, record and habit. That part is scripted
+chatter, not a language model. Nothing you type is sent anywhere, and the chat itself is kept on this PC only.
+
+Now and then two or three bots hold a short conversation with each other in general chat. Those are scripts with
+speakers A, B and C: the ladder service writes new ones with a text model and the app downloads them when it has
+internet (it asks only "anything newer than number N for this game?"), and convos.py has hand-written ones for when
+it has none. The bots that speak the parts are picked here, on this PC.
 
 Channels: "general", "party", and "w:<bot id>" for a whisper thread."""
 
+import json
+import os
 import random
 import re
 import sqlite3
+import threading
 import time
+
+from .convos import FALLBACK
 
 class _Rows:
     """What a query gave back, already read (so nothing is left open on the connection)."""
@@ -57,6 +67,13 @@ class DB:
 
 KEEP = 400                    # messages kept per channel
 MAX_PARTY = 4
+CONVO_FIRST = (20, 60)        # seconds after the app starts before the first conversation between bots
+CONVO_GAP = (180, 540)        # seconds of quiet between two conversations
+CONVO_LINE = (4, 15)          # seconds between two lines of one conversation (longer lines take longer to type)
+CONVO_FETCH = (480, 780)      # how often the app asks the ladder service for new conversations, in seconds
+CONVO_RETRY = (900, 1800)     # ... and when it could not be reached
+CONVO_AGAIN = 3 * 3600        # a hand-written conversation can come up again after this long; a downloaded one never does
+CONVO_QUIET = 3.0             # one-line chatter is this many times rarer while a conversation is going on
 
 
 class SocialBase:
@@ -72,8 +89,13 @@ class SocialBase:
             CREATE INDEX IF NOT EXISTS chat_ch ON chat (channel, id);
             CREATE TABLE IF NOT EXISTS friends (bot_id INTEGER PRIMARY KEY, state TEXT, ts REAL, note TEXT);
         """)
+        self.db.executescript("CREATE TABLE IF NOT EXISTS convos (id INTEGER PRIMARY KEY, ts REAL, topic TEXT, lines TEXT, played REAL DEFAULT 0);")
         self.db.commit()
         self.queue = []            # [due, channel, bot_id, text]: things bots are about to say
+        self.convo = None          # the conversation going on in general chat: dict(id, lines=[[due, bot_id, text], ...])
+        self.next_convo = time.time() + self.rng.uniform(*CONVO_FIRST)
+        self._convo_fetch_at = 0.0
+        self._convo_fetching = False
         self.party = [i for i in (self.kv("party") or []) if i in self.bots]
         self.last = time.time()
         self.next_general = 0.0
@@ -139,8 +161,9 @@ class SocialBase:
             for i in range(n):
                 b = r.choice(online)
                 self.post("general", b["id"], b["name"], self.general_line(b), now - (n - 1 - i) * r.uniform(20, 70))
-            self.next_general = now + r.uniform(12, 50) * max(0.5, 600.0 / (len(online) + 200))
+            self.next_general = now + r.uniform(12, 50) * max(0.5, 600.0 / (len(online) + 200)) * (CONVO_QUIET if self.convo else 1.0)
             self._trim("general")
+        self._convo_tick(now, online)
         # things bots were about to say
         due = [q for q in self.queue if q[0] <= now]
         self.queue = [q for q in self.queue if q[0] > now]
@@ -168,6 +191,124 @@ class SocialBase:
             self._leave(bid)
         if due or gap > 0:
             self.db.commit()
+
+    # ------------------------------------------------------------------ conversations between bots in general chat
+    CONVO_GAME = "sc2"
+
+    def _convo_tick(self, now, online):
+        """One conversation at a time: say the lines that are due; when it is over, wait a few minutes, then start another."""
+        r, c = self.rng, self.convo
+        if now >= self._convo_fetch_at:
+            self._convo_fetch_start(now)
+        if c:
+            if c["lines"] and now - c["lines"][0][0] > 300:       # the PC slept in the middle of it: let it go
+                c["lines"] = []
+            while c["lines"] and c["lines"][0][0] <= now:
+                due, bid, text = c["lines"].pop(0)
+                b = self.bots.get(bid)
+                if b:
+                    self.post("general", bid, b["name"], text, due)
+            if not c["lines"]:
+                self.convo = None
+                self.next_convo = now + r.uniform(*CONVO_GAP)
+            return
+        if now < self.next_convo:
+            return
+        self.next_convo = now + 60                                # nothing to play or nobody to play it: look again in a minute
+        script = self._convo_pick(now)
+        if not script:
+            return
+        cid, lines = script
+        who = sorted({l["who"] for l in lines})
+        free = [b for b in online if b["id"] not in self.busy_ids and b["id"] not in self.party]
+        pool = free if len(free) >= len(who) else online
+        if len(pool) < len(who):
+            return
+        cast = dict(zip(who, r.sample(pool, len(who))))
+        t, out = now + r.uniform(1.5, 5), []
+        for i, l in enumerate(lines):
+            if i:
+                t += min(CONVO_LINE[1], max(CONVO_LINE[0], 2.5 + len(l["text"]) / 8.0 + r.uniform(0, 4)))
+            out.append([t, cast[l["who"]]["id"], l["text"]])
+        self.db.execute("INSERT INTO convos (id, ts, topic, lines, played) VALUES (?,?,'','',?) ON CONFLICT(id) DO UPDATE SET played=excluded.played", (cid, now, now))
+        self.convo = dict(id=cid, lines=out)
+        self.next_general = max(self.next_general, now + r.uniform(20, 45))       # the room lets them talk
+
+    def _convo_pick(self, now):
+        """(id, lines) of a conversation not yet seen on this PC: a downloaded one if there is one, else a hand-written one."""
+        r = self.rng
+        rows = self.db.execute("SELECT id, lines FROM convos WHERE id>0 AND played=0 ORDER BY id DESC LIMIT 12").fetchall()
+        r.shuffle(rows)
+        for row in rows:
+            try:
+                lines = self._convo_clean(json.loads(row["lines"]))
+            except Exception:
+                lines = None
+            if lines:
+                return row["id"], lines
+            self.db.execute("UPDATE convos SET played=? WHERE id=?", (now, row["id"]))      # unusable: never look at it again
+        own = FALLBACK.get(self.CONVO_GAME) or []
+        seen = {row["id"]: row["played"] for row in self.db.execute("SELECT id, played FROM convos WHERE id<0").fetchall()}
+        fresh = [i for i in range(len(own)) if -(i + 1) not in seen]
+        if not fresh:                                             # all of them have been on: the ones longest ago can come again
+            old = sorted((seen[-(i + 1)], i) for i in range(len(own)) if now - seen[-(i + 1)] > CONVO_AGAIN)
+            fresh = [i for _, i in old[:4]]
+        if not fresh:
+            return None
+        i = r.choice(fresh)
+        return -(i + 1), own[i]
+
+    @staticmethod
+    def _convo_clean(lines):
+        """A downloaded script is only played if it is what it should be: 3 to 7 short lines by A, B or C, at least two of them."""
+        if not isinstance(lines, list) or not 3 <= len(lines) <= 7:
+            return None
+        out = []
+        for l in lines:
+            who, text = (l or {}).get("who"), (l or {}).get("text")
+            if who not in ("A", "B", "C") or not isinstance(text, str):
+                return None
+            text = " ".join(text.split())[:200]
+            if not text or re.search(r"https?:|www\.|@\w", text, re.I):
+                return None
+            out.append(dict(who=who, text=text))
+        return out if len({l["who"] for l in out}) >= 2 else None
+
+    def _convo_fetch_start(self, now):
+        """Ask the ladder service for new conversations, in the background: a page never waits for the network."""
+        self._convo_fetch_at = now + self.rng.uniform(*CONVO_FETCH)
+        if self._convo_fetching or os.environ.get("KL_NO_CONVOS") or os.environ.get("KL_NO_WORLD"):
+            return
+        self._convo_fetching = True
+        threading.Thread(target=self._convo_sync, args=(now,), daemon=True).start()
+
+    def _convo_download(self, after):
+        """The service's answer to "anything newer than `after`?": dict(convos=[...], latest=id). Raises when offline."""
+        from .online import Net
+        return Net().call("/convos?game=%s&after=%d" % (self.CONVO_GAME, int(after)), timeout=8)
+
+    def _convo_sync(self, now):
+        try:
+            have = int(self.db.execute("SELECT MAX(id) FROM convos WHERE id>0").fetchone()[0] or 0)
+            got = self._convo_download(have) or {}
+            latest = int(got.get("latest") or 0)
+            if 0 < latest < have:                                 # the service started its numbering again: so do we
+                self.db.execute("DELETE FROM convos WHERE id>0")
+                self._convo_fetch_at = 0.0
+            rows = []
+            for c in (got.get("convos") or [])[:40]:
+                if not isinstance(c, dict) or type(c.get("id")) is not int or c["id"] <= 0:
+                    continue
+                lines = self._convo_clean(c.get("lines"))             # an unusable one is kept as "played", so it is not asked for again
+                rows.append((c["id"], time.time(), str(c.get("topic") or "")[:80], json.dumps(lines or []), 0 if lines else time.time()))
+            if rows:
+                self.db.executemany("INSERT OR IGNORE INTO convos (id, ts, topic, lines, played) VALUES (?,?,?,?,?)", rows)
+                self.db.execute("DELETE FROM convos WHERE id>0 AND id<=?", (max(x[0] for x in rows) - 400,))       # ids only go up: old ones can go
+            self.db.commit()
+        except Exception:
+            self._convo_fetch_at = now + self.rng.uniform(*CONVO_RETRY)       # offline, or the service has no such page yet
+        finally:
+            self._convo_fetching = False
 
     # ------------------------------------------------------------------ chat
     def say(self, channel, text):
