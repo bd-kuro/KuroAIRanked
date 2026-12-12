@@ -1,6 +1,7 @@
 """Closing out a won game: noticing the lead, pushing, turning around, and staying honest about
 what the bot knows. No StarCraft II needed:  python3 -m pytest -q app/bot/tests"""
 import asyncio
+import random
 import json
 import os
 
@@ -13,13 +14,16 @@ from fakes import ENEMY_MAIN, ENEMY_NATURAL, RALLY, FakeBot, FakeUnit, FakeUnits
 
 REPLAY = json.load(open(os.path.join(os.path.dirname(__file__), "data", "replay_3050_terran.json")))
 MID = (90, 90)
-REAL_NOTICE = list(kb.CLOSE_NOTICE)
+REAL_NOTICE = kb.close_notice
+REAL_DELAY = kb.closing_delay
 
 
 @pytest.fixture(autouse=True)
 def always_notice(monkeypatch):
-    """Most tests are about the rules, so the bot always acts on a lead it has. test_missing_* undo this."""
-    monkeypatch.setattr(kb, "CLOSE_NOTICE", [(0, 1.0)])
+    """Most tests are about the rules: the bot always acts on a decisive win and moves out at once.
+    The tests of the chance and the delay put the real ones back."""
+    monkeypatch.setattr(kb, "close_notice", lambda mmr: 1.0)
+    monkeypatch.setattr(kb, "closing_delay", lambda mmr, rng=None: 0.0)
 
 
 def win_fight(bot, killed=3000, lost=800):
@@ -31,18 +35,19 @@ def win_fight(bot, killed=3000, lost=800):
 
 # ---- the pure rules
 
-def test_fight_won_needs_a_real_fight_and_a_clear_result():
-    assert kb.fight_won(4750, 1500, 3050)                 # the 12:01-12:37 fight in the replay
-    assert not kb.fight_won(600, 0, 3050)                 # a skirmish
-    assert not kb.fight_won(3000, 2500, 3050)             # a trade
-    assert not kb.fight_won(1500, 4750, 3050)             # a loss
-    assert kb.fight_won(900, 0, 1500) and not kb.fight_won(900, 0, 6500)    # "real fight" grows with level
+def test_decisive_win_is_the_data_lanes_definition():
+    assert kb.decisive_win(4750, 1500, 6000)                 # the 12:01-12:37 fight in the replay
+    assert not kb.decisive_win(600, 0, 600)                  # a skirmish (under ~20 supply)
+    assert not kb.decisive_win(3000, 2500, 4000)             # a trade: lost more than half of what it killed
+    assert not kb.decisive_win(1500, 4750, 6000)             # a loss
+    assert not kb.decisive_win(1200, 0, 8000)                # 15% of what it believed was there: not decisive
+    assert kb.decisive_win(1200, 0, 4000)
 
 
 def test_clearly_ahead():
     ahead = kb.clearly_ahead
-    assert ahead(4000, 1800, True, 1.6, 40, 24) == "won a fight"
-    assert ahead(4000, 3000, True, 1.6, 40, 24) is None           # won, but what is left of them is too close
+    assert ahead(4000, 3000, True, 1.6, 40, 24) == "won a fight"       # 1.33x what is left: enough after a decisive win
+    assert ahead(3500, 3000, True, 1.6, 40, 24) is None                # under 1.2x what it still sees
     assert ahead(4000, 0, False, 1.6, 40, 24) is None             # seen nothing, won nothing: no reason to think so
     assert ahead(4000, 600, False, 1.6, 40, 24) is None           # saw a few units, not an army
     assert ahead(4000, 1800, False, 1.6, 40, 24) == "much bigger army"   # 2.2x an army it has seen
@@ -58,26 +63,36 @@ def test_should_fall_back():
     assert back(2000, 0, 4000, 4700, 1.6).startswith("enemy army bigger")
 
 
-def test_lead_needed_grows_down_the_ladder_and_by_style():
-    leads = [kb.knob(kb.CLOSE_LEAD, m) for m in (1500, 2400, 2900, 3600, 4800, 6500)]
-    assert leads == sorted(leads, reverse=True) and leads[-1] > 1.0
-    notice = [kb.knob(REAL_NOTICE, m) for m in (1500, 2400, 2900, 3600, 4800)]
-    assert notice == sorted(notice) and notice[0] >= 0.5 and notice[-1] < 1.0     # nobody below the top is perfect
+def test_closing_chance_and_delay_come_from_the_league_numbers():
+    for league, mmr in kb.LEAGUE_ANCHORS:
+        within2, within5, wins, lost, n = kb.LEAGUE_CLOSING[league]
+        assert REAL_NOTICE(mmr) == pytest.approx(within5 / wins, abs=1e-9)
+        assert 0.7 <= REAL_NOTICE(mmr) < 0.9                      # nobody acts on every won fight
+        rng = random.Random(1)
+        delays = [REAL_DELAY(mmr, rng) for _ in range(500)]
+        move = kb.LEAGUE_MISC[league]["moveout"]
+        assert min(delays) >= 0.5 * move and max(delays) <= 1.5 * move
+    assert REAL_DELAY(1350, random.Random(1)) > REAL_DELAY(6500, random.Random(1))
+
+
+def test_style_scales_what_it_needs_after_a_fight():
     standard, turtle, timing = FakeBot(3050), FakeBot(3050, style="turtle"), FakeBot(3050, style="timing")
     for b in (standard, turtle, timing):
         b.won_fight_at = b.time
+        b.close_roll = True
         b.enemy_army_seen = {1: (2500, b.time)}
-    # 4,000 vs 2,500 seen is 1.6x: enough for a timing player (1.42 needed), not for standard (1.58 x the read) or a turtle
-    assert timing.lead_reason(4000, 40) and standard.lead_reason(3900, 40) is None and turtle.lead_reason(4000, 40) is None
-    assert turtle.lead_reason(5000, 40) == "won a fight"
+    # 3,000 vs 2,500 seen is 1.2x: enough for standard and timing, not for a turtle (1.5x)
+    assert standard.lead_reason(3000, 40) == "won a fight" and timing.lead_reason(2800, 40) == "won a fight"
+    assert turtle.lead_reason(3000, 40) is None and turtle.lead_reason(3800, 40) == "won a fight"
 
 
 def test_replay_fight_reads_as_won_and_ahead():
     bot, player = REPLAY["bot"], REPLAY["player"]
     a = next(s for s in bot if s["t"] >= 721)
     z = next(s for s in bot if s["t"] >= 757)
-    assert kb.fight_won(z["killed"] - a["killed"], z["lost"] - a["lost"], 3050)
     theirs = next(s for s in player if s["t"] >= 757)["army"]         # all of it, more than the bot can have seen
+    killed = z["killed"] - a["killed"]
+    assert kb.decisive_win(killed, z["lost"] - a["lost"], theirs + killed)
     assert kb.clearly_ahead(z["army"], theirs, True, kb.knob(kb.CLOSE_LEAD, 3050), (z["sup"] - z["wrk"]), 24) == "won a fight"
 
 
@@ -204,50 +219,83 @@ def test_normal_attack_still_comes_home_for_a_small_raid():
     assert not b.attacking                        # unchanged behaviour outside a closing push
 
 
-def test_missing_the_opening_is_a_delay_not_a_throw(monkeypatch):
+def test_a_missed_opening_is_gone_until_the_next_decisive_win(monkeypatch):
     b = FakeBot(3050)
-    monkeypatch.setattr(kb, "CLOSE_NOTICE", [(0, 0.5)])
-    rolls = iter([0.9, 0.9, 0.1])                 # misses twice, then sees it
-    monkeypatch.setattr(kb.random, "random", lambda: next(rolls))
-    monkeypatch.setattr(kb.random, "uniform", lambda a, b: a)
-    b.attack_threshold = 80
+    b.attack_threshold = 200
     b.army(20)
-    b.enemy(10, (36, 36))
-    b.tick()
-    b.enemy_units = FakeUnits()
-    went = None
-    for i in range(100):
-        if i % 20 == 0:
-            win_fight(b, 1500, 200)               # it keeps winning the skirmishes at its door
+    rolls = iter([0.9, 0.1])                      # does not see the first one, sees the second
+    monkeypatch.setattr(kb, "close_notice", lambda mmr: 0.5)
+    monkeypatch.setattr(kb.random, "random", lambda: next(rolls, 0.99))
+    monkeypatch.setattr(kb.random, "uniform", lambda a, c: a)
+    win_fight(b, 1500, 200)
+    b.tick(6)
+    assert not b.closing and not b.close_roll
+    for _ in range(50):                           # no second look at the same fight
         b.tick()
-        if b.closing:
-            went = i
-            break
-    assert went is not None and 2 * kb.CLOSE_RELOOK <= went <= 2 * kb.CLOSE_RELOOK + 5
+    assert not b.closing
+    b.tick(60)                                    # the next decisive win
+    win_fight(b, 1500, 200)
+    b.tick(6)
+    assert b.close_roll and b.closing
+    assert sum("decisive fight won" in line for line in b.lines) == 2
 
 
-def test_closing_can_be_switched_off(monkeypatch):
-    monkeypatch.setattr(kb, "CLOSING", False)
+def test_waits_the_leagues_move_out_delay(monkeypatch):
+    monkeypatch.setattr(kb, "closing_delay", lambda mmr, rng=None: 30.0)
     b = FakeBot(3050)
-    b.attack_threshold = 80
+    b.attack_threshold = 200
     b.army(20)
     win_fight(b)
-    for _ in range(30):
+    b.tick(6)
+    for _ in range(28):
         b.tick()
-    assert not b.attacking and not b.closing
+        assert not b.attacking
+    b.tick(3)
+    assert b.closing
 
 
-def test_low_level_needs_a_bigger_lead():
-    def after_fight(mmr):
+def test_much_bigger_army_without_a_fight_is_looked_at_now_and_then(monkeypatch):
+    monkeypatch.setattr(kb, "close_notice", lambda mmr: 0.0)          # never acts on it
+    b = FakeBot(3050)
+    b.attack_threshold = 200
+    b.army(40)                                    # 4,000 vs 1,500 seen: 2.7x
+    b.enemy(15, MID)
+    b.tick()
+    b.enemy_units = FakeUnits()
+    looks = [b.time]
+    for _ in range(180):
+        before = b.big_army_look
+        b.tick()
+        if b.big_army_look != before:
+            looks.append(b.time)
+    assert not b.closing
+    # three looks a minute apart, then the sighting is older than ENEMY_MEMORY and there is nothing to compare
+    assert len(looks) == 3 and all(y - x >= kb.LEAD_RELOOK - 1 for x, y in zip(looks, looks[1:]))
+
+
+def test_lower_levels_need_a_bigger_lead_without_a_fight(monkeypatch):
+    def goes(mmr):
         b = FakeBot(mmr)
         b.attack_threshold = 200
-        b.army(20)                                # 2,000
-        b.enemy(11, (36, 36))                     # 1,100 left standing in sight: 1.8x
+        b.army(40)                                # 4,000
+        b.enemy(20, (36, 36))                     # 2,000 seen: 2.0x, no fight
+        b.tick()
+        b.enemy_units = FakeUnits()
+        b.tick()
+        return b.closing
+    assert goes(4800) and goes(3600)              # need 1.8x and 1.95x
+    assert not goes(2900) and not goes(1500)      # need 2.1x and 2.7x
+
+
+def test_every_level_acts_on_a_decisive_win_it_sees():
+    for mmr in (1500, 3050, 6500):
+        b = FakeBot(mmr)
+        b.attack_threshold = 200
+        b.army(30)                                # 3,000, 60 supply (a pro wants 45+ supply out)
+        b.enemy(12, (36, 36))                     # 1,200 still in sight
         win_fight(b)
         b.tick(6)
-        return b.closing
-    assert after_fight(3600) and after_fight(3050)
-    assert not after_fight(2400) and not after_fight(1500)
+        assert b.closing, mmr
 
 
 # ---- honesty: only what its units have seen

@@ -88,21 +88,33 @@ MAX_BASES_FLOOR = [(1350, 4), (2919, 4), (2920, 5), (5499, 5), (5500, 6)]
 OFFBUILD_FIRST_UPGRADE = 330
 # Cheese: the measured share of the race's games with no natural by 4:30 x the data lane's split of
 # those into cheese vs passive one-base (E). Zerg's one-base share is 0-3%.
-# Closing out. The bot "has the lead" when it just won a fight (army value killed vs lost over
-# FIGHT_WINDOW seconds, from its own score) and its army is CLOSE_LEAD x the enemy army it has
-# SEEN in the last ENEMY_MEMORY seconds and not seen die; or, without a fight, CLOSE_LEAD +
-# LEAD_NO_FIGHT x an enemy army of at least LEAD_MIN_SEEN value it has seen. Seen = in vision of
-# its own units, never the opponent's real state. With the lead it moves out now (ignoring the
-# usual army-size threshold and regroup timer), heads for the nearest enemy base it knows of and
-# keeps reinforcing; it turns around when the enemy in front of it is bigger than fight_ratio x the
-# army it has there (every level, read with the level's usual misjudgement), or when the enemy army
-# it has seen passes CLOSE_ABORT x its attack wave.
-CLOSE_LEAD = [(1500, 2.2), (2400, 1.9), (2900, 1.6), (3600, 1.45), (4800, 1.3), (6500, 1.2)]
-CLOSE_NOTICE = [(1500, 0.5), (2400, 0.6), (2900, 0.75), (3600, 0.85), (4800, 0.95), (6500, 1.0)]  # chance per look to act on it
-CLOSE_RELOOK = 30            # seconds until it looks again after missing the opening
-CLOSE_STYLE = {"turtle": 1.25, "macro": 1.1, "allin": 0.9, "timing": 0.9, "cheese": 0.9}   # x CLOSE_LEAD
+# Closing out. Calibrated on what real players do after a decisive fight (LEAGUE_CLOSING, measured:
+# one side loses 20+ supply and a quarter of its supply, the other at most half as much; afterwards the
+# game is over within 2 / 5 minutes in 41-45% / 62-68% of Bronze-Platinum games, 57 / 75% Diamond,
+# 69 / 87% Grandmaster, and the fight winner still loses 14-25% below Grandmaster).
+# - Decisive win, from what it knows: over FIGHT_WINDOW seconds it killed DECISIVE_KILLED+ army value
+#   (own score), at least DECISIVE_SHARE of the enemy army it believed was there (seen + killed), and
+#   lost at most DECISIVE_LOSS x what it killed.
+# - Once per decisive win it decides whether to go for the kill: chance = the league's (games over
+#   within 5 minutes) / (fight winner wins), measured, 0.73-0.89. If it does not, that fight is gone; it
+#   plays on normally until it wins another one.
+# - It moves out after the league's move-out delay (LEAGUE_MISC moveout, E: Bronze 45 s ... Diamond
+#   15 s ... GM/Pro 5 s) x 0.5-1.5, if its army is at least CLOSE_AFTER_FIGHT x the enemy army it still
+#   sees (x CLOSE_STYLE). Without a fight it may also go when its army is CLOSE_LEAD + LEAD_NO_FIGHT x a
+#   seen army of LEAD_MIN_SEEN+, looked at once per LEAD_RELOOK seconds with the same chance.
+# - Seen = in vision of its own units, never the opponent's real state. On the push it heads for the
+#   nearest enemy base it knows of and keeps reinforcing; it turns around when the enemy in front of it
+#   is bigger than fight_ratio x the army it has there, or the enemy army it has seen passes CLOSE_ABORT
+#   x its attack wave. No deliberate throws: the winner's loss rate comes from these limits.
+DECISIVE_KILLED = 1000       # (E) about 20 supply of army
+DECISIVE_SHARE = 0.25
+DECISIVE_LOSS = 0.5
+CLOSE_AFTER_FIGHT = 1.2      # (E)
+CLOSE_LEAD = [(1500, 2.2), (2400, 1.9), (2900, 1.6), (3600, 1.45), (4800, 1.3), (6500, 1.2)]   # no-fight path
+CLOSE_STYLE = {"turtle": 1.25, "macro": 1.1, "allin": 0.9, "timing": 0.9, "cheese": 0.9}
 LEAD_NO_FIGHT = 0.5
 LEAD_MIN_SEEN = 1000
+LEAD_RELOOK = 60
 CLOSE_ABORT = 1.15
 CLOSE_HOME_FRAC = 0.4        # while closing it only walks home for a raid worth this share of the attack wave
 CLOSING = True               # False switches the whole closing-push rule off (normal attacks only)
@@ -565,19 +577,31 @@ def plan_levels(plan: dict, t: float) -> tuple:
     return w, a
 
 
-def fight_won(killed: float, lost: float, mmr: float) -> bool:
-    """A real fight (bigger the higher the MMR) in which it killed clearly more army than it lost.
-    Same line the chat reaction uses."""
-    return killed + lost >= 500 + 0.25 * mmr and killed > 1.8 * max(lost, 150)
+def decisive_win(killed: float, lost: float, enemy_before: float) -> bool:
+    """The data lane's decisive fight, in army value it knows: it killed DECISIVE_KILLED+, at least
+    DECISIVE_SHARE of what it believed the enemy had, and lost at most DECISIVE_LOSS x what it killed."""
+    return (killed >= DECISIVE_KILLED and killed >= DECISIVE_SHARE * max(enemy_before, killed)
+            and lost <= DECISIVE_LOSS * killed)
+
+
+def close_notice(mmr: float) -> float:
+    """Chance it goes for the kill after a decisive win: games over within 5 min / fight winner wins."""
+    return league_num(mmr, lambda lg: min(1.0, LEAGUE_CLOSING[lg][1] / LEAGUE_CLOSING[lg][2]))
+
+
+def closing_delay(mmr: float, rng=random) -> float:
+    """Seconds from noticing the won game to moving out (LEAGUE_MISC moveout, E) x 0.5-1.5."""
+    return league_num(mmr, lambda lg: LEAGUE_MISC[lg]["moveout"]) * rng.uniform(0.5, 1.5)
 
 
 def clearly_ahead(mine: float, enemy_seen: float, won_fight: bool, lead: float,
-                  army_supply: float, min_supply: float):
+                  army_supply: float, min_supply: float, after_fight: float = CLOSE_AFTER_FIGHT):
     """Why this player thinks it has the game in hand, or None. mine = its army value, enemy_seen =
-    value of the enemy army as it reads it (only what its units saw lately and did not see die)."""
+    value of the enemy army as it reads it (only what its units saw lately and did not see die).
+    won_fight: a decisive win it decided to act on; lead: the no-fight multiple."""
     if army_supply < min_supply:
         return None
-    if won_fight and mine >= lead * enemy_seen:
+    if won_fight and mine >= after_fight * enemy_seen:
         return "won a fight"
     if enemy_seen >= LEAD_MIN_SEEN and mine >= (lead + LEAD_NO_FIGHT) * enemy_seen:
         return "much bigger army"
@@ -956,6 +980,9 @@ class KuroBot(BotAI):
         self.closing = False            # the current attack is a push to end the game
         self.close_at = None            # when it will act on the lead it has noticed
         self.close_block_until = 0.0    # no new closing push before this (it just had to turn around)
+        self.close_roll = False         # acting on the last decisive win (rolled once per win)
+        self.big_army_look = 0.0        # next look at "much bigger army" without a fight
+        self.big_army_ok_until = -1.0
 
     # ------------------------------------------------------------------ personality
     def apply_style(self):
@@ -2953,7 +2980,13 @@ class KuroBot(BotAI):
             return
         self.fight_log = [x for x in self.fight_log if now - x[0] <= FIGHT_WINDOW] + [(now, killed, lost)]
         _, k0, l0 = self.fight_log[0]
-        if fight_won(killed - k0, lost - l0, self.cfg.get("mmr", 3000)):
+        dk = killed - k0
+        if decisive_win(dk, lost - l0, self.enemy_seen_value() + dk):
+            if now - self.won_fight_at > FIGHT_WINDOW:
+                # a new decisive win: decide once whether to act on it
+                self.close_roll = random.random() < close_notice(self.cfg.get("mmr", 3000))
+                self.log(f"{self.time_formatted} decisive fight won (killed {dk}, lost {lost - l0}); "
+                         + ("going for it" if self.close_roll else "does not see it"))
             self.won_fight_at = now
 
     def lead_reason(self, mine: float, army_supply: float):
@@ -2961,10 +2994,21 @@ class KuroBot(BotAI):
         if not CLOSING or self.cheese or self.time < self.close_block_until:
             return None
         mmr = self.cfg.get("mmr", 3000)
-        lead = knob(CLOSE_LEAD, mmr) * CLOSE_STYLE.get(self.profile["style"], 1.0)
-        won = self.time - self.won_fight_at <= WON_FIGHT_MEMORY
-        return clearly_ahead(mine, self.judged(self.enemy_seen_value()), won, lead, army_supply,
-                             max(12, 0.5 * self.cfg["attack_supply"]))
+        style = CLOSE_STYLE.get(self.profile["style"], 1.0)
+        lead = knob(CLOSE_LEAD, mmr) * style
+        won = self.close_roll and self.time - self.won_fight_at <= WON_FIGHT_MEMORY
+        seen = self.judged(self.enemy_seen_value())
+        min_supply = max(12, 0.5 * self.cfg["attack_supply"])
+        why = clearly_ahead(mine, seen, won, lead, army_supply, min_supply, CLOSE_AFTER_FIGHT * style)
+        if why == "much bigger army" and self.time >= self.big_army_ok_until:
+            # without a fight: it only looks now and then, with the same chance to act on it
+            if self.time < self.big_army_look:
+                return None
+            self.big_army_look = self.time + LEAD_RELOOK
+            if random.random() >= close_notice(mmr):
+                return None
+            self.big_army_ok_until = self.time + 2 * LEAD_RELOOK
+        return why
 
     def static_defense_value(self, pos: Point2, radius: float = 15) -> int:
         return sum(STATIC_VALUE.get(s.type_id.name, 0) for s in self.enemy_structures if s.distance_to(pos) < radius)
@@ -3207,22 +3251,18 @@ class KuroBot(BotAI):
         # After a retreat it regroups for a while instead of walking straight back in.
         under_attack = bool(threats) and self.unit_value(threats) > 300
         # With the game in hand (just won a fight / much bigger army than it has seen) it goes now:
-        # no waiting for the usual army size or the regroup timer. Lower levels notice it less often.
+        # no waiting for the usual army size or the regroup timer, after the league's move-out delay.
         # An attack that is already out and wins its fight becomes a closing push the same way.
         busy = self.closing_now() or under_attack or bool(getattr(self, "poke_end", None))
         lead = None if busy else self.lead_reason(self.unit_value(army), army_supply)
         if lead:
-            mmr = self.cfg.get("mmr", 3000)
             if self.close_at is None:
-                self.close_at = self.time + self.cfg.get("decide", 0) * random.uniform(0.5, 1.5)
+                self.close_at = self.time + closing_delay(self.cfg.get("mmr", 3000))
             if self.time >= self.close_at:
-                if random.random() > knob(CLOSE_NOTICE, mmr):
-                    self.close_at = self.time + CLOSE_RELOOK      # missed the opening; looks again later
-                else:
-                    self.close_at = self.go_at = None
-                    self.attacking = self.closing = True
-                    self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
-                             f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
+                self.close_at = self.go_at = None
+                self.attacking = self.closing = True
+                self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
+                         f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
         else:
             self.close_at = None
         if (not self.attacking and not under_attack and self.time >= getattr(self, "retreat_until", 0)
@@ -3278,6 +3318,7 @@ class KuroBot(BotAI):
                     # the lead was not what it looked like: no new closing push until it has regrouped
                     self.closing = False
                     self.won_fight_at = -999.0
+                    self.close_roll = False
                     self.close_block_until = self.time + 45
                 self.waves_failed += 1
                 self.retreat_until = self.time + (12 if self.cheese else random.uniform(20, 40))
