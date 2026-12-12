@@ -82,6 +82,22 @@ function M.Call(bot, text, loc)
 	if loc ~= nil then bot:ActionImmediate_Ping(loc.x, loc.y, true) end
 end
 
+-- The lane a team pushes when nothing else has picked one: the one already pushed furthest (the same answer for
+-- every bot on the team, so they arrive together instead of one per lane). Held for a minute at a time.
+local teamLane = {}
+function M.TeamLane(bot)
+	local team, minute = bot:GetTeam(), math.floor(DotaTime() / 60)
+	local c = teamLane[team]
+	if c ~= nil and c.minute == minute then return c.lane end
+	local best, bestA = LANE_MID, -1
+	for _, lane in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
+		local a = GetLaneFrontAmount(team, lane, false)
+		if a > bestA + 0.03 then best, bestA = lane, a end
+	end
+	teamLane[team] = { minute = minute, lane = best }
+	return best
+end
+
 function M.TeamHasAegis(bot)
 	for i = 1, 5 do
 		local mate = GetTeamMember(i)
@@ -128,7 +144,7 @@ local function objective(kind, bot, d, s)
 	if t > late + knob("late_all", 14) then need = 0 end
 	if lead < need then return d end
 	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
-	if bot.laneToPush == nil and lead < 2 and lane ~= LANE_MID then return d end      -- no agreed lane: go mid together
+	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
 	local want = slope("objective", 0.55, 0.86, s)
 	if t > late then want = math.max(want, knob("late_want", 0.8)) end
 	if want > d then
