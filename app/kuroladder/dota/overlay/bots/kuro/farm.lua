@@ -4,6 +4,15 @@
 -- (see the addition at the end of mode_farm_generic.lua). Off unless the lineup's knobs turn it on for a skill.
 local F = {}
 local okS, S = pcall(require, GetScriptDirectory() .. '/kuro/skill')
+local okZ, Zn = pcall(require, GetScriptDirectory() .. '/kuro/positions')
+if not okZ or type(Zn) ~= "table" then Zn = nil end
+-- a place in the zone this bot means to be in (kuro/positions.lua, real players' positions) counts as nearer
+local function pull(bot, loc)
+	if Zn == nil then return 1 end
+	local ok, v = pcall(Zn.Pull, bot, loc)
+	if ok and type(v) == "number" then return v end
+	return 1
+end
 local cleared = {}          -- camp index -> the game minute it was found empty (camps come back on the minute)
 local camps = nil
 
@@ -111,17 +120,18 @@ end
 -- on top of them, no enemy hero in sight there.
 local LANES = { LANE_TOP, LANE_MID, LANE_BOT }
 local function safeLane(bot)
-	local best, bestD, bestLoc = nil, knob("kfarm_lane_range", 4500), nil
+	local best, bestD, bestLoc, bestReal = nil, knob("kfarm_lane_range", 4500), nil, nil
 	for _, lane in ipairs(LANES) do
 		if GetLaneFrontAmount(bot:GetTeam(), lane, false) <= knob("kfarm_lane_depth", 0.62) + knob("kfarm_lane_depth_gain", 0.16) * (bot.kuroS or 0) then
 			local loc = GetLaneFrontLocation(bot:GetTeam(), lane, 0)
 			local d = GetUnitToLocationDistance(bot, loc)
 			-- not a lane whose wave is fighting under an enemy tower, and not one a richer core is already on
 			local fix = knob("kfarm_fix", 1) == 1
-			if d < bestD and not (fix and underTheirTower(loc, knob("kfarm_tower", 900) + 100)) and not (fix and laneTaken(bot, loc)) then best, bestD, bestLoc = lane, d, loc end
+			local dz = d * pull(bot, loc)
+			if dz < bestD and not (fix and underTheirTower(loc, knob("kfarm_tower", 900) + 100)) and not (fix and laneTaken(bot, loc)) then best, bestD, bestLoc, bestReal = lane, dz, loc, d end
 		end
 	end
-	return best, bestLoc, bestD
+	return best, bestLoc, bestReal or bestD
 end
 
 local function nearestCamp(bot, range)
@@ -129,7 +139,7 @@ local function nearestCamp(bot, range)
 	for i, c in ipairs(ownCamps(bot)) do
 		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
 		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) and not gaveUp then
-			local d = GetUnitToLocationDistance(bot, c.location)
+			local d = GetUnitToLocationDistance(bot, c.location) * pull(bot, c.location)
 			if d < bestD then best, bestD = i, d end
 		end
 	end

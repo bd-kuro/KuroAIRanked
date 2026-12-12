@@ -2616,6 +2616,77 @@ def test_farm_loop_walks_less(rt):
     clean(rt, "farm walks less")
 
 
+def test_position_tables_from_real_replays(rt):
+    """kuro/positions_data.lua (tools/build_positions.py, 869 ranked 7.42 games): every cell's zones and shares are
+    sound and the lanes read right (in 0-10 a carry is in the safe lane, a mid in mid, an offlaner in the off lane);
+    the Lua zone cut is the builder's for both teams; a bot draws its zone from its cell, off it (its own half) about
+    a quarter of the time at the bottom and one in twenty at the top; the farm loop takes the camp in its zone over
+    an equally near one."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import build_positions as BP
+    g = farm_game(rt, mmr=5400, minute=16)
+    P = g.env(R).require("bots/kuro/positions_data")
+    Zn = g.env(R).require("bots/kuro/positions")
+    names = [P.Z[i][1] for i in range(1, len(P.Z) + 1)]
+    assert set(names) <= set(BP.ZONES) and len(names) >= 12
+    n = 0
+    for tb in P.T.values():
+        for lb in tb.values():
+            for own in lb.values():
+                for their in own.values():
+                    for rank in their.values():
+                        for pos, cell in rank.items():
+                            vals = [cell[i] for i in range(1, len(cell) + 1)]
+                            zs, sh = vals[0::2], vals[1::2]
+                            assert zs and all(1 <= z <= len(names) for z in zs) and all(0 < x <= 1 for x in sh) and sum(sh) <= 1.02
+                            n += 1
+    assert n > 3000
+    top = lambda pos, rank=2: names[P.T[1][3][1][1][rank][pos][1] - 1]
+    assert top(1).startswith("safe") and top(2).startswith("mid") and top(3).startswith("off"), (top(1), top(2), top(3))
+    for x, y in ((-6000, -6000), (5000, -6200), (-6300, 2000), (0, 0), (500, -4000), (-4500, 800), (4800, 5000), (-200, 3600)):
+        for team, sx in ((R, 1), (D, -1)):
+            assert Zn.ZoneOf(team, x, y) == BP.zone(sx * x, sx * y), (team, x, y)
+    # draws: from the cell, or (noise) from its own half; the noise is 0.05 + 0.20 x (1 - skill): a quarter at most
+    own = {"safe_own", "mid_own", "off_own", "jsafe_own", "joff_own"}
+    def draws(mmr, kn):
+        kn = dict(kn, pos_every=0)
+        h = farm_game(rt, mmr=mmr, minute=35, knobs=kn)
+        b = h.with_bot(0)
+        Zh = h.env(R).require("bots/kuro/positions")
+        cell = Zh.Cell(b, mmr / 6000.0)
+        inc = set(names[cell[i] - 1] for i in range(1, len(cell) + 1, 2))
+        got = []
+        for i in range(200):
+            b.kuroWhere = None
+            got.append(Zh.Where(b).name)
+        return got, inc
+    got, inc = draws(3000, {"pos_noise_lo": 0, "pos_noise_hi": 0})
+    assert set(got) <= inc
+    got, inc = draws(3000, {"pos_noise_lo": 1, "pos_noise_hi": 1})
+    assert set(got) <= own
+    assert Zn.Where is not None
+    # the farm loop: two camps about as near, the one in its zone is taken
+    def camp_with(zone_name, knobs=None):
+        h = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        no_lane_creeps(h)
+        h.event("place", pid=0, x=-3650, y=-2550, seconds=999)      # as near the small camp (-3000,-4700) as the large (-4300,-400)
+        for pid in (1, 2, 3, 4):
+            h.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(h, 0)
+        no_lane_creeps(h)
+        b = h.with_bot(0)
+        b.kuroCampDone = h.time - 100
+        b.kuroWhere = h.rt.table({"at": h.time, "zone": h.rt.table({"name": zone_name, "x": 0, "y": 0})})
+        farm_pick(h, 0)
+        return h.bot(0).kuroCamp.idx if h.bot(0).kuroCamp is not None else None
+    za = Zn.ZoneOf(R, -3000, -4700)
+    zb = Zn.ZoneOf(R, -4300, -400)
+    assert za != zb, (za, zb)
+    assert camp_with(za) == 1 and camp_with(zb) == 4
+    assert camp_with(zb, {"positions": 0}) == 1
+    clean(rt, "positions")
+
+
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
     """The wave is fighting under the enemy tier-1 and the core's last camp was a moment ago. Before: an enemy
     tower within 1300 meant "no creeps", the lane still counted as the place to be, and the core stood at it. Now
