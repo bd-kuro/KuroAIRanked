@@ -978,7 +978,7 @@ end
 -- low-rank followers sometimes drift off. What each plan makes a bot do is the same as the rule it replaced (the
 -- Roshan call and latch, the team-lane push, the group). plans 0 = those rules as they were, every bot answering.
 local plans, planNo = {}, 0
-local GOAL_CODE = { roshan = 1, push = 2, tempo = 3, siege = 4, gank = 5, smoke = 6 }
+local GOAL_CODE = { roshan = 1, push = 2, tempo = 3, siege = 4, gank = 5, smoke = 6, defend = 7 }
 local function persona(bot)
 	if knob("persona", 1) ~= 1 then return nil end
 	local ok, p = pcall(M.Persona, bot)
@@ -1082,6 +1082,38 @@ local function pushWanted(bot, s)
 	end
 	return nil
 end
+-- A building of ours that two or more of theirs (in sight) are at, with no fewer of us alive than of them there:
+-- (lane, location, how many), or nil. Towers, barracks and the Ancient; the most threatened one.
+local DEF_IDS = nil
+local function threatened(bot)
+	if DEF_IDS == nil then
+		DEF_IDS = {}
+		for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+			local tw = laneTables()[l] or {}
+			for k = 1, 3 do if tw[k] ~= nil then DEF_IDS[#DEF_IDS + 1] = { l, tw[k] } end end
+		end
+	end
+	local team = bot:GetTeam()
+	local foes = {}
+	for _, u in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+		if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() then foes[#foes + 1] = u end
+	end
+	if #foes < knob("def_min", 2) then return nil end
+	local best, bestN, bestLane = nil, 0, nil
+	local function look(u, lane)
+		if not standing(u) then return end
+		local n = 0
+		for _, f in ipairs(foes) do
+			if GetUnitToUnitDistance(f, u) < knob("def_range", 1600) then n = n + 1 end
+		end
+		if n > bestN then best, bestN, bestLane = u, n, lane end
+	end
+	for _, e in ipairs(DEF_IDS) do look(GetTower(team, e[2]), e[1]) end
+	look(GetAncient(team), LANE_MID)
+	if best == nil or bestN < knob("def_min", 2) or aliveCount(team) < bestN then return nil end
+	return bestLane, best:GetLocation(), bestN
+end
+
 -- The caller looks once a second: drops a plan that has gone (with a delay that is longer for weaker callers), and
 -- makes the next one. Roshan calls are made in roshan() (by the caller only, with plans on).
 local planLook = {}
@@ -1104,6 +1136,21 @@ function M.PlanThink(bot)
 		return
 	end
 	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") then return end    -- kuro/gank.lua ends those
+	-- defending: they are at one of our buildings; it comes before a push of our own (not before Roshan or a siege)
+	if knob("defend", 1) == 1 and t >= 60 * knob("def_from", 12) then
+		local dl, dloc, dn = threatened(bot)
+		if p ~= nil and p.goal == "defend" then
+			if dl ~= nil then p.loc, p.badSince = dloc, nil return end
+			p.badSince = p.badSince or t
+			if t - p.badSince > knob("plan_hold", 3) + (1 - s) * knob("plan_react", 8) then planDrop(bot, "they left") end
+			return
+		end
+		if dl ~= nil and (p == nil or p.goal == "push" or p.goal == "tempo") and r.call == nil and r.latch == nil then
+			local pl = planMake(bot, "defend", dl, knob("def_time", 60), dn .. " of theirs at our building")
+			pl.loc = dloc
+			return
+		end
+	end
 	if r.call ~= nil or r.latch ~= nil then return end
 	if glane ~= nil then
 		if p == nil or p.goal ~= "siege" or p.lane ~= glane then planMake(bot, "siege", glane, nil, "group " .. (LANE_NAME[glane] or "?")) end

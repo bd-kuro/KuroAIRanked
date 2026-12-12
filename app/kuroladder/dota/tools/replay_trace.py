@@ -61,7 +61,7 @@ def explain(kind, value):
     if kind in ("lh10", "lh20", "lh30"):
         return "last hits at %s:00: %d" % (kind[2:], value)
     if kind == "plan":
-        goal = {1: "roshan", 2: "push", 3: "tempo", 4: "siege", 5: "gank", 6: "smoke"}.get(value // 10, "?")
+        goal = {1: "roshan", 2: "push", 3: "tempo", 4: "siege", 5: "gank", 6: "smoke", 7: "defend"}.get(value // 10, "?")
         return "team plan: %s%s" % (goal, (" " + LANES.get(value % 10, "?")) if value % 10 else "")
     if kind == "farm_walk":
         return "share of farm-loop time walking or waiting: %d%%" % value

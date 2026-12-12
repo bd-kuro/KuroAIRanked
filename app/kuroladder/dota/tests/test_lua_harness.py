@@ -2119,7 +2119,7 @@ FAR_R, FAR_D = (-6800, -6400), (6800, 6300)
 def gank_game(rt, mmr=3000, seed=1, minute=15, knobs=None, team=1.0, others=0, near=(1, 2, 3), target_at=SPOT):
     """Dire's pid 5 stands at `target_at` in sight; `others` more Dire heroes stand 600 from it; the rest of Dire is
     at home. Radiant's `near` bots are 1500-2100 away, the others at their fountain."""
-    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "stacks": 0}
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "stacks": 0, "defend": 0}   # (defending has its own test)
     kn.update(knobs or {})
     tr = hz.default_traits()
     for h in tr:
@@ -2218,6 +2218,47 @@ def test_pickoffs_are_team_plans(rt):
     lo = got(600)
     assert lo >= 24, lo
     clean(rt, "pick-off plans", ours_only=True)
+
+
+def test_defend_is_a_team_plan(rt):
+    """Two of theirs in sight at our mid tier-1 (minute 20, us not fewer): the caller makes a defend plan; its
+    followers want the roam mode (our gank/defend Think) at 0.78-0.86 and walk to the tower, then take on the
+    weakest of them there. When they leave, the plan is dropped a few seconds later. Not with more of them there
+    than we have alive."""
+    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
+    tw = g.W.towers[R][3]._loc
+    for i, pid in enumerate((5, 6)):
+        g.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
+    quiet(g, 0)
+    for pid in range(5):
+        g.desire(pid, "farm", 0.5)
+    pl = g.S(R).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "defend" and pl.lane == hz.LANE_MID
+    for pid in range(5):
+        assert 0.78 <= g.desire(pid, "roam", 0.1) <= 0.86, pid
+    G = g.Gank(R)
+    b = g.with_bot(0)
+    assert G.Active(b)
+    G.Think(b)
+    assert b._lastAction in ("Action_MoveToLocation", "Action_AttackUnit")
+    for pid in (5, 6):
+        g.event("place", pid=pid, x=6800, y=6300, seconds=999)
+    for step in range(12):
+        g.W.time = g.W.time + 1
+        for pid in range(5):
+            g.desire(pid, "farm", 0.5)
+    assert g.S(R).PlanOf(g.with_bot(0)) is None
+    # four of theirs at it with three of us alive: no plan
+    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
+    for pid in (0, 1):
+        g.event("dead_for", pid=pid, seconds=60)
+    for i, pid in enumerate((5, 6, 7, 8)):
+        g.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
+    quiet(g, 0)
+    for pid in range(2, 5):
+        g.desire(pid, "farm", 0.5)
+    assert g.S(R).PlanOf(g.with_bot(2)) is None
+    clean(rt, "defend")
 
 
 def test_pickoff_is_not_called_when_it_should_not_be(rt):

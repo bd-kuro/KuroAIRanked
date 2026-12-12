@@ -288,11 +288,27 @@ local function check(r)
 	end
 end
 
+-- Defending (a team plan, kuro/skill.lua PlanThink): its followers go to the building and take on whoever is at it.
+local function defendPlan(bot)
+	if not plansOn() then return nil end
+	local ok, p = pcall(S.PlanOf, bot)
+	if not ok or p == nil or p.goal ~= "defend" or p.loc == nil then return nil end
+	local okM, on = pcall(S.PlanMember, bot)
+	if not (okM and on) then return nil end
+	return p
+end
 -- The desire to go on the gank right now, or nil to leave the roam mode's own answer alone.
 function G.Desire(bot, base)
-	if knob("ganks", 1) ~= 1 or not (okS and S) then return nil end
+	if not (okS and S) then return nil end
 	local s = skillOf(bot)
 	if s == nil then return nil end
+	local dp = defendPlan(bot)
+	if dp ~= nil then
+		if type(base) == "number" and base >= 0.9 then return nil end
+		if not bot:IsAlive() or bot:GetHealth() < knob("gank_leave_hp", 0.35) * bot:GetMaxHealth() then return nil end
+		return slope("def", 0.78, 0.86, s)
+	end
+	if knob("ganks", 1) ~= 1 then return nil end
 	local r, t = rec(bot), DotaTime()
 	if S.Closing then
 		local okC, lane = pcall(S.Closing, bot)
@@ -328,10 +344,26 @@ function G.Desire(bot, base)
 	return slope("gank", 0.72, 0.86, s)
 end
 function G.Active(bot)
+	if defendPlan(bot) ~= nil and bot:IsAlive() then return true end
 	local g = rec(bot).gank
 	return g ~= nil and g.members[bot:GetPlayerID()] == true and bot:IsAlive()
 end
 function G.Think(bot)
+	local dp = defendPlan(bot)
+	if dp ~= nil then
+		local best, hp = nil, 1e9
+		for _, f in ipairs(visibleFoes()) do
+			if GetUnitToLocationDistance(f, dp.loc) < knob("def_range", 1600) + 300 and f:GetHealth() < hp then best, hp = f, f:GetHealth() end
+		end
+		if best ~= nil and GetUnitToUnitDistance(bot, best) < 1600 then
+			bot:SetTarget(best)
+			if GetUnitToUnitDistance(bot, best) > bot:GetAttackRange() + 150 then bot:Action_MoveToLocation(best:GetLocation())
+			else bot:Action_AttackUnit(best, true) end
+			return
+		end
+		bot:Action_MoveToLocation(dp.loc)
+		return
+	end
 	local g = rec(bot).gank
 	if g == nil then return end
 	local tg = g.target
