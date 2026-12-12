@@ -9,9 +9,11 @@ The bots can leave a trace two ways (knobs in the lineup file):
 usage: python3 -I replay_trace.py REPLAY.dem [--all-pings] [--json]
 Needs gem-dota (pip). A .dem.zst / zstd-compressed replay is decompressed to a temp file first.
 
-What is verified: real replays carry LocationPing user messages with player id and x, y (127 in one 40-minute
-public game). NOT verified yet: that a bot's ActionImmediate_Ping is recorded the same way, and whether bot chat
-is in the replay at all. Run this on the first test-game replay with trace_ping = 1 and trace = 1 to find out.
+Verified on test game M1 (script 1.6): bots' trace pings are in the replay as LocationPing messages, and bot all-chat
+travels as DOTA_UM_BotChat (which gem's own chat list ignores; this tool reads it). The engine keeps one ping per
+player per second, so from the script after 1.6 each bot queues its trace pings and sends one every 1.1 s
+(knob trace_ping_gap): a ping's tick can be a second or two after the event it reports (the chat line has the
+event's own tick). Events of one bot keep their order.
 """
 import json
 import os
@@ -75,42 +77,54 @@ def _open(path):
     return tmp, tmp
 
 
+def handle(out, tick, type_id, payload, all_pings=False):
+    """Take one user message into `out` (pings, botchat, chat, say, counts). Messages of other types are ignored."""
+    from gem.proto import dota_usermessages_pb2 as u
+    from gem.proto import usermessages_pb2 as um
+    try:
+        if type_id == u.DOTA_UM_LocationPing:
+            m = u.CDOTAUserMsg_LocationPing()
+            m.ParseFromString(payload)
+            lp = m.location_ping
+            d = decode(lp.x, lp.y)
+            if d is not None or all_pings:
+                out["pings"].append(dict(tick=tick, player=m.player_id, x=lp.x, y=lp.y, kind=d[0] if d else None,
+                                         value=d[1] if d else None))
+            out["counts"]["LocationPing"] = out["counts"].get("LocationPing", 0) + 1
+        elif type_id == u.DOTA_UM_BotChat:
+            # CDOTAUserMsg_BotChat: player_id, message, target, team_only (there is no `format` field: reading it
+            # dropped every bot chat line into `errors` until script 1.6's first replay showed it)
+            m = u.CDOTAUserMsg_BotChat()
+            m.ParseFromString(payload)
+            out["botchat"].append(dict(tick=tick, player=m.player_id, message=m.message, target=m.target,
+                                       team_only=m.team_only))
+        elif type_id == u.DOTA_UM_ChatMessage:
+            m = u.CDOTAUserMsg_ChatMessage()
+            m.ParseFromString(payload)
+            out["chat"].append(dict(tick=tick, player=m.source_player_id, message=m.message_text))
+        elif type_id == um.UM_SayText2:
+            m = um.CUserMessageSayText2()
+            m.ParseFromString(payload)
+            out["say"].append(dict(tick=tick, text=" ".join(x for x in (m.param1, m.param2, m.messagename) if x)))
+    except Exception as e:            # one bad message must not lose the rest
+        out["counts"]["errors"] = out["counts"].get("errors", 0) + 1
+        out["counts"]["last_error"] = repr(e)
+
+
+def new_out():
+    return dict(pings=[], botchat=[], say=[], chat=[], counts={})
+
+
 def read(path, all_pings=False):
     """Parse a replay. Returns dict(pings=[...], botchat=[...], say=[...], chat=[...], counts={...})."""
     import gem.parser as P
-    from gem.proto import dota_usermessages_pb2 as u
-    from gem.proto import usermessages_pb2 as um
     real, tmp = _open(path)
-    out = dict(pings=[], botchat=[], say=[], chat=[], counts={})
+    out = new_out()
     cls = P.ReplayParser
     old = cls._dispatch_inner
 
     def hook(self, type_id, payload):
-        try:
-            if type_id == u.DOTA_UM_LocationPing:
-                m = u.CDOTAUserMsg_LocationPing()
-                m.ParseFromString(payload)
-                lp = m.location_ping
-                d = decode(lp.x, lp.y)
-                if d is not None or all_pings:
-                    out["pings"].append(dict(tick=self.tick, player=m.player_id, x=lp.x, y=lp.y, kind=d[0] if d else None,
-                                             value=d[1] if d else None))
-                out["counts"]["LocationPing"] = out["counts"].get("LocationPing", 0) + 1
-            elif type_id == u.DOTA_UM_BotChat:
-                m = u.CDOTAUserMsg_BotChat()
-                m.ParseFromString(payload)
-                out["botchat"].append(dict(tick=self.tick, player=m.player_id, message=m.message, format=m.format))
-            elif type_id == u.DOTA_UM_ChatMessage:
-                m = u.CDOTAUserMsg_ChatMessage()
-                m.ParseFromString(payload)
-                out["chat"].append(dict(tick=self.tick, player=m.source_player_id, message=m.message_text))
-            elif type_id == um.UM_SayText2:
-                m = um.CUserMessageSayText2()
-                m.ParseFromString(payload)
-                out["say"].append(dict(tick=self.tick, text=" ".join(x for x in (m.param1, m.param2, m.messagename) if x)))
-        except Exception as e:            # one bad message must not lose the rest
-            out["counts"]["errors"] = out["counts"].get("errors", 0) + 1
-            out["counts"]["last_error"] = repr(e)
+        handle(out, self.tick, type_id, payload, all_pings)
         return old(self, type_id, payload)
 
     cls._dispatch_inner = hook

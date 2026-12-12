@@ -2530,6 +2530,66 @@ def test_trace_pings_round_trip(jit):
     clean(jit, "trace pings")
 
 
+def test_trace_pings_queue_one_per_bot_per_second(jit):
+    """The engine keeps one ping per player per second (M1: every second event of a bot in the same second was lost,
+    and the farm-walk share never arrived). Each bot now queues its trace pings and sends one every 1.1 s: nothing
+    is lost, one bot's events keep their order, two bots do not wait for each other, and a team call's own map ping
+    takes its place in the queue. The 10/20/30 lines come from positions 1-3 (by net worth a pos 4 outranked the
+    carry in M1)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import replay_trace as RT
+    g = rosh_game(jit, knobs={"trace_ping": 1, "calls": 1})
+    jit.reset()
+    S = g.S(R)
+    b0, b1 = g.with_bot(0), g.bot(1)
+    for v in (1, 2, 3, 4):
+        S.Code(b0, S.PING.hg_go, v)
+    S.Code(b1, S.PING.group, 2)
+    S.Call(b0, "roshan", S.RoshanPit())
+    pings = list(jit.diag()["pings"])
+    assert [(p["pid"], RT.decode(p["x"], p["y"])) for p in pings] == [(0, ("hg_go", 1)), (1, ("group", 2))], pings
+    t0 = g.time
+    for step in range(1, 25):                     # a bot's frames, a quarter of a second apart
+        g.W.time = t0 + 0.25 * step
+        for pid in (0, 1):
+            S.FlushPings(g.with_bot(pid))
+    pings = [p for p in jit.diag()["pings"] if p["pid"] == 0]
+    got = [RT.decode(p["x"], p["y"]) for p in pings]
+    assert got == [("hg_go", 1), ("hg_go", 2), ("hg_go", 3), ("hg_go", 4), None], got
+    assert pings[-1]["normal"] is True                                  # the call's own ping, at the pit
+    times = [p["time"] for p in pings]
+    assert all(b - a >= 1.1 - 1e-6 for a, b in zip(times, times[1:])), times
+    # the 10:00 line from the three cores of each team: last hits and the farm-walk share both arrive
+    g = jit.game(seed=15, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), knobs={"trace_ping": 1, "calls": 0})
+    jit.reset()
+    while g.time < 700:
+        g.tick(2.0, real=False, think=False, bases=[0.3])
+    got = [(p["pid"], RT.decode(p["x"], p["y"])) for p in jit.diag()["pings"]]
+    assert sorted(pid for pid, k in got if k and k[0] == "lh10") == [0, 1, 2, 5, 6, 7], got
+    assert sorted(pid for pid, k in got if k and k[0] == "farm_walk") == [0, 1, 2, 5, 6, 7], got
+    clean(jit, "ping queue")
+
+
+def test_replay_trace_reads_bot_chat_and_pings():
+    """tools/replay_trace.py: a BotChat message (player_id, message, target, team_only; there is no `format`, which
+    dropped every bot line into `errors` in M1's first read) and a trace ping both come through `handle`."""
+    pytest.importorskip("gem")
+    from gem.proto import dota_usermessages_pb2 as u
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import replay_trace as RT
+    out = RT.new_out()
+    m = u.CDOTAUserMsg_BotChat()
+    m.player_id, m.message, m.team_only = 7, "KLR call alive 5v4", False
+    RT.handle(out, 1234, u.DOTA_UM_BotChat, m.SerializeToString())
+    p = u.CDOTAUserMsg_LocationPing()
+    p.player_id = 7
+    p.location_ping.x, p.location_ping.y = -8200 + 50 * 1, -8200 + 25 * 54
+    RT.handle(out, 1240, u.DOTA_UM_LocationPing, p.SerializeToString())
+    assert "errors" not in out["counts"], out["counts"]
+    assert out["botchat"] == [dict(tick=1234, player=7, message="KLR call alive 5v4", target="", team_only=False)]
+    assert [(x["player"], x["kind"], x["value"]) for x in out["pings"]] == [(7, "rosh_call", 54)]
+
+
 def test_report_lines_are_valid_without_the_override(jit):
     """kuro/report.lua itself is sound: with only our own files loaded it prints LOADED once per team, a BEAT a
     minute, and END when an Ancient falls, each carrying valid JSON with five players."""

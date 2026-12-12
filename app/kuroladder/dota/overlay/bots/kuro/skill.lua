@@ -62,12 +62,34 @@ end
 -- value (kind 1..15, value 0..599). tools/replay_trace.py reads them back. KINDS there must match the numbers here.
 M.PING = { rosh_call = 1, rosh_start = 2, rosh_end = 3, rosh_lapsed = 4, hg_go = 5, hg_no = 6, hg_out = 7, close_lane = 8,
 	end_target = 9, group = 10, lh10 = 11, lh20 = 12, lh30 = 13, farm_walk = 14 }
+-- The engine keeps one ping per player per second (M1: the smallest gap between two pings of one player was 30
+-- ticks, and every second event of a bot in the same second was lost). So each bot keeps a queue and sends at most
+-- one ping every trace_ping_gap seconds; the queue is emptied from the bot's own frame (M.Track) and from here.
+-- A queued event reaches the replay late by the gap times its place in the queue (a 10:00 line: about a second).
+-- A team call's own map ping (M.Call) goes through the same queue while trace_ping is on.
+local function flush(bot)
+	local q = bot.kuroPingQ
+	if q == nil or #q == 0 then return end
+	local t = DotaTime()
+	if bot.kuroPingAt ~= nil and t - bot.kuroPingAt < knob("trace_ping_gap", 1.1) and t >= bot.kuroPingAt then return end
+	local p = table.remove(q, 1)
+	bot.kuroPingAt = t
+	pcall(bot.ActionImmediate_Ping, bot, p[1], p[2], p[3])
+end
+local function ping(bot, x, y, normal)
+	bot.kuroPingQ = bot.kuroPingQ or {}
+	local q = bot.kuroPingQ
+	if #q >= knob("trace_ping_queue", 60) then table.remove(q, 1) end      -- a stuck queue keeps the newest
+	q[#q + 1] = { x, y, normal }
+	flush(bot)
+end
 local function code(bot, kind, value)
 	if knob("trace_ping", 0) ~= 1 or kind == nil then return end
 	local v = math.max(0, math.min(599, math.floor((tonumber(value) or 0) + 0.5)))
-	pcall(bot.ActionImmediate_Ping, bot, -8200 + 50 * kind, -8200 + 25 * v, false)
+	ping(bot, -8200 + 50 * kind, -8200 + 25 * v, false)
 end
 M.Code = code
+M.FlushPings = function(bot) if bot.kuroPingQ ~= nil then pcall(flush, bot) end end
 local function note(bot, text, kind, value)
 	if knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
 	code(bot, kind, value)
@@ -208,7 +230,10 @@ function M.Call(bot, text, loc)
 	lastCall[team] = t
 	if knob("calls", 1) ~= 1 then return end
 	bot:ActionImmediate_Chat(text, false)
-	if loc ~= nil then bot:ActionImmediate_Ping(loc.x, loc.y, true) end
+	if loc ~= nil then
+		if knob("trace_ping", 0) == 1 then ping(bot, loc.x, loc.y, true)
+		else bot:ActionImmediate_Ping(loc.x, loc.y, true) end
+	end
 end
 
 -- The lane a team pushes when nothing else has picked one: the one already pushed furthest (the same answer for
@@ -1087,13 +1112,21 @@ local function track(bot)
 	local window = math.floor(t / 600)
 	if bot.kuroWindow == nil then bot.kuroWindow = window end
 	if window ~= bot.kuroWindow and window <= 3 then
-		-- only the three richest on each team speak (the cores), with their five biggest shares, so it fits on screen
-		local richer = 0
-		for i = 1, 5 do
-			local mate = GetTeamMember(i)
-			if mate ~= nil and mate ~= bot and mate:GetNetWorth() > bot:GetNetWorth() then richer = richer + 1 end
+		-- only the cores speak (positions 1-3; the three richest when the position is unknown), with their biggest
+		-- shares, so it fits on screen. (By net worth alone a pos 4 outranked the starving carry in M1.)
+		local speak
+		local okP, pos = pcall(M.Position, bot)
+		if okP and pos ~= nil and knob("trace_by_pos", 1) == 1 then
+			speak = pos <= 3
+		else
+			local richer = 0
+			for i = 1, 5 do
+				local mate = GetTeamMember(i)
+				if mate ~= nil and mate ~= bot and mate:GetNetWorth() > bot:GetNetWorth() then richer = richer + 1 end
+			end
+			speak = richer < 3
 		end
-		if richer < 3 then
+		if speak then
 			local list, total = {}, 0
 			for n, c in pairs(bot.kuroModes) do list[#list + 1] = { n, c } total = total + c end
 			table.sort(list, function(x, y) return x[2] > y[2] end)
@@ -1117,7 +1150,10 @@ local function track(bot)
 end
 
 function M.Track(bot)
-	if knob("trace", 0) == 1 or knob("trace_ping", 0) == 1 then pcall(track, bot) end
+	if knob("trace", 0) == 1 or knob("trace_ping", 0) == 1 then
+		if bot.kuroPingQ ~= nil then pcall(flush, bot) end
+		pcall(track, bot)
+	end
 end
 
 function M.Desire(kind, bot, d)
