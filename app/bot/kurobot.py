@@ -134,6 +134,16 @@ CLOSE_STYLE = {"turtle": 1.25, "macro": 1.1, "allin": 0.9, "timing": 0.9, "chees
 LEAD_NO_FIGHT = 0.5
 LEAD_MIN_SEEN = 1000
 LEAD_RELOOK = 60
+# A closing push ends (headless runs: 3 pushes with no pull-back and no win; one 4800 Protoss push at 9:02
+# dead at 10:30) when it has killed nothing for CLOSE_STALL_S, or its attack wave has fallen below
+# CLOSE_KEEP of its peak on this push (not while trading on a maxed bank) (E).
+CLOSE_STALL_S = 75
+CLOSE_KEEP = 0.55
+# Regrouping an attack (4500+ MMR) gathers a spread-out wave before it engages. Big waves never fit the
+# old 14-range test, so the range grows with the wave, and a regroup lasts at most REGROUP_MAX_S, then
+# not again for REGROUP_COOLDOWN_S (E).
+REGROUP_MAX_S = 8
+REGROUP_COOLDOWN_S = 20
 CLOSE_ABORT = 1.15
 CLOSE_HOME_FRAC = 0.4        # while closing it only walks home for a raid worth this share of the attack wave
 CLOSING = True               # False switches the whole closing-push rule off (normal attacks only)
@@ -3359,6 +3369,8 @@ class KuroBot(BotAI):
             if self.time >= self.close_at:
                 self.close_at = self.go_at = None
                 self.attacking = self.closing = True
+                self.close_peak = 0
+                self.close_progress = (self.time, self.kills_total())
                 self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
                          f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
         else:
@@ -3392,8 +3404,18 @@ class KuroBot(BotAI):
         if self.attacking:
             wave_supply = sup(wave)
             end = None
+            if self.closing and wave:
+                self.close_peak = max(getattr(self, "close_peak", 0), self.unit_value(wave))
+                t0, k0 = getattr(self, "close_progress", (self.time, self.kills_total()))
+                if self.kills_total() > k0:
+                    self.close_progress = (self.time, self.kills_total())
             if wave_supply < 0.35 * self.wave_start and not getattr(self, "poke_end", None):
                 end = "wave mostly dead"
+            elif self.closing and wave and self.time - self.close_progress[0] > CLOSE_STALL_S:
+                end = "closing push stalled, nothing killed"
+            elif (self.closing and wave and not self.trading()
+                  and self.unit_value(wave) < CLOSE_KEEP * self.close_peak):
+                end = "closing push losing too much, pulling back"
             elif self.closing and wave:
                 # closing push, every level: re-read the fight each look and turn around from a bigger army
                 wc = wave.center
@@ -3465,15 +3487,16 @@ class KuroBot(BotAI):
                     self.attack_threshold = max(self.attack_threshold, sup(army) + 6)
 
         # ---- orders ----
-        def fight_group(group, target_pos):
+        def fight_group(group, target_pos, key="wave"):
             if not group:
                 return
             gc = group.center
             regroup = False
             if self.cfg["regroup"] and group.amount >= 8:
-                spread = group.further_than(14, gc).amount / group.amount
+                radius = 14 + 0.1 * max(0, group.amount - 20)
+                spread = group.further_than(radius, gc).amount / group.amount
                 enemy_close = self.enemy_units.filter(lambda e: e.type_id not in WORKERS and e.distance_to(gc) < 16)
-                regroup = spread > 0.3 and not enemy_close
+                regroup = self.regroup_ok(key, spread > 0.3 and not enemy_close)
             for u in group:
                 if regroup:
                     if u.distance_to(gc) > 6:
@@ -3485,7 +3508,7 @@ class KuroBot(BotAI):
             fight_group(wave, self.attack_target(wave.center))
         if home:
             if threats:
-                fight_group(home, threats.closest_to(home.center).position)
+                fight_group(home, threats.closest_to(home.center).position, key="home")
             else:
                 for u in home:
                     if u.distance_to(rally) > 6:
@@ -3501,6 +3524,29 @@ class KuroBot(BotAI):
                 s.attack(center)   # a-move = follow and heal; a move command stops healing
             else:
                 s.move(center)
+
+    def regroup_ok(self, key: str, wants: bool) -> bool:
+        """Regroup at most REGROUP_MAX_S at a time, then not for REGROUP_COOLDOWN_S."""
+        st = self.__dict__.setdefault("regroup_state", {})
+        since, blocked = st.get(key, (None, -1.0))
+        if not wants or self.time < blocked:
+            st[key] = (None, blocked)
+            return False
+        if since is None:
+            since = self.time
+        if self.time - since > REGROUP_MAX_S:
+            st[key] = (None, self.time + REGROUP_COOLDOWN_S)
+            return False
+        st[key] = (since, blocked)
+        return True
+
+    def kills_total(self) -> float:
+        """Everything it has killed (army, workers, buildings), from its own score."""
+        sc = self.state.score
+        try:
+            return sc.killed_value_units + sc.killed_value_structures
+        except AttributeError:
+            return getattr(sc, "killed_minerals_army", 0) + getattr(sc, "killed_vespene_army", 0)
 
     def micro_unit(self, u, target_pos: Point2) -> bool:
         """Return True if the unit was given a micro command."""

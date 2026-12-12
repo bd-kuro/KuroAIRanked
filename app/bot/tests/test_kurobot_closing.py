@@ -385,3 +385,64 @@ def test_remax_production_on_a_big_bank():
     assert b.extra_prod() == kb.BANK_EXTRA_PROD
     maxed(b)
     assert b.extra_prod() == kb.MAXED_EXTRA_PROD
+
+
+# ---- a closing push that goes nowhere or bleeds ends
+
+def closing_bot(n=30):
+    b = FakeBot(4800)
+    mine = b.army(n, MID)
+    win_fight(b)
+    b.tick(6)
+    assert b.closing
+    return b, mine
+
+
+def test_closing_push_that_kills_nothing_ends():
+    b, _ = closing_bot()
+    for _ in range(kb.CLOSE_STALL_S - 2):
+        b.tick()
+        assert b.closing
+    b.score.killed_minerals_army += 100            # it kills something: the clock starts again
+    b.tick()
+    for _ in range(kb.CLOSE_STALL_S - 2):
+        b.tick()
+    assert b.closing
+    for _ in range(4):
+        b.tick()
+    assert not b.closing and not b.attacking
+    assert any("stalled" in line for line in b.lines)
+
+
+def test_closing_push_that_bleeds_pulls_back():
+    b, mine = closing_bot(30)
+    b.tick()
+    for u in mine[:14]:                            # 3,000 -> 1,600: under 55% of its peak
+        b.units.remove(u)
+    b.tick()
+    assert not b.closing and any("losing too much" in line for line in b.lines)
+
+
+def test_bleeding_is_fine_when_trading_on_a_maxed_bank():
+    b, mine = closing_bot(30)
+    b.tick()
+    maxed(b)
+    for u in mine[:14]:
+        b.units.remove(u)
+    b.tick()
+    assert b.closing
+
+
+def test_regroup_is_timeboxed():
+    b = FakeBot(4800)
+    assert b.regroup_ok("wave", True)
+    b._t += kb.REGROUP_MAX_S
+    assert b.regroup_ok("wave", True)
+    b._t += 1
+    assert not b.regroup_ok("wave", True)          # gave up: attacks spread out
+    b._t += kb.REGROUP_COOLDOWN_S - 1
+    assert not b.regroup_ok("wave", True)
+    b._t += 2
+    assert b.regroup_ok("wave", True)
+    assert not b.regroup_ok("wave", False)
+    assert b.regroup_ok("home", True)              # separate clock per group
