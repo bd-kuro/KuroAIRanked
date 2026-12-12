@@ -930,6 +930,61 @@ def test_an_ahead_team_groups_to_finish(rt):
     clean(rt, "group")
 
 
+def test_the_ancient_once_three_are_dead(rt):
+    """Minute 34, a bot inside their base, three of theirs dead for a while: it hits a base tower while one stands,
+    then the Ancient; through the base script's own PushThink (installed hook). Two dead, minute 28, outside the
+    base, or end_target 0: the base script's own choice."""
+    def setup(minute=34, dead=3, inside=True, knobs=None, light=True):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "trace": 1}
+        kn.update(knobs or {})
+        g = rt.game(seed=3, light=light, no_selection=light, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), knobs=kn)
+        g.set_time(minute * 60)
+        for tid in (3, 4, 5):
+            g.event("tower", team=D, id=tid, gone=True)
+        anc = g.W.ancient[D]._loc
+        g.event("place", pid=0, x=anc.x - (1500 if inside else 6000), y=anc.y - (1500 if inside else 6000), seconds=999)
+        for pid in range(5 + 5 - dead, 10):
+            g.event("dead_for", pid=pid, seconds=60)
+        quiet(g, 0)
+        return g
+    g = setup()
+    b = g.with_bot(0)
+    u = g.S(R).EndTarget(b)
+    assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
+    for tid in (9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    quiet(g, 0)
+    assert rt.same(g.S(R).EndTarget(g.with_bot(0)), g.W.ancient[D])
+    assert any("KLA end" in c for c in rt.diag()["chat"])
+    for kw in (dict(dead=2), dict(minute=28), dict(inside=False), dict(knobs={"end_target": 0})):
+        x = setup(**kw)
+        assert x.S(R).EndTarget(x.with_bot(0)) is None, kw
+    clean(rt, "end target")
+
+
+def test_the_ancient_through_the_installed_push_think(jit):
+    g = jit.game(seed=3, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), no_selection=True,
+                 knobs={"form_spread": 0, "tilt": 0, "calls": 0})
+    g.set_time(34 * 60)
+    for tid in (3, 4, 5, 9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    anc = g.W.ancient[D]._loc
+    g.event("place", pid=0, x=anc.x - 1500, y=anc.y - 1500, seconds=999)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    Push = g.g.byTeam[R].loaded["bots/FunLib/aba_push"]
+    b = g.with_bot(0)
+    Push.PushThink(b, hz.LANE_MID)
+    assert b._lastAction == "Action_MoveToLocation"
+    g.event("place", pid=0, x=anc.x - 100, y=anc.y - 100, seconds=999)
+    quiet(g, 0)
+    b = g.with_bot(0)
+    Push.PushThink(b, hz.LANE_MID)
+    assert b._lastAction == "Action_AttackUnit" and jit.same(b._lastActionArg, g.W.ancient[D])
+    clean(jit, "end hook", ours_only=True)
+
+
 def test_closeout_is_held_after_the_edge_and_is_small_before_minute_20(rt):
     """Two of theirs die at minute 16 and are back 43 s later. The push is not dropped when they respawn: it is held
     until 105 s after the last death (65 s from minute 20), unless the team is outnumbered. Before minute 20 only

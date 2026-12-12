@@ -606,6 +606,35 @@ function M.Group(bot)
 	return lane
 end
 
+-- The end. After minute 30 with three or more of them dead (for a while yet), a bot inside their base goes for the
+-- Ancient: the base towers first while they stand, then the Ancient itself, instead of the next barracks (the base
+-- script ranks barracks first). Real fights won on their high ground at 30-40 end at the Ancient 61% of the time,
+-- 80% after 40:00. Returns the building to hit, or nil (FunLib/aba_push.lua's PushThink asks, see setup.py).
+local endNoted = {}
+function M.EndTarget(bot)
+	if knob("end_target", 1) ~= 1 or not bot:IsAlive() then return nil end
+	local t = DotaTime()
+	if t < 60 * knob("end_from", 30) then return nil end
+	local anc = GetAncient(GetOpposingTeam())
+	if not standing(anc) or GetUnitToUnitDistance(bot, anc) > knob("end_range", 3600) then return nil end
+	if missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
+	if aliveCount(bot:GetTeam()) < 2 then return nil end
+	local best, bestD = nil, 1e9
+	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+		local tw = id ~= nil and GetTower(GetOpposingTeam(), id) or nil
+		if standing(tw) and not tw:IsInvulnerable() then
+			local dd = GetUnitToUnitDistance(bot, tw)
+			if dd < bestD then best, bestD = tw, dd end
+		end
+	end
+	if best == nil and not anc:IsInvulnerable() then best = anc end
+	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
+		endNoted[bot:GetTeam()] = t
+		note(bot, "KLA end: " .. (best == anc and "ancient" or "base tower") .. ", " .. (5 - aliveCount(GetOpposingTeam())) .. " of theirs dead")
+	end
+	return best
+end
+
 -- Who answers a close-out. From minute 20 the whole team. Before that a tower is taken by whoever is near it:
 -- at most three, those within reach of it (real towers at 10-20 fall with 4 or more attackers near one time in
 -- eight). A wipe or four of them dead is everyone's at any minute.
