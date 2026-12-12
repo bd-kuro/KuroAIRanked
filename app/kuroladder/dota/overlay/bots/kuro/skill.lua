@@ -601,11 +601,13 @@ function M.RoshanState(bot)
 	end
 	if r.call ~= nil and t > r.call and r.latch == nil then                -- called, and it never got going
 		r.call = nil
-		r.restAt = t + knob("rosh_rest", 20)
-		note(bot, "KLR call lapsed")
+		-- a call nobody could act on is not repeated every minute: the second in a row buys a long pause
+		r.lapsed = (r.lapsed or 0) + 1
+		r.restAt = t + (r.lapsed >= 2 and knob("rosh_backoff", 150) or knob("rosh_rest", 20))
+		note(bot, "KLR call lapsed (" .. r.lapsed .. ")")
 	end
 	if r.latch == nil and hitting >= knob("rosh_latch_n", 3) then
-		r.latch = t
+		r.latch, r.lapsed = t, 0
 		note(bot, "KLR start " .. hitting .. " hitting, alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()))
 	end
 	if r.latch ~= nil and r.loc ~= nil then

@@ -789,6 +789,56 @@ def test_high_ground_entry_needs_a_lead_that_lasts_and_is_left_in_time(rt):
     clean(rt, "high ground entry")
 
 
+def test_after_the_first_barracks_the_team_goes_back_in(rt):
+    """Real games end a median 4 to 6 minutes after the first barracks, with one more entry. A mid barracks is
+    down, the wave is back at their base, minute 34. Ahead on the scoreboard with heroes level: the push on that
+    lane is called and not held back, by everyone. One of theirs dead for a while: the close-out goes there. Not
+    ahead and level: held (they take Roshan or wait for a pick). A Roshan call nobody acts on is not repeated all
+    game."""
+    def setup(ahead, dead=0, minute=34):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "solo_share": 0, "roshan": 0, "trace": 1}
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
+        g.set_time(minute * 60 - 10)
+        for lane, a in ((hz.LANE_MID, 0.78), (hz.LANE_TOP, 0.5), (hz.LANE_BOT, 0.5)):
+            g.event("front", lane=lane, amount=a)
+        for tid in (3, 4, 5):
+            g.event("tower", team=D, id=tid, gone=True)
+        g.W.barracks[D][2]._alive = False
+        if ahead:
+            g.event("kills", pid=1, n=12)
+        else:
+            for tid in (0, 3, 6):                                    # towers even: not "ahead" on buildings either
+                g.event("tower", team=R, id=tid, gone=True)
+        for pid in (9,):
+            g.event("level", pid=pid, level=20)
+        quiet(g, 0)
+        g.S(R).Closing(g.with_bot(0))
+        g.set_time(minute * 60)
+        if dead:
+            g.event("kill", pid=9, by=0)
+            g.event("dead_for", pid=9, seconds=200)
+        quiet(g, 0)
+        return g
+    g = setup(True)
+    assert g.S(R).TeamLane(g.with_bot(0)) == hz.LANE_MID
+    assert all(g.desire(pid, "push_mid", 0.3) >= 0.75 for pid in range(5))
+    g = setup(True, dead=1)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_MID and g.desire(2, "push_mid", 0.3) >= 0.9
+    g = setup(False)
+    assert all(g.desire(pid, "push_mid", 0.9) <= 0.25 for pid in range(5))
+    # Roshan calls that come to nothing: two, then a long pause
+    g = rosh_game(rt, minute=30, knobs={"trace": 1})
+    rt.reset()
+    for step in range(200):
+        g.desire(0, "roshan", 0.1)
+        g.W.time = g.W.time + 1
+        g.event("dead_for", pid=9, seconds=40)
+        g.event("alone", pid=0, seconds=60)
+    calls = [c for c in rt.diag()["chat"] if "KLR call alive" in c]
+    assert len(calls) == 2, calls
+    clean(rt, "after the barracks")
+
+
 def test_the_lane_is_picked_by_what_is_standing(rt):
     """Three of theirs dead at minute 22, the Radiant five at the bottom of the map. All outer towers up: the lane
     whose outer tower is nearest (bottom), not the one pushed furthest (top). Top's outer towers gone and no right
