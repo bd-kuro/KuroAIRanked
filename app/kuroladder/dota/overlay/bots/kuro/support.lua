@@ -16,7 +16,9 @@ end
 
 -- Medians by medal, Herald .. Immortal, read at the skill in the middle of each medal and joined by straight lines.
 local MEDAL_S = { 0.064, 0.19, 0.32, 0.45, 0.58, 0.71, 0.84, 0.95 }
-local SMOKES = { 0.0, 0.2, 2.0, 4.5, 5.0, 6.0, 5.5, 6.0 }             -- used per team per game
+-- (Herald and Guardian: the median game has none, but team rates of 0.2-0.4 per 10 minutes after 10:00 were measured
+-- on 362 replays, findings/dota-macro.md: some games have one. The rest agree between the two samples.)
+local SMOKES = { 0.4, 0.7, 2.0, 4.5, 5.0, 6.0, 5.5, 6.0 }             -- used per team per game
 local SMOKE_FIRST = { 18.6, 19.7, 15.7, 12.3, 10.6, 10.3, 9.2, 7.4 }  -- minute of the team's first
 local STACKS = { 1.5, 2.0, 2.5, 3.0, 3.5, 5.5, 5.5, 7.0 }             -- camps stacked per team per game
 local SENTRY5 = { 3.0, 2.4, 3.3, 3.2, 3.2, 3.8, 3.3, 4.3 }            -- pos 5 sentries per 10 minutes

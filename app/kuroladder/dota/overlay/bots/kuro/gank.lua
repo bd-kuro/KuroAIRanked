@@ -278,7 +278,8 @@ function G.Desire(bot, base)
 	local key = (pos >= 2 and pos <= 4) and "nextScan" or "nextScanOther"
 	if r.gank == nil and t >= (r[key] or 0) and bot:IsAlive() and t >= 60 * knob("gank_from", 10) then
 		r[key] = t + knob("gank_scan", 1)
-		local gap = slope("gank_gap", 70, 45, s) * (1.3 - 0.6 * persona(bot).aggr)
+		-- nearly the same at every rank: real teams make about 3 pick-offs per 10 minutes from Herald to Immortal
+		local gap = slope("gank_gap", 60, 50, s) * (1.3 - 0.6 * persona(bot).aggr)
 		if t - r.lastEnd >= gap and fit(bot) then
 			local okScan = pcall(scan, bot, r, s)
 			if not okScan then r.gank = nil end
