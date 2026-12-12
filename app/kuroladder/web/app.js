@@ -60,10 +60,10 @@ const pname = (r) => `${r.clan ? `<span class="clan">&lt;${esc(r.clan)}&gt;</spa
 
 /* ---------------------------------------------------------------- navigation */
 // one section per game, then the things that belong to the app as a whole
-const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["chat", "Chat"], ["friends", "Friends"], ["matches", "Matches"], ["stats", "Stats"], ["learn", "Learn"], ["events", "Tournaments"], ["orgs", "Orgs"], ["profile/0", "Profile"],
+const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["chat", "Chat"], ["friends", "Friends"], ["matches", "Matches"], ["stats", "Stats"], ["learn", "Learn"], ["events", "Tournaments"], ["orgs", "Orgs"], ["clans", "Clans"], ["profile/0", "Profile"],
   ["", "Dota 2"], ["dota", "Play"], ["dladder", "Ladder"], ["dchat", "Chat"], ["dfriends", "Friends"], ["dteams", "Teams & orgs"], ["dmatches", "Matches"], ["dstats", "Stats"], ["dlearn", "Learn"], ["dcups", "Tournaments"], ["dprofile", "Profile"],
   ["", "KuroLadder"], ["inbox", "Inbox"], ["settings", "Settings"], ["dev", "Dev tools"]];
-const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams" };      // pages that light up another entry
+const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams", clan: "clans" };      // pages that light up another entry
 // each game's section of the menu can be folded away; the choice is remembered on this PC
 function navShut() { if (S.navShut) return S.navShut; try { return JSON.parse(localStorage.getItem("kl_nav_shut") || "{}") || {}; } catch (e) { return {}; } }
 document.addEventListener("click", (e) => {
@@ -89,7 +89,8 @@ function drawRail() {
     const n = k === "events" && st && st.event && st.event.waiting ? "match"
       : k === "inbox" && st && st.inbox_unread ? st.inbox_unread
       : k === "dchat" && SOC.dota.unread ? SOC.dota.unread : k === "dfriends" && SOC.dota.requests ? SOC.dota.requests
-      : k === "chat" && SOC.sc2.unread + SOC.sc2.requests ? SOC.sc2.unread + SOC.sc2.requests : "";
+      : k === "chat" && SOC.sc2.unread + SOC.sc2.requests ? SOC.sc2.unread + SOC.sc2.requests
+      : k === "clans" && st && st.clan && st.clan.alerts ? st.clan.alerts : "";
     if (typeof n === "number") pending += n; else if (n) pending += 1;
     if (shut[sec]) return;
     parts.push(`<a class="${on ? "on" : ""}" href="#/${k}">${label}${n ? `<span class="tag">${n}</span>` : ""}</a>`);
@@ -112,7 +113,7 @@ async function render() {
     if (!S.state) await refreshState();
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
-    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
+    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
     await fn(arg);
     if (S.state && S.state.recap && !S.recapShown) showRecap(S.state.recap);
     else maybeTurnedPro();
@@ -738,7 +739,7 @@ async function pageProfile(id, page) {
       ${p.h2h_wins + p.h2h_losses ? `<h3 class="mt">You against them: ${p.h2h_wins}–${p.h2h_losses}</h3>${p.h2h.slice(0, 6).map((m) => `<div class="row spread small"><span class="link" onclick="go('match/${m.id}')">${m.outcome === "win" ? '<b class="win">WIN</b>' : m.outcome === "loss" ? '<b class="loss">LOSS</b>' : esc(m.outcome)} on ${esc(m.map_name)}</span><span class="dim">${ago(m.ts)}</span></div>`).join("")}` : ""}
       ${p.retired ? "" : `<button class="btn mt" id="challenge">Play an unranked game against them</button>`}</div>`;
   $("#page").innerHTML = `<div class="row wrap" style="gap:22px;margin-bottom:22px">${face(p, 96)}${emblem(p.league, p.tier, 96)}
-      <div><h1>${pname(p)}${p.is_player ? "" : tagHuman(p)}${p.rivalry && p.rivalry.rival ? ' <span class="badge rival">rival</span>' : ""}</h1>${wears ? `<div class="ptitle">${proTitle(p.progress.title) ? PRO_MARK + " " : ""}${esc(wears)}</div>` : ""}<div class="row gap6 wrap">${regionTag(p.region)}${raceChip(p.race)}<b class="lg-${p.league}">${esc(p.league_name)}</b>${p.ranked ? `<span class="muted num">${p.mmr} MMR, rank ${p.rank} of ${p.total}</span>` : `<span class="muted">placement ${p.placements} of 5</span>`}${status}</div>
+      <div><h1>${pname(p)}${p.is_player ? "" : tagHuman(p)}${p.rivalry && p.rivalry.rival ? ' <span class="badge rival">rival</span>' : ""}</h1>${wears ? `<div class="ptitle">${proTitle(p.progress.title) ? PRO_MARK + " " : ""}${esc(wears)}</div>` : ""}<div class="row gap6 wrap">${regionTag(p.region)}${raceChip(p.race)}<b class="lg-${p.league}">${esc(p.league_name)}</b>${p.ranked ? `<span class="muted num">${p.mmr} MMR, rank ${p.rank} of ${p.total}</span>` : `<span class="muted">placement ${p.placements} of 5</span>`}${status}${clanProfileBits(p)}</div>
       <div class="muted small mt8">${esc(p.background || "")}${p.activity ? ". " + esc(p.activity) : ""}${p.arc === "rising" ? ". On the rise lately" : p.arc === "falling" ? ". Has been slipping lately" : ""}${p.country ? ". " + esc(p.country) : ""}</div>${picTools}</div></div>
     <div class="tiles mb">${p.progress ? `<div class="tile"><div class="v num">${p.progress.account.level}</div><div class="k">account level</div></div>` : ""}<div class="tile"><div class="v num">${p.wins}–${p.losses}</div><div class="k">this act</div></div><div class="tile"><div class="v num">${pct(p.wins, p.losses)}</div><div class="k">act win rate</div></div>
       <div class="tile"><div class="v num">${p.career_wins}–${p.career_losses}</div><div class="k">all time</div></div><div class="tile"><div class="v num">${p.peak || "–"}</div><div class="k">peak MMR</div></div>
@@ -750,6 +751,7 @@ async function pageProfile(id, page) {
     <div class="pager"><button class="btn" id="prev" ${p.page <= 0 ? "disabled" : ""}>Newer</button><span class="muted num">Page ${p.page + 1} of ${pages}</span><button class="btn" id="next" ${p.page >= pages - 1 ? "disabled" : ""}>Older</button></div>`;
   $("#prev").onclick = () => pageProfile(id, p.page - 1); $("#next").onclick = () => pageProfile(id, p.page + 1);
   if ($("#challenge")) $("#challenge").onclick = () => queue("unranked", { bot_id: p.id });
+  clanProfileWire(p);
   if ($("#titlesel")) $("#titlesel").onchange = async (e) => { try { await api("title", { id: e.target.value }); toast(e.target.value ? "Title set." : "Title removed."); pageProfile(id, p.page); } catch (err) { toast(err.message); } };
   if ($("#picbtn")) { $("#picbtn").onclick = () => $("#picfile").click();
     $("#picfile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return;
