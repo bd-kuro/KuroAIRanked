@@ -814,7 +814,9 @@ local function objective(kind, bot, d, s)
 	end
 	if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
 	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
-	local want = slope("objective", 0.55, 0.86, s)
+	-- (was 0.55 at the bottom to 0.86 at the top: below the farm loop's 0.70 under about 3000 MMR, so low-rank teams
+	-- with the numbers farmed instead; real towers fall on the same clock at every rank)
+	local want = slope("objective", 0.76, 0.86, s)
 	if t > late then want = math.max(want, knob("late_want", 0.8)) end
 	if aegis and knob("aegis_push", 1) == 1 then want = math.max(want, knob("aegis_want", 0.88)) end
 	if want > d then
@@ -823,6 +825,28 @@ local function objective(kind, bot, d, s)
 	end
 	return d
 end
+
+-- A free tower: an outer tower of theirs (tier 1 or 2) with this bot's creep wave at it and no hero of theirs in
+-- sight anywhere near. Real towers fall on the same clock at every rank, mostly to one or two heroes with nobody
+-- defending (1.4-2.0 buildings every five minutes before 20:00 at every medal), so this does not depend on skill:
+-- anyone near hits it. Returns the desire for this lane, or nil.
+local function freeTower(kind, bot, d)
+	local lane = PUSH_LANE[kind]
+	if lane == nil or knob("free_towers", 1) ~= 1 or not bot:IsAlive() then return nil end
+	local t = DotaTime()
+	if t < 60 * knob("free_from", 9) then return nil end
+	if bot:GetHealth() < knob("free_hp", 0.5) * bot:GetMaxHealth() then return nil end
+	local tw = outerTower(lane)
+	if tw == nil then return nil end
+	if GetUnitToUnitDistance(bot, tw) > knob("free_range", 2600) then return nil end
+	-- its wave is there: the lane front within reach of the tower
+	if GetUnitToLocationDistance(tw, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("free_wave", 900) then return nil end
+	for _, u in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+		if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() and GetUnitToUnitDistance(u, tw) < knob("free_clear", 2000) then return nil end
+	end
+	return knob("free_want", 0.76)
+end
+M.FreeTower = function(kind, bot, d) local ok, v = pcall(freeTower, kind, bot, d) if ok then return v end return nil end
 
 -- Split push: with the teams even, a better offlaner (and at the top, the carry) takes a stretch to push the side
 -- lane nearest to them, so the other team has to send someone. Comes in minute-long stretches, never into heroes.
@@ -1021,6 +1045,10 @@ function M.Desire(kind, bot, d)
 	if PUSH_LANE[kind] and knob("split", 1) == 1 then
 		local ok, v = pcall(split, kind, bot, d, s)
 		if ok and type(v) == "number" then d = v end
+	end
+	if PUSH_LANE[kind] then
+		local v = M.FreeTower(kind, bot, d)
+		if type(v) == "number" and v > d then d = v end
 	end
 	return d
 end

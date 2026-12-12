@@ -842,6 +842,45 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     clean(rt, "after the barracks")
 
 
+def test_free_towers_are_taken_at_every_rank(rt):
+    """Minute 14, the Radiant carry's bottom wave is at the Dire tier-1, nobody of theirs in sight: the carry wants
+    the push at 0.76 (above the farm loop's 0.70) at 600 MMR as at 5700. Not with a Dire hero in sight near the
+    tower, not when the wave is elsewhere, not for a bot far away, not under half health, not with free_towers 0.
+    And a numbers-lead push now wants 0.76 or more at the bottom of the ladder (was 0.63 at 1500)."""
+    def setup(mmr, knobs=None, wave_at_tower=True, foe=False, far=False, hp=None):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "persona": 0, "split": 0}
+        kn.update(knobs or {})
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
+        g.set_time(14 * 60)
+        tw = g.W.towers[D][6]
+        a = g.env(R).GetAmountAlongLane(hz.LANE_BOT, tw._loc).amount
+        g.event("front", lane=hz.LANE_BOT, amount=(a - 0.02) if wave_at_tower else 0.45)
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+        if foe:
+            g.event("place", pid=5, x=tw._loc.x + 600, y=tw._loc.y + 600, seconds=999)
+        off = 6000 if far else 900
+        g.event("place", pid=0, x=tw._loc.x - off, y=tw._loc.y - off * 0.3, seconds=999)
+        if hp:
+            g.event("low_hp", pid=0, frac=hp, seconds=60)
+        quiet(g, 0)
+        return g
+    for mmr in (600, 5700):
+        assert setup(mmr).desire(0, "push_bot", 0.3) == pytest.approx(0.76), mmr
+        assert setup(mmr).desire(0, "push_mid", 0.3) == pytest.approx(0.3)
+    for kw in (dict(foe=True), dict(wave_at_tower=False), dict(far=True), dict(hp=0.4), dict(knobs={"free_towers": 0})):
+        assert setup(600, **kw).desire(0, "push_bot", 0.3) < 0.5, kw
+    # the numbers-lead push at the bottom of the ladder
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(600),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "persona": 0, "closing": 0, "free_towers": 0})
+    g.set_time(22 * 60)
+    g.event("dead_for", pid=9, seconds=60)
+    quiet(g)
+    lane = PUSH[g.S(R).TeamLane(g.with_bot(2))]
+    assert g.desire(2, lane, 0.3) >= 0.76
+    clean(rt, "free towers")
+
+
 def test_closeout_is_held_after_the_edge_and_is_small_before_minute_20(rt):
     """Two of theirs die at minute 16 and are back 43 s later. The push is not dropped when they respawn: it is held
     until 105 s after the last death (65 s from minute 20), unless the team is outnumbered. Before minute 20 only
