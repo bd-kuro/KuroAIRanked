@@ -1,7 +1,7 @@
 -- KuroLadder report hook (test version 0.1). Prints status lines to the console only.
 -- Lines start with "[KUROLADDER]" so the app can find them in console.log.
 local R = {}
-local VERSION = "1.4"
+local VERSION = "1.5"
 local loaded = false
 local lastBeat = -1000
 local ended = false
