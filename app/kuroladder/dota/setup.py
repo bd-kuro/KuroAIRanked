@@ -175,6 +175,28 @@ do
 	end
 end
 """
+_GANK_HOOK = """
+-- KuroLadder: pick-offs after the lanes: two or three collapse on a hero seen alone (kuro/gank.lua)
+do
+	local okKG, KGank = pcall(require, GetScriptDirectory()..'/kuro/gank')
+	if okKG and type(KGank) == 'table' and GetDesire and Think then
+		local kgDesire, kgThink = GetDesire, Think
+		function GetDesire()
+			local d = kgDesire()
+			local ok, k = pcall(KGank.Desire, GetBot(), d)
+			if ok and k ~= nil then return k end
+			return d
+		end
+		function Think()
+			if KGank.Active(GetBot()) then
+				local ok = pcall(KGank.Think, GetBot())
+				if ok then return end
+			end
+			return kgThink()
+		end
+	end
+end
+"""
 _SMOKE_HOOK = """
 -- KuroLadder: Smoke of Deceit by rank: how many a game, when the first one comes, and for a called gank (kuro/support.lua)
 do
@@ -288,6 +310,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("item_purchase_generic.lua", "", _BUY_HOOK, "prepend"),
     # supports by rank (kuro/support.lua): stacking, smokes, and the other ward type for each support
     ("mode_farm_generic.lua", None, _SUPPORT_HOOK),
+    ("mode_roam_generic.lua", None, _GANK_HOOK),
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),

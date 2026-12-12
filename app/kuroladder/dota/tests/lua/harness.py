@@ -422,6 +422,9 @@ class Game:
     def Sup(self, team):
         return self.g.byTeam[team].env.require("bots/kuro/support")
 
+    def Gank(self, team):
+        return self.g.byTeam[team].env.require("bots/kuro/gank")
+
     def env(self, team):
         return self.g.byTeam[team].env
 

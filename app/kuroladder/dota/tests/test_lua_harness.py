@@ -1218,6 +1218,235 @@ def test_supports_buy_the_other_ward_type(jit):
     clean(jit, "ward buying", ours_only=True)
 
 
+# ------------------------------------------------------------------------------------------------- pick-offs
+SPOT = (-1500, -1500)              # open ground on the Radiant side of the river: no Dire tower anywhere near
+FAR_R, FAR_D = (-6800, -6400), (6800, 6300)
+
+
+def gank_game(rt, mmr=3000, seed=1, minute=15, knobs=None, team=1.0, others=0, near=(1, 2, 3), target_at=SPOT):
+    """Dire's pid 5 stands at `target_at` in sight; `others` more Dire heroes stand 600 from it; the rest of Dire is
+    at home. Radiant's `near` bots are 1500-2100 away, the others at their fountain."""
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "stacks": 0}
+    kn.update(knobs or {})
+    tr = hz.default_traits()
+    for h in tr:
+        tr[h]["team"] = team
+    g = rt.game(seed=seed, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(mmr), traits=tr, knobs=kn,
+                start_at=60 * minute)
+    put = lambda pid, x, y: g.event("place", pid=pid, x=x, y=y, seconds=99999)
+    put(5, *target_at)
+    for i, pid in enumerate(range(6, 10)):
+        if i < others:
+            put(pid, target_at[0] + 600, target_at[1] + 200 * i)
+        else:
+            put(pid, FAR_D[0] - 150 * i, FAR_D[1])
+    for pid in range(5):
+        if pid in near:
+            put(pid, target_at[0] - 1500 - 200 * pid, target_at[1] - 300 * pid)
+        else:
+            put(pid, FAR_R[0] + 150 * pid, FAR_R[1])
+    quiet(g, 0)
+    return g
+
+
+def gank_of(g, team=R):
+    r = g.Gank(team).Team(g.with_bot(1 if team == R else 6))
+    return r, (r.gank if r.gank is not None else None)
+
+
+def members(gk):
+    return sorted(int(k) for k in gk.members.keys())
+
+
+def test_pickoff_two_or_three_collapse_on_a_hero_seen_alone(rt):
+    g = gank_game(rt, 4500)
+    d = dict((pid, g.desire(pid, "roam", 0.1)) for pid in range(5))
+    r, gk = gank_of(g)
+    assert gk is not None and gk.pid == 5 and not gk.smoke and not gk.reckless
+    ms = members(gk)
+    assert 2 <= len(ms) <= 3 and set(ms) <= {1, 2, 3}, ms
+    for pid in range(5):
+        if pid in ms:
+            assert 0.72 <= g.desire(pid, "roam", 0.1) <= 0.86
+            assert g.desire(pid, "roam", 0.95) == 0.95                 # something urgent of the base script's wins
+        else:
+            assert g.desire(pid, "roam", 0.1) == pytest.approx(d[pid]) and d[pid] < 0.2
+    # going: walk at it, and once in reach hit it, with the hero's spells pointed at the same target
+    G = g.Gank(R)
+    b = g.with_bot(ms[0])
+    assert G.Active(b)
+    G.Think(b)
+    assert b._lastAction == "Action_MoveToLocation" and rt.same(b._target, g.bot(5))
+    g.event("place", pid=ms[0], x=SPOT[0] - 100, y=SPOT[1], seconds=60)
+    b = g.with_bot(ms[0])
+    G.Think(b)
+    assert b._lastAction == "Action_AttackUnit"
+    # the kill: over, and no new call at once
+    g.event("kill", pid=5, by=ms[0])
+    quiet(g, 1)
+    g.desire(ms[0], "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is None and r.last.why == "kill"
+    clean(rt, "pick-off", ours_only=True)
+
+
+def test_pickoff_is_not_called_when_it_should_not_be(rt):
+    """Not alone, under its tower, before the lanes end, a team that is closing out, no skill table, ganks=0, only
+    one bot in reach, or a caller in an "under" misread: no gank, and the roam mode's own answer stands."""
+    def none(g, why):
+        for pid in range(5):
+            assert g.desire(pid, "roam", 0.1) < 0.2, why
+        assert gank_of(g)[1] is None, why
+    none(gank_game(rt, 4500, others=1), "two of them")
+    none(gank_game(rt, 4500, minute=8), "lanes")
+    none(gank_game(rt, 4500, knobs={"ganks": 0}), "knob")
+    none(gank_game(rt, 4500, near=(1,)), "one bot")
+    none(gank_game(rt, 4500, near=(0, 4)), "carry and hard support far from it do not start one")
+    g = gank_game(rt, 4500, target_at=(0, 0))
+    tw = g.W.towers[D][3]                                               # the Dire mid tier-1
+    g.event("place", pid=5, x=tw._loc.x - 300, y=tw._loc.y - 300, seconds=999)
+    for pid in (1, 2, 3):
+        g.event("place", pid=pid, x=tw._loc.x - 1800 - 100 * pid, y=tw._loc.y - 1800, seconds=999)
+    quiet(g, 0)
+    none(g, "under its tower")
+    g = gank_game(rt, 4500)
+    for pid in (1, 2, 3):
+        b = g.bot(pid)
+        b.kuroMis, b.kuroMisUntil = "under", g.time + 999
+    none(g, "under")
+    g = gank_game(rt, 4500, minute=20)
+    g.event("kill_n", team=D, n=3, pids=[7, 8, 9])
+    quiet(g, 1)
+    assert g.S(R).Closing(g.with_bot(1)) is not None
+    for pid in range(5):
+        g.desire(pid, "roam", 0.1)
+    assert gank_of(g)[1] is None
+    g = rt.game(seed=2, light=True, no_selection=True, set_assigned_role=True, skill=None, start_at=900)
+    assert g.desire(1, "roam", 0.1) == 0.1
+    clean(rt, "no pick-off", ours_only=True)
+
+
+def test_pickoff_size_follows_rank_and_the_team_trait(jit):
+    """Heroes on a pick-off: 2.3 at Herald, 2.7 at Divine. Three are in reach every time; a caller's friends who
+    do not play for the team stay away more often."""
+    def mean(mmr, team=1.0, seeds=range(1, 41)):
+        sizes = []
+        for sd in seeds:
+            g = gank_game(jit, mmr, seed=sd, team=team)
+            g.desire(1, "roam", 0.1)
+            gk = gank_of(g)[1]
+            sizes.append(len(members(gk)) if gk is not None else 0)
+        return sum(sizes) / float(len(sizes))
+    lo, hi = mean(380), mean(5000)
+    assert 2.1 <= lo <= 2.5 and 2.5 <= hi <= 2.9 and hi > lo + 0.15, (lo, hi)
+    assert mean(5000, team=0.0) < hi - 0.2
+    clean(jit, "pick-off size", ours_only=True)
+
+
+def test_pickoff_is_called_off_when_more_of_them_show_up(rt):
+    g = gank_game(rt, 5400)
+    for pid in (1, 2, 3):
+        g.desire(pid, "roam", 0.1)
+    assert gank_of(g)[1] is not None
+    for i, pid in enumerate((6, 7)):
+        g.event("place", pid=pid, x=SPOT[0] + 300 + 100 * i, y=SPOT[1] + 200, seconds=999)
+    for _ in range(4):
+        quiet(g, 1)
+        for pid in (1, 2, 3):
+            g.desire(pid, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is None and r.last.why == "called off"
+    assert g.desire(1, "roam", 0.1) < 0.2                               # and not straight back in: three of them now
+    # the target gets away into the fog: given up after a few seconds
+    g = gank_game(rt, 5400)
+    g.desire(1, "roam", 0.1)
+    g.event("unseen", pid=5)
+    for _ in range(9):
+        quiet(g, 1)
+        g.desire(1, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is None and r.last.why == "lost"
+    clean(rt, "pick-off off", ours_only=True)
+
+
+def test_pickoff_bad_calls_and_checking_the_map(jit):
+    """A misread ("over") makes the call a bad one: a hero that is not alone, and nobody calls it off when a third
+    turns up. And a hero whose friend dropped out of sight beside it five seconds ago: a strong, aware caller
+    looked at the map and mostly leaves it; a weak one mostly goes."""
+    g = gank_game(jit, 3000, others=1)
+    for pid in (1, 2, 3):
+        b = g.bot(pid)
+        b.kuroMis, b.kuroMisUntil = "over", g.time + 999
+    g.desire(1, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is not None and gk.reckless and len(members(gk)) == 3
+    g.event("place", pid=7, x=SPOT[0] + 300, y=SPOT[1] - 200, seconds=999)
+    for _ in range(6):
+        quiet(g, 1)
+        g.desire(1, "roam", 0.1)
+    assert gank_of(g)[1] is not None
+
+    def went(mmr, seeds=range(1, 31)):
+        n = 0
+        for sd in seeds:
+            g = gank_game(jit, mmr, seed=sd, others=1)
+            g.event("unseen", pid=6, seconds=5)
+            quiet(g, 0)
+            g.desire(1, "roam", 0.1)
+            n += gank_of(g)[1] is not None
+        return n
+    lo, hi = went(380), went(5700)
+    assert lo >= 18 and hi <= 8, (lo, hi)
+    clean(jit, "pick-off calls", ours_only=True)
+
+
+def test_smoke_gank(rt):
+    """A smoke is due, the hard support holds it and the pos 4 stands beside it: they go under smoke at a hero seen
+    alone well outside normal gank reach, or, with nobody in sight, to where one was last seen."""
+    def setup(hunt):
+        g = gank_game(rt, 5700, minute=12, knobs={"smoke_first_jitter": 0}, near=())
+        g.W.stock = rt.table({"item_smoke_of_deceit": 2})
+        b = g.with_bot(4)
+        b._gold = 900
+        assert b.ActionImmediate_PurchaseItem(b, "item_smoke_of_deceit") == g.env(R).PURCHASE_ITEM_SUCCESS
+        for i, pid in enumerate((3, 4)):
+            g.event("place", pid=pid, x=SPOT[0] - 4600 - 150 * i, y=SPOT[1] - 1500, seconds=999)
+        if hunt:
+            for pid in range(5, 10):
+                g.event("unseen", pid=pid, seconds=(8 if pid == 5 else 100))
+        quiet(g, 0)
+        return g
+    g = setup(False)
+    g.desire(3, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is not None and gk.smoke and not gk.hunt and members(gk) == [3, 4]
+    d, _, kind, why = g.smoke(4, 0)
+    assert d > 0 and why == "kuro_smoke"
+    assert g.desire(4, "roam", 0.1) >= 0.72 and g.desire(0, "roam", 0.1) < 0.2
+    g = setup(True)
+    g.desire(3, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is not None and gk.smoke and gk.hunt and gk.pid is None
+    G = g.Gank(R)
+    b = g.with_bot(3)
+    G.Think(b)
+    assert b._lastAction == "Action_MoveToLocation"
+    g.event("unseen", pid=5, on=False)                                  # it walks into view as they arrive
+    g.event("place", pid=3, x=SPOT[0] - 900, y=SPOT[1], seconds=99)
+    quiet(g, 1)
+    g.desire(3, "roam", 0.1)
+    r, gk = gank_of(g)
+    assert gk is not None and gk.pid == 5
+    # no smoke due (a Herald team): the two of them, 4600 away, do nothing
+    g = gank_game(rt, 380, minute=22, near=())
+    for i, pid in enumerate((3, 4)):
+        g.event("place", pid=pid, x=SPOT[0] - 4600 - 150 * i, y=SPOT[1] - 1500, seconds=999)
+    quiet(g, 0)
+    g.desire(3, "roam", 0.1)
+    assert gank_of(g)[1] is None
+    clean(rt, "smoke gank", ours_only=True)
+
+
 @pytest.mark.xfail(strict=True, reason="F4: Open Hyper AI replaces print() for the whole team VM (FunLib/aba_global_overrides.lua:74, "
                                        "a no-op unless Utils.DebugMode), so kuro/report.lua's [KUROLADDER] LOADED / BEAT / END "
                                        "lines never reach the console once upstream's files are loaded")

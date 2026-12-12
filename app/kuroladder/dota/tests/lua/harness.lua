@@ -314,7 +314,7 @@ local function loadBot(T, bot, cfg)
 		if env ~= nil then
 			local top = rawget(env, "GetDesire")
 			if type(top) == "function" then
-				B.probe[kind] = probeBase(top, { "ksDesire", "kfDesire" }, "kuroBase")
+				B.probe[kind] = probeBase(top, { "ksDesire", "kgDesire", "kfDesire" }, "kuroBase")
 				if B.probe[kind] == nil then violation("hook not found on GetDesire of " .. rel, "no kuroBase upvalue: the installer's hook did not wrap this file's GetDesire", { hero = bot._name }) end
 			elseif ok then
 				violation("no GetDesire after loading " .. rel, "the file loaded but defines no GetDesire", { hero = bot._name })
@@ -560,6 +560,13 @@ function Game:event(name, a)
 				foes[i]._loc = h._loc + Mock.Vector((a.dist or 600) + 40 * i, 30 * i, 0)
 				foes[i]._pinUntil = W.time + (a.seconds or 30)
 			end
+		end
+	elseif name == "unseen" then                      -- an enemy hero drops out of sight (a.seconds ago), or back in (a.on = false)
+		local h = W.byPid[a.pid]
+		if h then
+			h._hidden = a.on ~= false
+			h._hiddenAt = W.time - (a.seconds or 0)
+			h._seenLoc = h._loc
 		end
 	elseif name == "alone" then                       -- no enemy hero anywhere near this bot for a.seconds
 		local h = W.byPid[a.pid]

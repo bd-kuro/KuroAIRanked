@@ -396,6 +396,10 @@ function Unit:IsRooted() return self._rooted == true end
 -- (Whether Dota says false for a dead ally is not known. With false, Open Hyper AI's own utils.lua:1698 takes the
 -- length of nil inside the roshan, ward and laning GetDesire; see the report.)
 function Unit:CanBeSeen()
+	if self._hidden then
+		local c = World.current
+		if c ~= nil and c._team ~= self._team then return false end       -- out of the other team's sight
+	end
 	if self._alive then return true end
 	local cur = World.current
 	if World.dead_allies_unseen then return false end
@@ -428,7 +432,7 @@ function Unit:GetNearbyHeroes(radius, bEnemies, mode)
 	radius = min(radius or 1600, 1600)                 -- the real API caps this at 1600
 	local team = self._team
 	return nearby(self, World.heroes, radius, function(u)
-		if bEnemies then return u._team ~= team end
+		if bEnemies then return u._team ~= team and not u._hidden end
 		return u._team == team
 	end)
 end
@@ -911,7 +915,7 @@ local GLOBAL_CONSTANTS = {
 	InstallAncientDeathCallback = "nil", InstallHPChangeCallback = "nil", InstallOutpostCallback = "nil", InstallTeamPlayerCallback = "nil",
 	DebugDrawCircle = "nil", DebugDrawLine = "nil", DebugDrawText = "nil", DebugPause = "nil",
 	GetUnitPotentialValue = 0, GetBotAbilityByHandle = "nil", GetBotByHandle = "nil", IsTeamPlayer = true,
-	GetHeroLastSeenInfo = "seen", GetDroppedItems = "list", GetLaneFrontProgress = 0.5, GetTowerAttackTarget = "nil",
+	GetDroppedItems = "list", GetLaneFrontProgress = 0.5, GetTowerAttackTarget = "nil",
 	GetTimeOfDay = 0.3, GetItemDamage = 0, GetTeamPlayerCount = 5, GetOutposts = "list", GetWatchers = "list",
 	SetNextItemPurchaseValue = "nil", GetPlayerName = "bot",
 }
@@ -997,6 +1001,13 @@ function Mock.newTeamEnv(W, team)
 		return { closest_point = c, within = f >= 0 and f <= 1, distance = dist(p, c) }
 	end
 	function G.GetRoshanKillTime() return W.roshanKill end
+	-- where an enemy hero was last seen by this team, and how long ago (0 while it is in sight)
+	function G.GetHeroLastSeenInfo(pid)
+		local h = W.byPid[pid]
+		if h == nil or h._team == team then return {} end
+		if h._hidden then return { { location = h._seenLoc or h._loc, time_since_seen = W.time - (h._hiddenAt or W.time) } } end
+		return { { location = h._loc, time_since_seen = 0 } }
+	end
 	function G.GetItemStockCount(name) return (W.stock and W.stock[name]) or 1 end
 	function G.GetItemCost(name) return (W.cost and W.cost[name]) or 500 end
 	function G.GetNeutralSpawners()
@@ -1018,7 +1029,7 @@ function Mock.newTeamEnv(W, team)
 		listCache[kind] = out
 		local function add(list, pred) for _, u in ipairs(list) do if not u._gone and pred(u) then out[#out + 1] = u end end end
 		local mine = function(u) return u._team == team end
-		local theirs = function(u) return u._team == other and u._alive end
+		local theirs = function(u) return u._team == other and u._alive and not u._hidden end
 		if kind == K.UNIT_LIST_ALLIED_HEROES then add(W.heroes, mine)
 		elseif kind == K.UNIT_LIST_ENEMY_HEROES then add(W.heroes, theirs)
 		elseif kind == K.UNIT_LIST_ALLIED_CREEPS then add(W.creeps, function(u) return u._team == team and u._alive end)
