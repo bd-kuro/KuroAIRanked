@@ -293,14 +293,15 @@ setmetatable(Ability, { __index = function(_, k)
 	return nil
 end })
 local function newAbility(owner, name, slot, isItem)
-	return setmetatable({ _name = name, _owner = owner, _slot = slot, _item = isItem or false, _passive = false, _extra = false }, AbilityMT)
+	return setmetatable({ _name = name, _owner = owner, _slot = slot, _item = isItem or false, _passive = false, _extra = false, _talent = false }, AbilityMT)
 end
 function Ability:GetName() return self._name end
 function Ability:IsNull() return false end
 function Ability:IsItem() return self._item end
-function Ability:IsTalent() return self._name:sub(1, 14) == "special_bonus_" end
+function Ability:IsTalent() return self._talent == true or self._name:sub(1, 14) == "special_bonus_" end
 function Ability:IsHidden() return self._name == "generic_hidden" or self._extra == true end
 function Ability:IsPassive() return self._passive == true end
+function Ability:IsUltimate() return self._slot == 5 and not self._item end
 function Ability:GetCaster() return self._owner end
 function Ability:GetLevel()
 	if self._item then return 1 end
@@ -321,7 +322,7 @@ local ABILITY_CONSTANTS = {
 	GetTargetTeam = 2, GetTargetType = 1, GetTargetFlags = 0, GetSpecialValueInt = 0, GetSpecialValueFloat = 0,
 	GetAbilityDamage = 100, GetChannelTime = 0, GetDuration = 0, GetCurrentCharges = 1, GetInitialCharges = 1,
 	GetSecondaryCharges = 0, GetToggleState = false, GetAutoCastState = false, IsActivated = true, IsToggle = false,
-	IsUltimate = false, IsStolen = false, IsOwnersManaEnough = true, IsInAbilityPhase = false, IsChanneling = false,
+	IsStolen = false, IsOwnersManaEnough = true, IsInAbilityPhase = false, IsChanneling = false,
 	IsCombineLocked = false, IsAttributeBonus = false, GetEstimatedDamageToTarget = 0, GetAOERadius = 0,
 	GetHeroLevelRequiredToUpgrade = 1, IsHiddenWhenStolen = false, IsOwnersGoldEnough = true, GetPowerTreadsStat = 0,
 	ToggleAutoCast = "nil", CanBeDisassembled = false, IsStealable = true, ProcsMagicStick = true, IsSeasonal = false,
@@ -350,7 +351,7 @@ local function newUnit(kind, name, team, loc, hp)
 	nextHandle = nextHandle + 1
 	return setmetatable({ _kind = kind, _name = name, _team = team, _loc = loc, _hp = hp, _maxHp = hp, _alive = true,
 		_handle = nextHandle, _level = 1, _pid = -1, _gone = false, _mods = false, _human = false, _aegis = false,
-		_ancient = false, _channeling = false, _target = false, _attackTarget = false, _hitByHero = false,
+		_ancient = false, _channeling = false, _rooted = false, _levelFix = false, _target = false, _attackTarget = false, _hitByHero = false,
 		_hitByTower = false, _hitByCreep = false, _mode = 0, _modeDesire = 0 }, UnitMT)
 end
 Mock.newUnit = newUnit
@@ -390,6 +391,7 @@ function Unit:GetTarget() return self._target or nil end
 function Unit:SetTarget(u) self._target = u or false end
 function Unit:GetAttackTarget() return self._attackTarget or nil end
 function Unit:IsChanneling() return self._channeling == true end
+function Unit:IsRooted() return self._rooted == true end
 -- Seen by the team of the bot that is thinking: its own heroes always, anything else while it is alive.
 -- (Whether Dota says false for a dead ally is not known. With false, Open Hyper AI's own utils.lua:1698 takes the
 -- length of nil inside the roshan, ward and laning GetDesire; see the report.)
@@ -547,7 +549,7 @@ local UNIT_CONSTANTS = {
 	GetActualIncomingDamage = "arg1", GetEstimatedDamageToTarget = 100, GetOffensivePower = 100, GetRawOffensivePower = 100,
 	GetAttackCombatProficiency = 1, GetDefendCombatProficiency = 1, GetUnitPotentialValue = 0,
 	GetNextItemPurchaseValue = 0, SetNextItemPurchaseValue = "nil", GetTalent = "nil", GetHeroLevelRequiredToUpgrade = 1,
-	IsStunned = false, IsHexed = false, IsRooted = false, IsSilenced = false, IsMuted = false, IsDisarmed = false,
+	IsStunned = false, IsHexed = false, IsSilenced = false, IsMuted = false, IsDisarmed = false,
 	IsNightmared = false, IsBlind = false, IsBlockDisabled = false, IsEvadeDisabled = false, IsDominated = false,
 	IsMagicImmune = false, IsAttackImmune = false, IsInvisible = false, IsUnableToMiss = false, IsSpeciallyDeniable = false,
 	IsDeniable = false, IsCastingAbility = false, IsUsingAbility = false, IsInAbilityPhase = false, HasScepter = false,
@@ -756,6 +758,28 @@ local function place(W, h)
 	h._loc = h._spot + Vector((r() - 0.5) * 500, (r() - 0.5) * 500, 0)
 end
 
+-- A hero that is not in the world (for asking kuro/builds.lua about heroes the ten-hero game does not have):
+-- abilities = { three basic names, the ultimate }, talents = eight names (tier 1 left, tier 1 right, ...).
+function Mock.looseHero(name, team, pid, abilities, talents)
+	local h = newUnit("hero", name, team, FOUNTAIN[team], 600)
+	h._pid, h._role, h._items = pid, 1, {}
+	local byName, bySlot = {}, {}
+	local slots = { [0] = abilities[1], abilities[2], abilities[3], "generic_hidden", "generic_hidden", abilities[4] }
+	for slot = 0, 5 do
+		local a = newAbility(h, slots[slot], slot, false)
+		bySlot[slot] = a
+		byName[slots[slot]] = a
+	end
+	for i = 1, 8 do
+		local a = newAbility(h, talents[i], 5 + i, false)
+		a._talent = true
+		bySlot[5 + i] = a
+		byName[talents[i]] = a
+	end
+	h._abilities = { byName = byName, bySlot = bySlot }
+	return h
+end
+
 function Mock.kill(W, h, by)
 	if not h._alive then return end
 	h._alive, h._hp = false, 0
@@ -789,7 +813,7 @@ function Mock.step(W, dt)
 	local t = W.time
 	if t >= 0 then W.state = K.GAME_STATE_GAME_IN_PROGRESS elseif W.state ~= K.GAME_STATE_HERO_SELECTION then W.state = K.GAME_STATE_PRE_GAME end
 	for _, h in ipairs(W.heroes) do
-		h._level = levelAt(t, h._role)
+		h._level = h._levelFix or levelAt(t, h._role)
 		h._maxHp = 500 + 110 * h._level
 		h._maxMana = 250 + 60 * h._level
 		h._netWorth = 600 + floor(max(0, t) / 60 * (h._role <= 3 and 520 or 280))

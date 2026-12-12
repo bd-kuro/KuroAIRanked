@@ -1,13 +1,13 @@
 """Offline harness for the Dota 2 bot scripts: runs the installed Lua (Open Hyper AI + our overlay + our hooks)
 against a mock of the bot API, so Lua errors and broken behaviour show up without starting Dota.
 
-RERUN (one command, from the repository root, about 45 seconds on two cores):
+RERUN (one command, from the repository root; about 30 seconds on two idle cores, about 50 s of CPU):
 
     python3 -m pytest app/kuroladder/dota/tests/test_lua_harness.py -q
 
     -rx                      also list the known findings (the xfail reasons)
     KL_LUA_FUZZ_GAMES=20     a shorter fuzz run (default 200 games per runtime)
-    KL_LUA_FUZZ_DT=30        a finer fuzz clock (default one tick per 90 simulated seconds; 30 takes three times as long)
+    KL_LUA_FUZZ_DT=30        a finer fuzz clock (default one tick per 120 simulated seconds; 30 takes four times as long)
     KL_LUA_RESULTS=dir       keep the two worker result files (JSON: every error with its traceback) in dir
 
     PYTHONPATH=app python3 app/kuroladder/dota/tests/lua/harness.py coverage
@@ -20,17 +20,16 @@ What it does
   * builds the bots folder exactly as the app installs it (setup.build_pinned) and compiles every .lua file in it
   * loads it per team and per bot the way Dota does (see lua/harness.lua) on top of lua/mock_api.lua
   * plays a scripted 60-minute game with upstream's own code running under our hooks, on LuaJIT 2.1 and Lua 5.1
-  * plays 200 random games per runtime at one tick per 90 simulated seconds with only our own code loaded (the fuzz)
+  * plays 200 random games per runtime at one tick per 120 simulated seconds with only our own code loaded (the fuzz)
   * checks the behaviour our skill layer is meant to have (the scenario tests below)
 The two long parts run in two background processes started when the session starts; the tests that need them wait.
 
 KNOWN FINDINGS. These tests state the intended behaviour and are marked xfail(strict) with the reason, so the suite
 stays readable and still fails if anything else breaks. When a finding is fixed its test passes, strict xfail turns
 that into a failure, and the marker is then removed.
-  F1  mode_retreat_generic.lua does not compile once our hook is appended (it ends in `return X`)
-  F2  closing out: a farm / ward / Roshan / roam desire of 0.9 or more is left as it is, and outranks the push
-  F3  knob persona=0 does not switch off the `team` trait in the objective push
   F4  kuro/report.lua's console lines are swallowed by Open Hyper AI's own print override
+(F1 retreat file not compiling, F2 closing against urgent desires, F3 persona knob and the team trait: fixed in
+script 1.2; their tests are ordinary tests now.)
 """
 import json
 import os
@@ -45,7 +44,7 @@ sys.path.insert(0, os.path.join(HERE, "lua"))
 import harness as hz  # noqa: E402
 
 FUZZ_GAMES = int(os.environ.get("KL_LUA_FUZZ_GAMES", "200"))
-FUZZ_DT = int(os.environ.get("KL_LUA_FUZZ_DT", "90"))          # simulated seconds per fuzz tick
+FUZZ_DT = int(os.environ.get("KL_LUA_FUZZ_DT", "120"))          # simulated seconds per fuzz tick
 R, D = hz.TEAM_RADIANT, hz.TEAM_DIRE
 PUSH = {hz.LANE_TOP: "push_top", hz.LANE_MID: "push_mid", hz.LANE_BOT: "push_bot"}
 BASES = [0, 0.05, 0.25, 0.5, 0.75, 0.89, 0.9, 0.95, 1.0]
@@ -60,7 +59,7 @@ def workers():
     os.makedirs(out_dir, exist_ok=True)
     procs = {}
     # runtime -> (seconds of game per tick in the scripted game with upstream running, games of fuzz with upstream running)
-    plan = {"luajit21": ("12", "1"), "lua51": ("30", "0")}
+    plan = {"luajit21": ("15", "1"), "lua51": ("30", "0")}
     for kind in hz.RUNTIMES:
         out = os.path.join(out_dir, "worker_%s.json" % kind)
         if os.path.exists(out):
@@ -109,7 +108,7 @@ def jit(runtimes):
 
 def quiet(g, dt=1.0):
     """One frame in which nothing of the scripts is called: the world settles after events."""
-    g.tick(dt, real=False, think=False, modules=False)
+    g.tick(dt, quiet=True)
 
 
 def clean(rt, what="", ours_only=False):
@@ -122,32 +121,26 @@ def clean(rt, what="", ours_only=False):
 
 
 # ------------------------------------------------------------------------------------------------- the installed files
-@pytest.mark.xfail(strict=True, reason="F1: setup.py HOOKS appends the retreat hook after mode_retreat_generic.lua's final "
-                                       "`return X` (built file line 783), so the file does not compile: "
-                                       "\"mode_retreat_generic.lua:786: '<eof>' expected near 'do'\"")
 def test_every_installed_file_compiles(rt):
-    assert set(rt.compile_all()) - rt.needs_luajit == set()
-
-
-def test_only_the_retreat_file_fails_to_compile(rt):
-    """Guards the rest of the folder while F1 is open: nothing else may stop compiling. (On plain Lua 5.1 the
-    upstream files that use `goto` cannot compile; Dota runs LuaJIT, where they do.)"""
+    """Every .lua file of the folder as installed compiles (was F1: a hook appended after a file's final `return`).
+    On plain Lua 5.1 the upstream files that use `goto` cannot compile; Dota runs LuaJIT, where they do."""
     bad = rt.compile_all()
-    assert set(bad) - rt.needs_luajit <= {"bots/mode_retreat_generic.lua"}, bad
+    assert set(bad) - rt.needs_luajit == set(), bad
     if rt.kind == "luajit21":
-        assert set(bad) == {"bots/mode_retreat_generic.lua"}, bad
+        assert bad == {}, bad
+    assert not hz._built["repaired"], "a file needed the harness's repaired copy: %s" % list(hz._built["repaired"])
 
 
 def test_every_hook_wraps_its_function(jit):
     """Each mode file our installer touches ends up with our wrapper around GetDesire (and Think / the two usage
-    functions where it adds those). Run on the repaired copy for the retreat file (see F1)."""
+    functions where it adds those), and the Town Portal Scroll rule with our closing-out teleport."""
     g = jit.game(seed=2)
     rec = g.g.rec(g.g, 0)
     B = rec[0] if isinstance(rec, tuple) else rec
     for kind in hz.KINDS:
         assert B.probe[kind] is not None, "no hook found around GetDesire for " + kind
         assert B.probe[kind].orig is not None, "the hook around %s wraps nothing" % kind
-    for name in ("farm_think", "ability", "item"):
+    for name in ("farm_think", "ability", "item", "tp"):
         assert B.probe[name] is not None and B.probe[name].orig is not None, name
     clean(jit, "loading every hooked file for ten bots")
 
@@ -169,9 +162,11 @@ def test_the_harness_notices_planted_mistakes():
     farm.lua's Think, and a desire knob read with a default far out of range. A short fuzz run has to report all
     three, by file and line."""
     import shutil
+    target = "local minuteNow = math.floor(DotaTime() / 60)"
+    src = open(os.path.join(hz.setup.OVERLAY, "bots", "kuro", "skill.lua"), encoding="utf-8").read().split("\n")
+    line = [i + 1 for i, text in enumerate(src) if target in text][0]
     root = hz.planted_copy([
-        ("bots/kuro/skill.lua", "local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())\n\tif M.TeamHasAegis(bot) then lead = lead + 1 end                       --".split("\n")[0],
-         "local lead = aliveCount(bot:GetTeam()) - aliveCont(GetOpposingTeam())"),
+        ("bots/kuro/skill.lua", target, "local minuteNow = math.floor(DotaTim() / 60)"),
         ("bots/kuro/farm.lua", "\tif target.kind == \"walk\" then", "\tif target.kind == \"walk\" then bot:Action_MoveToLocatoin(target.loc)"),
         ("bots/kuro/farm.lua", 'return knob("kfarm_desire", 0.7)', 'return knob("kfarm_desire", 1.7)'),
     ])
@@ -181,9 +176,9 @@ def test_the_harness_notices_planted_mistakes():
         d = rt.diag()
     finally:
         shutil.rmtree(root, ignore_errors=True)
-    swallowed = [e for e in d["swallowed"].values() if e.get("ours") and "aliveCont" in e["msg"]]
-    assert swallowed and swallowed[0]["src"] == "bots/kuro/skill.lua" and swallowed[0]["line"] == 268, d["swallowed"].keys()
-    assert any(e["ours"] and e["name"] == "aliveCont" and e["line"] == 268 for e in d["unknown_globals"].values())
+    swallowed = [e for e in d["swallowed"].values() if e.get("ours") and "DotaTim" in e["msg"]]
+    assert swallowed and swallowed[0]["src"] == "bots/kuro/skill.lua" and swallowed[0]["line"] == line, d["swallowed"].keys()
+    assert any(e["ours"] and e["name"] == "DotaTim" and e["line"] == line for e in d["unknown_globals"].values())
     errors = [e for e in d["errors"].values() if "Action_MoveToLocatoin" in e["msg"]]
     assert errors and errors[0]["ours"] and errors[0]["src"] == "bots/kuro/farm.lua" and errors[0]["entry"] == "F.Think", d["errors"].keys()
     assert any(e["ours"] and e["name"] == "unit:Action_MoveToLocatoin" for e in d["unknown_methods"].values())
@@ -227,9 +222,16 @@ def test_scripted_game_called_everything(workers, kind):
         assert c.get("GetDesire[%s](set base)" % k, 0) == (50 if k == "farm" else 40) * ticks
     for name in ("S.MMR", "S.Skill", "S.Persona", "S.Misread", "S.Band", "S.Learned", "S.LastHitChance", "S.DenyChance", "S.PatienceFrom",
                  "S.TakeLastHit", "S.TeamLane", "S.Ahead", "S.Closing", "S.TeamHasAegis", "S.PreferCamps", "S.Track", "S.LaneEnd", "S.Lapse",
+                 "tpscroll rule(hook only)",
                  "J.IsInLaningPhase", "GetDesire[laning overlay]", "AbilityUsageThink(real)", "ItemUsageThink(real)"):
         assert c.get(name, 0) == 10 * ticks, (name, c.get(name))
     assert c.get("TeamThink", 0) == 2 * ticks
+    assert c.get("S.CloseTP", 0) == 5 * ticks
+    assert c.get("S.HoldOffHighGround", 0) == 30 * ticks and c.get("B.Allow", 0) == 50 * ticks
+    assert c.get("ItemPurchaseThink(real)", 0) > 0 and c.get("tpscroll rule(real)", 0) > 0
+    assert c.get("S.HoldOffHighGround said hold", 0) > 0 and c.get("tpscroll hook teleports", 0) > 0
+    # kuro/builds.lua through the J.SetUserHeroInit hook, when upstream loaded each hero: every bot got our build
+    assert all(n >= 4 for n in workers(kind)["real"]["build_len"]), workers(kind)["real"]["build_len"]
     assert c.get("F.Think", 0) > 0 and c.get("Think[farm](our routine active)", 0) > 0 and c.get("Think[laning]", 0) > 0
     assert c.get("AbilityUsageThink ran", 0) > 0 and c.get("AbilityUsageThink lapsed", 0) > 0
     picked = workers(kind)["real"]["picked"]
@@ -239,7 +241,7 @@ def test_scripted_game_called_everything(workers, kind):
 @pytest.mark.parametrize("kind", hz.RUNTIMES)
 def test_fuzz_no_error(workers, kind):
     """200 games of random events and random lineups (a quarter of them deliberately broken lineup files), one tick
-    every 90 simulated seconds, our own code only: no Lua error at all, and none swallowed."""
+    every 120 simulated seconds, our own code only: no Lua error at all, and none swallowed."""
     res = workers(kind)
     assert res["fuzz_stats"]["games"] == FUZZ_GAMES and res["fuzz_stats"]["ticks"] == (3600 // FUZZ_DT) * FUZZ_GAMES
     d = res["fuzz"]
@@ -260,6 +262,8 @@ def test_fuzz_contracts_hold_for_valid_lineups(workers, kind):
     c = d["calls"]
     for name in ("camp", "lane", "walk", "deep", "idle"):
         assert c.get("F.Think kind=" + name, 0) > 0, "the fuzz never reached kuro/farm.lua's '%s' branch" % name
+    for name in ("S.CloseTP gave a location", "tpscroll hook teleports", "S.HoldOffHighGround said hold", "B.Allow said no"):
+        assert c.get(name, 0) > 0, "the fuzz never reached: " + name
 
 
 def test_fuzz_with_upstream_running(workers):
@@ -327,16 +331,13 @@ def test_a_closing_everyone_takes_the_one_lane(rt):
     clean(rt, "closing scenario")
 
 
-@pytest.mark.xfail(strict=True, reason="F2: kuro/skill.lua:412 only lowers a competing desire when it is below 0.9 "
-                                       "(`if d < 0.9 or PUSH_LANE[kind]`), so farm / ward / Roshan / roam at 0.9+ keep "
-                                       "their value and tie or outrank the push lane's 0.93 (close_want)")
 def test_a_closing_holds_against_urgent_farm_ward_roshan(rt):
-    """(a), the part that does not hold: 'farm/ward/roshan desires are at most 0.2' also when upstream asks for them
-    at 0.9 or more. In the scripted game upstream's farm desire was 0.9+ in about 3% of calls (see the report)."""
+    """(a), was F2: 'farm/ward/roshan desires are at most 0.2' also when upstream asks for them at 0.9 or more
+    (in the scripted game upstream's farm desire is 0.9+ in about 3% of calls)."""
     g = closing_game(rt)
     for base in (0.9, 0.95, 1.0):
         for pid in range(5):
-            for kind in ("farm", "ward", "roshan"):
+            for kind in ("farm", "ward", "roshan", "roam"):
                 assert g.desire(pid, kind, base) <= 0.2, (pid, kind, base, g.desire(pid, kind, base))
 
 
@@ -532,11 +533,8 @@ def test_e_persona_on_has_form_and_tilt(jit):
     assert S.Skill(g.with_bot(0)) == pytest.approx(s0)
 
 
-@pytest.mark.xfail(strict=True, reason="F3: kuro/skill.lua:271-276 (objective) reads Persona(bot).team for the 'doing its own "
-                                       "thing' roll without asking knob('persona'), so with persona=0 two bots that differ only "
-                                       "in the team trait still answer the same push call differently")
 def test_e_persona_off_removes_the_team_trait_from_the_push_call(rt):
-    """(e), the part that does not hold. Enemy two down in the mid game (closing switched off so the objective rule
+    """(e), was F3. Enemy two down in the mid game (closing switched off so the objective rule
     is what answers): with persona=0 a loner (team 0) and a team player (team 1) should want the push the same."""
     g = traits_game(rt, dict(aggr=0.5, greed=0.5, aware=0.5, team=0.0), dict(aggr=0.5, greed=0.5, aware=0.5, team=1.0),
                     knobs={"persona": 0, "closing": 0})
@@ -551,6 +549,267 @@ def test_e_persona_off_removes_the_team_trait_from_the_push_call(rt):
         if a != b:
             differ.append((minute, kind, round(a, 2), round(b, 2)))
     assert not differ, differ
+
+
+# ------------------------------------------------------------------------------------------------- script 1.2: close-out timing, teleport, high ground, builds
+def deaths_game(rt, dead, own_dead=(), light=True, level=18):
+    """Minute 20, Radiant's top lane pushed furthest. The Dire heroes in `dead` are level `level` and die at 20:00
+    (kept dead 75 s; skill.lua guesses 6 + 3.7 x 18 = 72.6 s for that level). S.Closing has been watching since
+    19:50, as it does in a game where it is asked every frame."""
+    g = rt.game(seed=3, light=light, no_selection=light, traits=hz.default_traits())
+    g.set_time(19 * 60 + 50)
+    g.event("front", lane=hz.LANE_TOP, amount=0.65)
+    for pid in dead:
+        g.event("level", pid=pid, level=level)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(1)) is None
+    g.set_time(20 * 60)
+    for pid in dead:
+        g.event("dead_for", pid=pid, seconds=75)
+    for pid in own_dead:
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    return g
+
+
+def test_closeout_starts_on_three_dead_and_caps_everything_else(rt):
+    """(1) Three enemies die at minute 20 at level 18: the close-out starts at once; for every healthy bot the
+    lane is wanted at 0.9+, and farm, ward, Roshan, roam and the other two lanes are at most 0.2 even on a base of
+    0.95."""
+    g = deaths_game(rt, dead=(5, 6, 7))
+    assert g.S(R).Closing(g.with_bot(1)) == hz.LANE_TOP
+    for pid in range(5):
+        for base in (0.3, 0.95):
+            assert g.desire(pid, "push_top", base) >= 0.9
+            for kind in ("farm", "ward", "roshan", "roam", "push_mid", "push_bot"):
+                assert g.desire(pid, kind, base) <= 0.2, (pid, kind, base, g.desire(pid, kind, base))
+    clean(rt, "close-out on three dead")
+
+
+@pytest.mark.parametrize("light", [True, False])
+def test_closeout_teleport_through_the_tpscroll_hook(jit, light):
+    """(1) While closing out, a healthy bot more than 4500 from the lane front with no enemy near is handed a
+    teleport location by the Town Portal Scroll rule (our hook in ability_item_usage_generic.lua, upstream's own
+    rule answering "no"): a high desire, a location near the lane front, at most once per 60 s. A bot already at the
+    front, one with an enemy near, one rooted, one just hit, one under half health and one on the other team get
+    nothing, and upstream's own answer wins when it has one. light=False: the real upstream file, with its own
+    X.GetPushTPLocation choosing the spot."""
+    g = deaths_game(jit, dead=(5, 6, 7), light=light)
+    front = g.env(R).GetLaneFrontLocation(R, hz.LANE_TOP, 0)
+    far = dict(x=-6000, y=-5000, seconds=600)
+    for pid in (0, 2, 3, 4):
+        g.event("place", pid=pid, **far)
+    g.event("place", pid=1, x=front.x - 600, y=front.y, seconds=600)
+    for pid in (8, 9):
+        g.event("place", pid=pid, x=7000, y=6000, seconds=600)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_TOP
+    assert g.tp(1)[0] == 0, "already at the front"
+    assert g.tp(8)[0] == 0, "the team that is not closing out"
+    assert g.tp(0, base=0.6)[0:1] == (0.6,) and g.tp(0, base=0.6)[3] != "kuro_close", "upstream's own teleport wins"
+    g.event("root", pid=2)
+    g.event("hit", pid=3)
+    g.event("low_hp", pid=4, frac=0.4, seconds=30)
+    for pid in (2, 3, 4):
+        assert g.tp(pid)[0] == 0, pid
+    desire, loc, how, why = g.tp(0)
+    assert desire == pytest.approx(0.75) and how == "ground" and why == "kuro_close"
+    assert ((loc.x - front.x) ** 2 + (loc.y - front.y) ** 2) ** 0.5 <= 2000, (loc.x, loc.y, front.x, front.y)
+    # once a minute at most
+    for t in (1, 20, 40, 58):
+        g.set_time(20 * 60 + t)
+        quiet(g, 0)
+        assert g.tp(0)[0] == 0, t
+    g.set_time(20 * 60 + 61)
+    quiet(g, 0)
+    assert g.S(R).Closing(g.with_bot(0)) == hz.LANE_TOP
+    assert g.tp(0)[3] == "kuro_close"
+    # an enemy close by: no teleport (a new bot, so the minute rule is not what stops it)
+    g.event("root", pid=2, on=False)
+    g.event("foes_near", pid=2, n=1, dist=900, seconds=30)
+    assert g.tp(2)[0] == 0
+    g.event("place", pid=8, x=7000, y=6000, seconds=600)
+    g.event("place", pid=9, x=7000, y=6000, seconds=600)
+    assert g.tp(2)[3] == "kuro_close"
+    clean(jit, "teleport", ours_only=True)
+
+
+def test_closeout_does_not_start_on_heroes_about_to_respawn(rt):
+    """(2) Two enemies died 65 s ago at level 18 (about 7 s from respawn by skill.lua's own count). When that is the
+    moment the numbers first favour us (one of ours was dead too, and is back at 21:00), no close-out starts. With
+    the same two deaths and all five of ours alive, the close-out starts at 20:00 and is still on at 21:05, and it
+    ends when they are back."""
+    g = deaths_game(rt, dead=(5, 6), own_dead=(0,))
+    S = g.S(R)
+    seen = {}
+    for t in range(0, 90):
+        g.set_time(20 * 60 + t)
+        quiet(g, 0)
+        seen[t] = S.Closing(g.with_bot(1))
+    assert all(v is None for v in seen.values()), [t for t, v in seen.items() if v is not None]
+    assert g.desire(1, "farm", 0.5) > 0.2
+    g = deaths_game(rt, dead=(5, 6))
+    S = g.S(R)
+    seen = {}
+    for t in range(0, 90):
+        g.set_time(20 * 60 + t)
+        quiet(g, 0)
+        seen[t] = S.Closing(g.with_bot(1))
+        if t == 65:
+            assert not g.bot(5)._alive and not g.bot(6)._alive
+            assert g.desire(1, "push_top", 0.3) >= 0.9 and g.desire(1, "farm", 0.95) <= 0.2
+    assert all(seen[t] == hz.LANE_TOP for t in range(0, 75)), [t for t in range(75) if seen[t] != hz.LANE_TOP]
+    assert all(seen[t] is None for t in range(78, 90)), seen
+    clean(rt, "close-out and respawns")
+
+
+def highground_game(rt, minute=25, **ev):
+    """Level teams, Radiant's top lane front at 0.8 (past hg_amount 0.7), every bot at MMR 3000, nobody misreading."""
+    g = rt.game(seed=3, light=True, no_selection=True, traits=hz.default_traits(), skill=hz.default_skill(3000))
+    g.set_time(minute * 60)
+    g.event("front", lane=hz.LANE_TOP, amount=0.8)
+    quiet(g, 0)
+    for name, a in ev.items():
+        g.event(name, **a)
+    for pid in range(10):
+        bot = g.bot(pid)
+        bot.kuroMis, bot.kuroMisUntil, bot.kuroMisRoll = None, None, g.time + 30       # no misread, and no roll this frame
+    return g
+
+
+def test_high_ground_needs_an_edge(rt):
+    """(3) Level teams at minute 25 with the lane front at 0.8: every bot's push desire for that lane is at most
+    0.25 whatever upstream wants; a lane that is not that deep is untouched. Not held back: with the Aegis, when
+    ahead on the scoreboard (S.Ahead), with one more hero alive, a bot in an "over" misread (that bot only), and
+    past the late-game lapse (minute 45 at this skill)."""
+    g = highground_game(rt)
+    assert g.S(R).Ahead(g.with_bot(0)) is False and g.S(R).TeamHasAegis(g.with_bot(0)) is False
+    for pid in range(5):
+        for base in (0.3, 0.6, 0.95):
+            assert g.desire(pid, "push_top", base) <= 0.25, (pid, base)
+            assert g.desire(pid, "push_mid", base) >= base, (pid, base)
+        assert g.desire(pid, "push_top", 0.1) == pytest.approx(0.1) and g.desire(pid, "push_top", 0) == 0
+        assert g.S(R).HoldOffHighGround(g.with_bot(pid), hz.LANE_TOP, 0.5) is True
+    for name, ev in (("aegis", dict(aegis=dict(pid=2))), ("ahead", dict(kills=dict(pid=1, n=9))), ("numbers", dict(dead_for=dict(pid=9, seconds=50)))):
+        g = highground_game(rt, **ev)
+        if name == "ahead":
+            assert g.S(R).Ahead(g.with_bot(0)) is True
+        for pid in range(5):
+            assert g.desire(pid, "push_top", 0.6) >= 0.5, (name, pid)
+    g = highground_game(rt)
+    bot = g.bot(0)
+    bot.kuroMis, bot.kuroMisUntil = "over", g.time + 20
+    assert g.desire(0, "push_top", 0.6) >= 0.5
+    assert all(g.desire(pid, "push_top", 0.6) <= 0.25 for pid in range(1, 5))
+    g = highground_game(rt, minute=45)
+    assert all(g.desire(pid, "push_top", 0.6) >= 0.5 for pid in range(5))
+    g = highground_game(rt, minute=40)
+    assert all(g.desire(pid, "push_top", 0.6) <= 0.25 for pid in range(5))
+    g = rt.game(seed=3, light=True, no_selection=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs={"highground": 0, "persona": 0})
+    g.set_time(25 * 60)
+    g.event("front", lane=hz.LANE_TOP, amount=0.8)
+    quiet(g, 0)
+    assert g.desire(0, "push_top", 0.6) >= 0.5
+    clean(rt, "high ground")
+
+
+BUILDS_RUN = """function(game, Mock, team, heroes, json)
+    local T = game.byTeam[team]
+    local G, B, J = T.env, T.B, T.J
+    local D = G.require("bots/kuro/builds_data")
+    local base = { 1, 2, 1, 3, 1, 6, 1, 2, 2, 2, 6, 3, 3, 3, 6 }
+    local out, n = {}, 0
+    for _, hero in ipairs(heroes) do
+        for pos = 1, 5 do
+            local E = D.heroes[hero] and D.heroes[hero][pos]
+            local ab = (type(E) == "table" and type(E.ab) == "table" and #E.ab == 4) and E.ab or { "a1", "a2", "a3", "a4" }
+            local tal = {}
+            for tier = 1, 4 do
+                local name = type(E) == "table" and type(E.talents) == "table" and E.talents[tier] or nil
+                tal[tier * 2 - 1] = type(name) == "string" and name or ("special_bonus_x_" .. tier .. "a")
+                tal[tier * 2] = "special_bonus_x_" .. tier .. "b"
+            end
+            n = n + 1
+            local bot = Mock.looseHero(hero, team, n % 5, ab, tal)
+            game.W.current = bot
+            local Jp = setmetatable({ GetPosition = function() return pos end }, { __index = J })
+            local nA, nT = {}, { 2, 3, 6, 7, 1, 4, 5, 8 }
+            local buy, sell = { "item_tango", "item_branches", "item_boots", "item_magic_wand" }, { "item_black_king_bar", "item_magic_wand" }
+            for i = 1, 15 do nA[i] = base[i] end
+            local a, t, b, s = B.Apply(bot, nA, nT, buy, sell, Jp)
+            local row = { hero = hero, pos = pos, data = type(E) == "table" }
+            if a ~= nil or t ~= nil or b ~= nil or s ~= nil then
+                row.a, row.t, row.b, row.s, row.unknown = a, t, b, s, {}
+                for _, list in ipairs({ b or {}, s or {} }) do
+                    for _, name in ipairs(list) do
+                        if D.items[name] ~= true then row.unknown[#row.unknown + 1] = tostring(name) end
+                    end
+                end
+            end
+            out[#out + 1] = row
+        end
+    end
+    return json(out)
+end"""
+
+
+def legal_order(order):
+    """Open Hyper AI's ability numbers (1-3 the basic abilities, 6 the ultimate): fifteen points, a basic ability's
+    level j not before hero level 2j-1 and at most 4, the ultimate's not before 6j and at most 3."""
+    level_of_point = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18]
+    have = {}
+    if len(order) != 15:
+        return False
+    for k, n in enumerate(order):
+        j = have[n] = have.get(n, 0) + 1
+        if n == 6:
+            if j > 3 or level_of_point[k] < 6 * j:
+                return False
+        elif n in (1, 2, 3):
+            if j > 4 or level_of_point[k] < 2 * j - 1:
+                return False
+        else:
+            return False
+    return True
+
+
+def test_builds_for_the_whole_pool(rt):
+    """(4) kuro/builds.lua, asked the way the J.SetUserHeroInit hook asks it (with upstream's real J), for every
+    hero of heroes.json with a pool weight of 30 or more in some role, in each of the five roles, at skill 0.1, 0.5
+    and 0.9: Apply never raises (not even inside its own pcall); it returns either nothing or four lists; every
+    item it buys or sells is a name the pinned script can buy; the ability order is a legal one and the talents are
+    one of each pair first. At least nine in ten of the roles the pool plays (weight 30+) get a build, the same
+    bar as test_builds.py; the rest keep Open Hyper AI's own. With knob builds=0 it returns nothing."""
+    heroes = json.load(open(os.path.join(os.path.dirname(HERE), "heroes.json"), encoding="utf-8"))
+    pool = sorted(h for h, v in heroes.items() if max(v["pos"]) >= 30)
+    assert len(pool) > 80
+    run = rt.lua.eval(BUILDS_RUN)
+    applied = {}
+    for mmr in (600, 3000, 5400):
+        g = rt.game(seed=21, skill={"radiant": mmr, "dire": mmr}, traits=None)
+        rows = json.loads(run(g.g, rt.mock, R, rt.table(pool), rt.h.json))
+        assert len(rows) == 5 * len(pool)
+        for r in rows:
+            key = (r["hero"], r["pos"])
+            if "b" not in r:
+                assert not r["data"], "the data has %s pos %d but Apply returned nothing at MMR %d" % (r["hero"], r["pos"], mmr)
+                continue
+            applied[key] = applied.get(key, 0) + 1
+            assert all(isinstance(r.get(k), list) for k in ("a", "t", "b", "s")), key
+            assert len(r["b"]) >= 4 and not r["unknown"], (key, r["unknown"])
+            assert legal_order(r["a"]), (key, mmr, r["a"])
+            assert sorted(r["t"]) == list(range(1, 9)) and all(r["t"][i] in (2 * i + 1, 2 * i + 2) for i in range(4)), (key, r["t"])
+        d = rt.diag()
+        assert not d["errors"], hz.summarize(d)
+        bad = [e for e in d["swallowed"].values() if not e.get("missing_module") and (e.get("ours") or e.get("caller_ours"))]
+        assert not bad, hz.summarize(dict(swallowed=dict((e["msg"][:150], e) for e in bad)))
+    played = [(h, i + 1) for h in pool for i, w in enumerate(heroes[h]["pos"]) if w >= 30]
+    missing = [x for x in played if applied.get(x, 0) != 3]
+    assert all(applied.get(x, 0) == 0 for x in missing), "a build at some skills only: %s" % [x for x in missing if applied.get(x)]
+    assert len(missing) <= 0.1 * len(played), "no build for roles the pool gives these heroes: %s" % missing
+    g = rt.game(seed=21, skill={"radiant": 3000, "dire": 3000}, traits=None, knobs={"builds": 0})
+    rows = json.loads(run(g.g, rt.mock, R, rt.table(pool), rt.h.json))
+    assert not [r for r in rows if "b" in r]
+    assert all(g.g.byTeam[R].B.Allow(g.with_bot(p), kind) is True for p in range(5) for kind in ("tp", "obs", "sentry", "dust"))
 
 
 # ------------------------------------------------------------------------------------------------- more of our rules

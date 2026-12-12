@@ -154,7 +154,7 @@ def knob_names():
             if not f.endswith(".lua"):
                 continue
             text = open(os.path.join(base, f), encoding="utf-8").read()
-            for m in re.finditer(r'[kK]nob\(\s*"([a-z0-9_]+)"\s*(?:\.\.[^,]*)?,\s*(-?[0-9.]+|nil)', text):
+            for m in re.finditer(r'[kK]nob\(\s*["\']([a-z0-9_]+)["\']\s*(?:\.\.[^,]*)?,\s*(-?[0-9.]+|nil)', text):
                 names[m.group(1)] = None if m.group(2) == "nil" else float(m.group(2))
             for m in re.finditer(r'slope\(\s*"([a-z0-9_]+)"\s*,\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)', text):
                 names[m.group(1) + "_lo"] = float(m.group(2))
@@ -294,7 +294,7 @@ class Runtime:
     def reset(self):
         self.h.resetDiag()
 
-    def fuzz(self, games=200, dt=90, seed=2026, light=True, first=1):
+    def fuzz(self, games=200, dt=120, seed=2026, light=True, first=1):
         """Random lineups and random events for `games` games of 60 simulated minutes. Returns the run's counts;
         what went wrong is in diag()."""
         base = self._mk(lineup_text())(self.lua.eval("setmetatable({}, { __index = _G })"))
@@ -344,9 +344,10 @@ class Game:
         self.rt.mock.setWorld(self.W)
         self.rt.mock.step(self.W, 0)
 
-    def tick(self, dt=1.0, real=True, think=True, modules=True, bases=None):
-        """One frame for all ten bots. real: upstream's own GetDesire under the hooks. bases: also run every hook on these base desires."""
-        o = self.rt.table(dict(real=real, think=think, modules=modules))
+    def tick(self, dt=1.0, real=True, think=True, modules=True, bases=None, quiet=False):
+        """One frame for all ten bots. real: upstream's own GetDesire under the hooks. bases: also run every hook on
+        these base desires. quiet: the world moves on and no script is called at all."""
+        o = self.rt.table(dict(real=real, think=think, modules=modules, quiet=quiet))
         if bases:
             o["set"] = self.rt.table(list(bases))
         self.g.tick(self.g, dt, o)
@@ -390,6 +391,23 @@ class Game:
         self.rt.mock.setWorld(self.W)
         return fn(*args)
 
+    def tp(self, pid, base=0):
+        """The installed Town Portal Scroll rule of this bot (ability_item_usage_generic.lua) with upstream's own
+        rule answering `base`: (desire, location, cast type, reason)."""
+        rec = self.g.rec(self.g, pid)
+        B = rec[0] if isinstance(rec, tuple) else rec
+        self.W.current = B.unit
+        self.rt.mock.setWorld(self.W)
+        B.probe.tp.set = self.rt.table({"v": base})
+        try:
+            r = B.tp(B.unit._items[15])
+        finally:
+            B.probe.tp.set = None
+        return r if isinstance(r, tuple) else (r, None, None, None)
+
+    def env(self, team):
+        return self.g.byTeam[team].env
+
     def with_bot(self, pid):
         self.W.current = self.W.byPid[pid]
         self.rt.mock.setWorld(self.W)
@@ -408,6 +426,8 @@ def our_api_use(root=None):
         for m in re.finditer(r"\blocal\s+(?:function\s+)?([A-Za-z_][\w\s,]*)", text):
             declared.update(x.strip() for x in m.group(1).split(","))
         declared.update(m.group(1) for m in re.finditer(r"\bfunction\s+([A-Za-z_]\w*)\s*\(", text))
+        for m in re.finditer(r"\bfunction\b[^(\n]*\(([^)]*)\)", text):             # parameters
+            declared.update(x.strip() for x in m.group(1).split(","))
         declared.update(m.group(1) for m in re.finditer(r"^([A-Za-z_]\w*)\s*=[^=]", text, flags=re.M))
         nums = range(1, len(lines) + 1) if mine is True else mine
         for n in nums:
@@ -472,7 +492,7 @@ def scripted_timeline(game):
     sch(3590, "ancient_hp", team=D, hp=0)         # the game ends: the report line
 
 
-def worker(kind, out_path, games=200, real_dt=10, real_fuzz=0, fuzz_dt=90):
+def worker(kind, out_path, games=200, real_dt=10, real_fuzz=0, fuzz_dt=120):
     """Everything slow, for one Lua runtime, in its own process: compile every file, the scripted 60-minute game
     with upstream's own code running, and the fuzz run. Writes one JSON file."""
     import time
@@ -493,6 +513,8 @@ def worker(kind, out_path, games=200, real_dt=10, real_fuzz=0, fuzz_dt=90):
     res["real"]["loaded"] = json.loads(g.g.loadedReport(g.g))
     res["real"]["picked"] = dict(radiant=list(g.g.byTeam[TEAM_RADIANT].picked.values()), dire=list(g.g.byTeam[TEAM_DIRE].picked.values()))
     res["real"]["assigned_role"] = [g.bot(p).assignedRole for p in range(10)]
+    res["real"]["build_notes"] = [g.bot(p).kuroBuildNote for p in range(10)]
+    res["real"]["build_len"] = [len(list(g.bot(p).kuroBuilds[g.bot(p).assignedRole].buy.values())) if g.bot(p).kuroBuilds and g.bot(p).assignedRole and g.bot(p).kuroBuilds[g.bot(p).assignedRole] else 0 for p in range(10)]
     res["real"]["position"] = [(g.g.byTeam[TEAM_RADIANT if p < 5 else TEAM_DIRE].J.GetPosition(g.bot(p))) for p in range(10)]
     res["real"]["ticks"] = ticks
     res["timings"]["real_game"] = round(time.time() - t0, 2)
@@ -570,7 +592,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "worker":
         worker(sys.argv[2], sys.argv[3], games=int(sys.argv[4]) if len(sys.argv) > 4 else 200,
                real_dt=float(sys.argv[5]) if len(sys.argv) > 5 else 10, real_fuzz=int(sys.argv[6]) if len(sys.argv) > 6 else 0,
-               fuzz_dt=float(sys.argv[7]) if len(sys.argv) > 7 else 90)
+               fuzz_dt=float(sys.argv[7]) if len(sys.argv) > 7 else 120)
     elif len(sys.argv) >= 2 and sys.argv[1] == "coverage":
         cov = coverage(sys.argv[2] if len(sys.argv) > 2 else "luajit21")
         for key, (n, got, missed) in cov.items():
