@@ -969,7 +969,7 @@ setInterval(() => { fetch("/api/ping").catch(() => {}); }, 5000);
 render();
 
 /* ---------------------------------------------------------------- learn */
-const LEARN_TABS = [["start", "Start here"], ["path", "League path"], ["builds", "Build orders"], ["answers", "Answers"], ["climb", "Climb guide"]];
+const LEARN_TABS = [["start", "Start here"], ["path", "League path"], ["builds", "Build orders"], ["timings", "Attack timings"], ["answers", "Answers"], ["climb", "Climb guide"]];
 const VS_NAME = { t: "Terran", z: "Zerg", p: "Protoss", any: "anyone" };
 function inlineMd(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"); }
 function md(text) {
@@ -1036,6 +1036,16 @@ async function pageLearn(arg) {
         ${b.attack ? `<h3 class="mt">When to attack</h3><p>${inlineMd(b.attack)}</p>` : ""}${b.scout ? `<h3 class="mt">Scouting</h3><p>${inlineMd(b.scout)}</p>` : ""}
         ${b.notes ? `<h3 class="mt">Notes</h3>${md(b.notes.map((n) => "- " + n).join("\n"))}` : ""}${bench ? `<h3 class="mt">Benchmarks</h3>${bench}` : ""}</div>
       <div class="panel"><h2>Your games with this build</h2>${hist}</div></div></div>`;
+  } else if (tab === "timings") {
+    const T = C.timings || { note: "", races: {} };
+    const vsBtn = `<div class="seg">${[["any", "Every matchup"], ["terran", "vs Terran"], ["zerg", "vs Zerg"], ["protoss", "vs Protoss"]].map(([k, l]) => `<button class="${(S.learn.tvs || "any") === k ? "on" : ""}" data-tvs="${k}">${l}</button>`).join("")}</div>`;
+    const list = (T.races[race] || []).filter((x) => (S.learn.tvs || "any") === "any" || x.vs.includes(S.learn.tvs));
+    body = `<div class="panel mb">${md(T.note)}</div><div class="row mb">${vsBtn}</div>
+      ${list.map((x) => `<div class="panel mb"><div class="row spread wrap"><h2 style="margin:0">${esc(x.name)}</h2><div class="row gap6"><span class="badge red">${esc(x.hits)}</span><span class="badge">${esc(x.kind)}</span>${x.vs.map((v) => `<span class="badge">vs ${v[0].toUpperCase()}</span>`).join("")}</div></div>
+        <div class="grid g2e mt8"><div><h3>What you leave with</h3><p>${esc(x.army)}</p><p class="small muted">Supply ${esc(x.supply)}. Needs: ${esc(x.needs)}.</p></div>
+        <div><h3>How you get there</h3>${md(x.steps.map((t) => "- " + t).join("\n"))}</div></div>
+        <h3 class="mt8">The attack</h3><p>${esc(x.goal)}</p><p class="small muted"><b>If it does not work:</b> ${esc(x.fails)}</p>
+        ${x.build && C.builds[x.build] ? `<button class="btn ghost" onclick="learnBuild('${x.build}')">Full build order: ${esc(C.builds[x.build].name)}</button>` : ""}</div>`).join("") || '<div class="empty">No timing listed for that matchup.</div>'}`;
   } else if (tab === "answers") {
     const vs = S.learn.vs;
     const ids = Object.keys(C.answers).filter((k) => C.answers[k].race === race && (vs === "any" || C.answers[k].vs === vs || C.answers[k].vs === "any"));
@@ -1060,6 +1070,7 @@ async function pageLearn(arg) {
   const credit = `<div class="credit small muted">${esc(C.credit.text)} ${C.credit.links.slice(0, 3).map(([t, u]) => `<a class="link" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}.</div>`;
   $("#page").innerHTML = `<div class="row spread wrap"><div><h1>Learn</h1><p class="sub">Build orders, answers and a league-by-league plan, based on PiG's Bronze to GM series. Patch ${esc(C.patch.name)}.</p></div>${raceSeg}</div>
     ${tabs}${body}${credit}`;
+  document.querySelectorAll("[data-tvs]").forEach((b) => (b.onclick = () => { S.learn.tvs = b.dataset.tvs; pageLearn(tab); }));
   document.querySelectorAll("[data-lrace]").forEach((b) => (b.onclick = () => { S.learn.race = b.dataset.lrace; S.learn.build = null; pageLearn(tab); }));
   document.querySelectorAll("[data-lvs]").forEach((b) => (b.onclick = () => { S.learn.vs = b.dataset.lvs; pageLearn(tab); }));
   document.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = async () => {

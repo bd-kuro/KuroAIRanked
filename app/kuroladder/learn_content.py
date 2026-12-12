@@ -1054,6 +1054,100 @@ PRACTICE = {
 }
 
 
+# ---------------------------------------------------------------------------- attack timings
+# The standard moments each race hits, by build. Times are game clock at Faster speed with clean macro; a league or two
+# below Diamond, expect to be 30 to 60 seconds later, and go anyway: a late timing still beats no timing.
+TIMINGS_NOTE = ("A timing attack is a push planned around one moment when you are strongest: an upgrade finishing, a tech unit "
+                "coming out, a third base that has paid for itself. Know the minute before the game starts, build toward it, and leave "
+                "on it. Times are the game clock with clean macro. Below Diamond you will usually be 30 to 60 seconds later; go anyway. These are the standard ladder timings for each "
+                "race, written for this page; they are not from the video series, and the minutes are approximate.")
+TIMINGS = dict(
+    terran=[
+        dict(name="2-1-1 marine and medivac", vs=["zerg"], kind="2-base timing", hits="about 5:00", supply="about 60",
+             army="16 marines in 2 Medivacs, Stim finishing as you land", needs="Stim (research at about 3:30)",
+             steps=["Reaper expand, second Command Center at about 1:50", "Factory, then a second Barracks and a Starport: two Barracks, one Factory, one Starport",
+                    "Reactor on both Barracks, the Starport swaps onto the Factory's Reactor", "First two Medivacs pick up 16 marines and leave at about 4:45"],
+             goal="Land in the third base or the main mineral line while queens are busy with creep. Kill drones, pick up when banelings or 12+ lings arrive.",
+             fails="Keep the Medivacs alive. Go home, add a third Command Center and three more Barracks; the next hit is Stim, Shields and +1 at about 7:30."),
+        dict(name="1-1-1 marine, tank and medivac", vs=["zerg", "protoss", "terran"], kind="2-base timing", hits="7:30 to 8:00", supply="about 110",
+             army="3 or more Siege Tanks, 2 or more Medivacs, about 30 marines", needs="Stim, Combat Shield and +1 infantry weapons", build="t_111",
+             steps=["One Barracks, one Factory, one Starport on two bases", "A safety tank and a bunker at the natural", "Three more Barracks and an Engineering Bay at about 5:00", "Leave when all three upgrades are done"],
+             goal="Siege just outside their natural or third, kill the base, and unsiege forward one tank at a time.",
+             fails="Hold your siege line, keep producing, and go again when the next three tanks arrive."),
+        dict(name="Three-Barracks Stim push", vs=["protoss"], kind="2-base timing", hits="5:30 to 6:00", supply="about 75",
+             army="about 20 marines, 6 marauders, 2 Medivacs", needs="Stim; Concussive Shells helps",
+             steps=["Reaper or marine expand", "Second and third Barracks by about 3:00, Tech Lab on the first for Stim", "Factory into Starport for two Medivacs", "Leave as Stim finishes"],
+             goal="Hit before Colossus or Storm is out and before Charge finishes. Force cannons and batteries, kill probes at the natural or third.",
+             fails="Do not fight up a ramp into batteries. Go home, take a third base and add an Engineering Bay."),
+        dict(name="Marine, tank and Raven push", vs=["terran"], kind="2-base timing", hits="about 7:00", supply="about 100",
+             army="4 Siege Tanks, about 24 marines, 1 Raven, 2 Vikings", needs="Stim; Siege Mode is free",
+             steps=["Reaper expand into Factory and Starport", "First Raven for the tank fight (Interference Matrix on their best tank)", "Three Barracks by 5:00", "Push with the fourth tank"],
+             goal="Siege where your tanks out-range theirs and take the high ground over their natural.",
+             fails="Leapfrog the tanks back home. Never unsiege all of them at once in tank range."),
+        dict(name="+2/+2 bio maxed push", vs=["protoss", "zerg"], kind="3-base timing", hits="10:00 to 11:00", supply="150 to 170",
+             army="marines, marauders, 8 Medivacs; against Protoss add Ghosts or Liberators, against Zerg 4 to 6 tanks or Widow Mines", needs="+2/+2 infantry, Stim, Combat Shield, Concussive Shells",
+             steps=["Third Command Center by 4:30", "Two Engineering Bays at about 5:00, Armory at about 6:30", "Eight Barracks, a Factory and a Starport", "Leave as +2/+2 finishes"],
+             goal="Fight in the open on a flank, away from Storms and banelings. Trade, then drop two places at once while you reinforce.",
+             fails="You are on three bases with production. Trade armies, take a fourth, and hit again at +3/+3."),
+    ],
+    protoss=[
+        dict(name="Four-Gate", vs=["protoss"], kind="1-base all-in", hits="about 4:15", supply="about 40",
+             army="7 or 8 Stalkers and Zealots, warping in at a forward Pylon", needs="Warp Gate", build="p_pvp4gate",
+             steps=["Gateway, gas, Cybernetics Core", "Warp Gate research as the Core finishes, Chrono Boost on it", "Three more Gateways at about 2:45", "Proxy Pylon below their ramp at about 3:50"],
+             goal="Kill them before a Robotics unit or enough Shield Batteries are up. Target the batteries' Pylon.",
+             fails="It is an all-in. If they hold with even workers, expand behind a Shield Battery and play from behind."),
+        dict(name="Glaive Adepts", vs=["zerg"], kind="2-base timing", hits="5:10 to 5:30", supply="about 65",
+             army="10 to 12 Adepts and a Warp Prism", needs="Resonating Glaives",
+             steps=["Gateway expand, Twilight Council at about 3:30", "Glaives as the Council finishes, Chrono Boost on it", "Six Gateways, a Robotics Facility for the Prism", "Shade into the mineral lines as Glaives finish"],
+             goal="Two-shot drones in two bases at once. Shade past queens; never fight roaches head on.",
+             fails="Keep the Adepts alive as map control and take a third base. Move to Immortals and Archons."),
+        dict(name="Blink Stalkers", vs=["terran"], kind="2-base timing", hits="about 6:30", supply="about 75",
+             army="12 to 14 Stalkers, an Observer or Oracle for sight", needs="Blink",
+             steps=["Gateway expand, Twilight Council at about 3:45", "Blink at once, Chrono Boost on it", "Four Gateways, then a Robotics Facility", "Blink into the main as it finishes"],
+             goal="Blink up into the main, kill tanks, add-ons and SCVs, and blink hurt Stalkers back. Leave when Stim marauders are out in numbers.",
+             fails="Contain from outside bunker range, take a third base and add Charge or Colossus."),
+        dict(name="+1 Charge, eight Gateways", vs=["terran", "protoss"], kind="2-base timing", hits="7:15 to 7:45", supply="about 110",
+             army="Chargelots, 4 to 6 Archons or 3 Immortals, a Warp Prism", needs="Charge and +1 ground weapons",
+             steps=["Gateway expand, Forge at about 4:00 for +1", "Twilight Council, Charge", "Eight Gateways, Templar Archives or Robotics Facility", "Leave as Charge and +1 finish"],
+             goal="Run past the front into the production and the mineral lines. Warp in at the Prism behind them.",
+             fails="Hold a third base with batteries and move to Storm or Colossus."),
+        dict(name="Chargelot, Immortal, Archon", vs=["zerg"], kind="3-base timing", hits="8:30 to 9:00", supply="about 140",
+             army="about 16 Chargelots, 4 to 6 Immortals, 4 Archons, 2 Sentries for Guardian Shield, a Warp Prism", needs="Charge and +2 ground weapons",
+             steps=["Third Nexus at about 4:30 behind Adepts or an Oracle", "Forge at about 4:15: +1 into +2", "Robotics Facility and Templar Archives", "Ten Gateways, leave as +2 finishes"],
+             goal="Hit their fourth base before Lurkers or Brood Lords. Kill it, kill the reinforcements, and keep going.",
+             fails="Go home with the Immortals and Archons alive, add Templar and Carriers or Tempests."),
+    ],
+    zerg=[
+        dict(name="12 Pool", vs=["zerg", "protoss", "terran"], kind="1-base all-in", hits="about 2:20", supply="about 14",
+             army="6 to 8 Zerglings, more every larva", needs="nothing",
+             steps=["Spawning Pool at 12 supply", "Drones to 14, an Overlord, a Queen as the Pool finishes", "Six lings at once, rally across the map"],
+             goal="Kill the worker building their wall or their natural, then workers. Pull back the moment a wall is finished.",
+             fails="Expand at once and drone hard: you are behind, so play to defend and catch up."),
+        dict(name="Roach and Ravager", vs=["protoss", "terran", "zerg"], kind="2-base all-in", hits="4:00 to 4:30", supply="about 44",
+             army="8 Roaches, 3 or 4 Ravagers, lings behind", needs="nothing; Bile kills cannons, batteries and bunkers",
+             steps=["17 Hatchery, 18 gas, 17 Pool", "Roach Warren at about 2:20, second gas", "Stop drones at about 30, Roaches from every larva", "Morph Ravagers on the way across the map"],
+             goal="Bile the static defence and force fields, then walk in. Against Terran, bile the bunker and the tank.",
+             fails="Drone behind it while the fight goes on. If it does no damage you are far behind."),
+        dict(name="Speedling and Baneling bust", vs=["terran", "protoss"], kind="2-base timing", hits="4:30 to 5:00", supply="about 60",
+             army="about 30 Zerglings and 10 to 12 Banelings", needs="Metabolic Boost", build="z_lingbane",
+             steps=["Hatchery, gas, Pool; Metabolic Boost with the first 100 gas", "Baneling Nest at about 3:00", "Lings from 3:45, morph Banelings outside their sight"],
+             goal="Banelings into the wall or the depot line, lings flood the mineral lines.",
+             fails="Take a third base and drone; keep a few Banelings at home against the counter-attack."),
+        dict(name="+1 Roach push", vs=["protoss", "zerg"], kind="3-base timing", hits="6:15 to 6:45", supply="about 110",
+             army="about 30 Roaches, 4 to 6 Ravagers", needs="+1 missile attack and Glial Reconstitution",
+             steps=["Three Hatcheries by 3:00, about 50 drones by 5:00", "Roach Warren and Evolution Chamber at about 4:15", "Lair for Glial Reconstitution", "All larvae into Roaches from 5:30"],
+             goal="Kill the third Nexus or third Hatchery and trade well; keep streaming Roaches to the front.",
+             fails="Go up to 66 drones behind it and add Hydralisks."),
+        dict(name="Roach and Hydralisk", vs=["protoss"], kind="3-base timing", hits="8:30 to 9:00", supply="160 or more",
+             army="about 30 Roaches, 20 Hydralisks, 5 Ravagers", needs="+2 missile attack, Grooved Spines and Muscular Augments",
+             steps=["66 drones on three bases by 6:00", "Lair, Hydralisk Den at about 5:30", "Two Evolution Chambers: +1/+1 into +2 missile", "Fourth Hatchery, then all army from 7:15"],
+             goal="Hit before Storm, Colossus or Disruptors reach a critical number. Spread against Storm and target Immortals with Biles.",
+             fails="Never stop producing. Take a fifth base and move to Lurkers, Vipers and Hive upgrades."),
+    ],
+)
+
+
 def all_content():
     return dict(patch=dict(name=PATCH_NAME, note=PATCH_NOTE, changes=PATCH_CHANGES), credit=CREDIT, basics=COMMON_BASICS,
-                races=RACES, builds=BUILDS, answers=ANSWERS, climb=CLIMB, practice=PRACTICE)
+                races=RACES, builds=BUILDS, answers=ANSWERS, climb=CLIMB, practice=PRACTICE,
+                timings=dict(note=TIMINGS_NOTE, races=TIMINGS))
