@@ -55,6 +55,8 @@ def bot_traits(bot_id, habit):
     return t
 
 
+POOL_WEIGHTS = (0.5, 0.27, 0.15, 0.08)      # how often a bot plays its first, second, third and fourth hero
+
 HERO_NAMES = {"skeleton_king": "Wraith King", "wisp": "Io", "nevermore": "Shadow Fiend", "zuus": "Zeus",
               "obsidian_destroyer": "Outworld Destroyer", "furion": "Nature's Prophet", "magnataur": "Magnus",
               "rattletrap": "Clockwerk", "shredder": "Timbersaw", "windrunner": "Windranger", "life_stealer": "Lifestealer",
@@ -275,9 +277,10 @@ class DotaLadder:
 
     @staticmethod
     def _pool(rng, role):
+        """A bot's heroes, most played first. Small on purpose: two to four, like most people's ranked pool."""
         good = [h for h, d in HEROES.items() if d["pos"][role - 1] >= 40 and not d["weak"] and h not in setup.BLOCKED_HEROES]
         rng.shuffle(good)
-        return good[:4]
+        return good[:rng.choice((2, 3, 3, 4))]
 
     # ------------------------------------------------------------------ profile
     def onboard(self, name, start):
@@ -357,7 +360,10 @@ class DotaLadder:
                 used.add(b["id"])
                 pool = [h for h in b["pool"] if h not in heroes] or \
                        [h for h, d in HEROES.items() if d["pos"][role - 1] >= 30 and not d["weak"] and h not in heroes and h not in setup.BLOCKED_HEROES]
-                hero = rng.choice(pool)
+                # a small pool with a main: the first hero of a bot's pool is its signature pick about half the time,
+                # the second a quarter, and so on (only among the ones still free)
+                own = [h for h in b["pool"] if h in pool]
+                hero = rng.choices(own, weights=[POOL_WEIGHTS[min(b["pool"].index(h), len(POOL_WEIGHTS) - 1)] for h in own])[0] if own else rng.choice(pool)
                 heroes.add(hero)
                 side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=hero,
                                  habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party))
