@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -36,6 +37,38 @@ def dota():
         from .dota.ladder import DotaLadder
         DOTA = DotaLadder()
     return DOTA
+
+
+def dev_cfg():
+    """The owner's switches: dev.json next to the app folder (never shipped, never in an update). admin_key turns on
+    the Dev tools page (call off a friend's game on the shared ladder); dota turns on the Dota 2 section."""
+    try:
+        with open(os.path.join(app_root(), "dev.json"), encoding="utf-8") as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) else {}
+    except Exception:
+        return {}
+
+
+def dev_call(path, body):
+    import urllib.request
+    from .online import SERVICE
+    key = str(dev_cfg().get("admin_key") or "")
+    if not key:
+        raise ValueError("Dev tools are not turned on in this copy.")
+    req = urllib.request.Request(SERVICE + path, data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json", "x-admin-key": key, "User-Agent": "KuroLadder/" + VERSION})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error")
+        except Exception:
+            msg = None
+        raise ValueError(msg or "The shared ladder refused that (%s)." % e.code)
+    except Exception as e:
+        raise ValueError("Could not reach the shared ladder: %s" % str(e)[:120])
 
 
 SC2_SOCIAL = {}
@@ -183,9 +216,16 @@ class Handler(BaseHTTPRequestHandler):
         L = LADDER
         if name == "ping":
             return dict(ok=True, version=VERSION, brand=BRAND)
+        if name.startswith("dota") and not dev_cfg().get("dota"):
+            raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "state":
             L.tick()
-            return L.state()
+            out = L.state()
+            c = dev_cfg()
+            out["dev"], out["dota"] = bool(c.get("admin_key")), bool(c.get("dota"))
+            return out
+        if name == "dev_games":
+            return dev_call("/admin/games", dict(name=q.get("name") or ""))
         if name == "current":
             with L.lock:
                 L.poll()
@@ -298,6 +338,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, name, b):
         L = LADDER
+        if name.startswith("dota") and not dev_cfg().get("dota"):
+            raise ValueError("Dota 2 mode is not turned on in this copy.")
+        if name == "dev_void":
+            out = dev_call("/admin/void", dict(id=int(b.get("id") or 0)))
+            if not out.get("ok"):
+                raise ValueError(out.get("error") or "Nothing was changed.")
+            return out
         if name == "onboard":
             L.onboard(b.get("name"), b.get("league"), b.get("race"), b.get("region"))
             return L.state()

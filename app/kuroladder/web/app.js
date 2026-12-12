@@ -62,7 +62,7 @@ const pname = (r) => `${r.clan ? `<span class="clan">&lt;${esc(r.clan)}&gt;</spa
 // one section per game, then the things that belong to the app as a whole
 const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["chat", "Chat"], ["friends", "Friends"], ["matches", "Matches"], ["stats", "Stats"], ["learn", "Learn"], ["events", "Tournaments"], ["orgs", "Orgs"], ["profile/0", "Profile"],
   ["", "Dota 2"], ["dota", "Play"], ["dladder", "Ladder"], ["dchat", "Chat"], ["dfriends", "Friends"], ["dteams", "Teams & orgs"], ["dmatches", "Matches"], ["dstats", "Stats"], ["dlearn", "Learn"], ["dcups", "Tournaments"], ["dprofile", "Profile"],
-  ["", "KuroLadder"], ["inbox", "Inbox"], ["settings", "Settings"]];
+  ["", "KuroLadder"], ["inbox", "Inbox"], ["settings", "Settings"], ["dev", "Dev tools"]];
 const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams" };      // pages that light up another entry
 // each game's section of the menu can be folded away; the choice is remembered on this PC
 function navShut() { if (S.navShut) return S.navShut; try { return JSON.parse(localStorage.getItem("kl_nav_shut") || "{}") || {}; } catch (e) { return {}; } }
@@ -76,7 +76,10 @@ function drawRail() {
   const st = S.state; const base = S.route.split("/")[0];
   let sec = "", secOn = false; const shut = navShut(); const parts = []; let head = -1, pending = 0;
   const closeHead = () => { if (head >= 0 && shut[sec] && pending) parts[head] = parts[head].replace("<!--n-->", `<span class="tag">${pending}</span>`); };
+  let hideSec = false;
   NAV.forEach(([k, label]) => {
+    if (!k) hideSec = label === "Dota 2" && !(st && st.dota);          // sections this copy does not have
+    if (hideSec || (k === "dev" && !(st && st.dev))) return;
     if (!k) {
       closeHead(); sec = label; pending = 0; head = parts.length;
       parts.push(`<button type="button" class="navh${shut[sec] ? " shut" : ""}" data-sec="${esc(label)}" aria-expanded="${shut[sec] ? "false" : "true"}" title="${shut[sec] ? "Show" : "Hide"} ${esc(label)}"><span class="chev">${shut[sec] ? "▸" : "▾"}</span>${label}<!--n--></button>`);
@@ -109,7 +112,7 @@ async function render() {
     if (!S.state) await refreshState();
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
-    const fn = { friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
+    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
     await fn(arg);
     if (S.state && S.state.recap && !S.recapShown) showRecap(S.state.recap);
     else maybeTurnedPro();
@@ -1274,7 +1277,7 @@ const SOC = {
 };
 const DS = SOC.dota; let socTimer = null;
 async function socialPoll() {
-  for (const G of Object.values(SOC)) { try { const v = await api(G.api); G.unread = v.unread - v.incoming.length; G.requests = v.incoming.length; } catch (e) { /* that game is not set up */ } }
+  for (const G of Object.values(SOC)) { if (G === SOC.dota && !(S.state && S.state.dota)) continue; try { const v = await api(G.api); G.unread = v.unread - v.incoming.length; G.requests = v.incoming.length; } catch (e) { /* that game is not set up */ } }
   drawRail();
 }
 setInterval(() => { if (!["dchat", "dfriends", "chat", "bfriends"].includes((S.route || "").split("/")[0])) socialPoll(); }, 20000); setTimeout(socialPoll, 4000);
@@ -1337,6 +1340,29 @@ async function pageBotFriends(G) {
       ${v.outgoing.length ? `<div class="small muted mt8">Waiting for an answer from: ${v.outgoing.map((f) => esc(f.name)).join(", ")}</div>` : ""}</div>`;
   $("#page").onclick = async (e) => { const b = e.target.closest("button[data-w]"); if (!b) return; try { await api(G.api, { what: b.dataset.w, id: +b.dataset.id }); if (b.dataset.w === "invite") toast("Invite sent. Their answer shows up in chat."); pageBotFriends(G); } catch (err) { toast(err.message); } };
   socTimer = setInterval(() => { if (S.route === G.friends && !document.querySelector("button:hover")) pageBotFriends(G); else if (S.route !== G.friends) clearInterval(socTimer); }, 15000);
+}
+/* ---------------------------------------------------------------- dev tools (owner's copy only: dev.json) */
+const DEV = { q: "" };
+async function pageDev() {
+  let d;
+  try { d = await api("dev_games?name=" + encodeURIComponent(DEV.q)); } catch (e) { $("#page").innerHTML = `<h1>Dev tools</h1><div class="banner"><span>${esc(e.message)}</span></div>`; return; }
+  const rows = d.games.map((g) => `<tr><td class="num">${g.id}</td><td class="small muted">${ago(g.ts)}</td><td><b>${esc(g.player)}</b> <span class="muted small">(${esc((g.race || "?")[0].toUpperCase())})</span></td>
+      <td>${esc(g.opponent)} <span class="muted small">(${esc((g.opp_race || "?")[0].toUpperCase())})</span></td><td class="small muted">${esc(g.map || "")}</td><td class="r num">${fmtDur(g.dur)}</td>
+      <td>${g.called_off ? '<span class="muted">called off</span>' : g.won ? '<span style="color:var(--win)">won</span>' : '<span style="color:var(--red2)">lost</span>'}</td>
+      <td class="r num">${g.called_off ? "–" : (g.delta > 0 ? "+" : "") + Math.round(g.delta)}</td>
+      <td class="r">${g.called_off ? "" : `<button class="btn small" data-void="${g.id}" data-who="${esc(g.player)}" data-opp="${esc(g.opponent)}">Call off</button>`}</td></tr>`).join("");
+  $("#page").innerHTML = `<h1>Dev tools</h1><p class="sub">Only in your copy. Ranked games people played against ladder bots on the shared ladder, newest first. Calling one off gives both sides back the rating, the win or loss and the placement game; it stays in the history marked "called off". It cannot be undone from here.</p>
+    <div class="row gap6 mb"><input type="text" id="devq" placeholder="Player name" value="${esc(DEV.q)}" style="width:220px"><button class="btn" id="devgo">Search</button><button class="btn ghost" id="devall">Everyone</button></div>
+    <div class="panel" style="padding:6px 8px">${rows ? `<table><thead><tr><th>Game</th><th>When</th><th>Player</th><th>Opponent</th><th>Map</th><th class="r">Length</th><th>Result</th><th class="r">MMR</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No games found.</div>'}</div>`;
+  const search = () => { DEV.q = $("#devq").value.trim(); pageDev(); };
+  $("#devgo").onclick = search; $("#devq").onkeydown = (e) => { if (e.key === "Enter") search(); };
+  $("#devall").onclick = () => { DEV.q = ""; pageDev(); };
+  $("#page").querySelectorAll("button[data-void]").forEach((b) => { b.onclick = async () => {
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Click again"; b.classList.add("red"); setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.textContent = "Call off"; b.classList.remove("red"); } }, 4000); return; }
+    b.disabled = true;
+    try { const r = await api("dev_void", { id: +b.dataset.void }); toast(`Called off: ${r.player} against ${r.opponent}. Rating back to ${Math.round(r.mmr)}.`); pageDev(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  }; });
 }
 const pageDotaChat = (arg) => pageChat(SOC.dota, arg), pageDotaFriends = () => pageBotFriends(SOC.dota);
 const pageSc2Chat = (arg) => pageChat(SOC.sc2, arg), pageSc2BotFriends = () => pageBotFriends(SOC.sc2);

@@ -1,7 +1,7 @@
 {
- "version": "1.8.1",
- "notes": "Entering a game: the game window is now put back on screen and given the keyboard and mouse within about a third of a second if it starts minimized or something else takes focus while it loads. Before, a game that started minimized could sit there until you clicked it on the taskbar.\nThe mouse is kept inside your game while it has focus (fullscreen and windowed fullscreen), and let go the moment you alt-tab out. Turn it off in Settings: Keep the mouse inside the game.\nPro circuit: the Saturday 20:00 check no longer runs late after the clocks change.",
+ "version": "1.9.0",
+ "notes": "StarCraft II chat: a general channel and whispers with the bots on your ladder, and bot friends who remember you. It all stays on your PC.\nOrgs: eight organizations scout the ladder. Climb and they offer you a trial, then a place on the academy or main roster.\nThe shared ladder is bigger and busier: 2,000 bots, more of them online at any hour, and China as a fourth server next to Americas, Europe and Korea.\nGrandmaster is now the top 50 players who have also reached the Masters line, so early in an act it can hold fewer than 50.\nThe left menu scrolls and its sections fold away with a click.\nThe 'Keep StarCraft II open' setting is gone: the game closes an API game's window by itself.",
  "file": "update/KuroLadder_update.zip",
- "size": 436660,
- "sha256": "6d168e294f5d3432ae9fb52a39205a48fdbb74596b7293a9a9f6bd637b23b9a8"
+ "size": 531834,
+ "sha256": "7677fba993626770e2b455e572d95806dc11a5a62dcd1da1a1b4c9bd07821f2e"
 }

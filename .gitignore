@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+dev.json
+my_links.json
