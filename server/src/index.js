@@ -1323,7 +1323,19 @@ async function register(env, body, now) {
 
 // The app calls this every half minute: it keeps "online" fresh and brings back everything the
 // home page needs in one go.
-async function ping(env, p, body, now) {
+// Apps 1.9.1 and 1.9.2 cannot show any page once they are sent the Grandmaster list (fixed in 1.9.3), and older apps
+// do not use it: only 1.9.3 and later get it, wherever the world goes out.
+function takesGmList(req) {
+  const ua = /KuroLadder\/(\d+)\.(\d+)\.(\d+)/.exec((req && req.headers.get("user-agent")) || "");
+  return !!ua && Number(ua[1]) * 1e6 + Number(ua[2]) * 1e3 + Number(ua[3]) >= 1009003;
+}
+function worldFor(req, raw) {
+  if (!raw || raw === "null" || takesGmList(req)) return raw || "null";
+  const w = typeof raw === "string" ? safeParse(raw) : raw;
+  if (w && w.lines) delete w.lines.gm_ids;
+  return JSON.stringify(w || null);
+}
+async function ping(env, p, body, now, req) {
   const status = JSON.stringify(body.status || {}).slice(0, 400);
   const writes = [];
   if (status !== p.status || now - p.last_seen > 55) writes.push(run(env, "UPDATE players SET status=?1, last_seen=?2 WHERE id=?3", status, now, p.id));
@@ -1334,7 +1346,7 @@ async function ping(env, p, body, now) {
     run(env, "SELECT bot_id, created, info FROM holds WHERE player_id=?1", p.id),
   ];
   const res = await batch(env, [...reads, ...writes]);
-  const world = res[0].results[0] ? res[0].results[0].value : "null";
+  const world = worldFor(req, res[0].results[0] ? res[0].results[0].value : "null");
   const friends = res[1].results.map((f) => ({ ...f, mmr: f.ranked ? Math.round(f.mmr) : null, ranked: !!f.ranked,
     status: safeParse(f.status), online: now - f.last_seen < 150 }));
   const hold = res[2].results[0] || null;
@@ -1603,17 +1615,7 @@ export default {
             // database rows the ladder itself used, per UTC day (free plan: 5,000,000 read, 100,000 written)
             usage: safeParse(m.usage) });
         }
-        if (path === "/world") {
-          const m = await getMeta(env, ["world"], now);
-          // Apps 1.9.1 and 1.9.2 cannot show any page once they are sent the Grandmaster list (fixed in 1.9.3), and
-          // older apps do not use it: only 1.9.3 and later get it.
-          const ua = /KuroLadder\/(\d+)\.(\d+)\.(\d+)/.exec(req.headers.get("user-agent") || "");
-          const v = ua ? Number(ua[1]) * 1e6 + Number(ua[2]) * 1e3 + Number(ua[3]) : 0;
-          if (v >= 1009003 || !m.world) return json(m.world || "null");
-          const w = typeof m.world === "string" ? safeParse(m.world) : m.world;
-          if (w && w.lines) delete w.lines.gm_ids;
-          return json(w || "null");
-        }
+        if (path === "/world") { const m = await getMeta(env, ["world"], now); return json(worldFor(req, m.world)); }
         if (path === "/ladder") return await ladder(env, now);
         if (path === "/roster") return await roster(env, now);
         if (path === "/pro") return await proView(env, now);
@@ -1631,7 +1633,7 @@ export default {
       if (path.startsWith("/admin/")) return await admin(env, req, path, body, now);
       const p = await auth(env, req);
       if (!p) return fail(401, "Not signed in to the shared ladder.");
-      if (path === "/ping") return await ping(env, p, body, now);
+      if (path === "/ping") return await ping(env, p, body, now, req);
       if (path === "/queue") return await queue(env, p, body, now);
       if (path === "/result") return await result(env, p, body, now, ctx);
       if (path === "/relay") return json({ sent: await relay(env, ctx, [p.id], body.summary) });
