@@ -888,7 +888,7 @@ def test_an_ahead_team_groups_to_finish(rt):
     barracks or Aegis), not when a hero down, not with group 0."""
     def setup(minute=32, ahead=True, t3=True, dead=0, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
+              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0, "plans": 0}
         kn.update(knobs or {})
         tr = hz.default_traits()
         tr[hz.RADIANT[3]]["team"] = 0.0
@@ -972,7 +972,7 @@ def test_high_rank_teams_take_buildings_together(rt):
     late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
     def setup(mmr, minute, pick=True, ahead=True, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0}
+              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0, "plans": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
         g.set_time(minute * 60)
@@ -1427,7 +1427,7 @@ def test_objective_push_after_a_pick(rt):
     """Two enemies dead at minute 12 (before the closing rule's minute 15): a healthy bot's desire for the team's
     lane goes up to at least 0.55, the other lanes are not raised, and a bot under half health does not go."""
     g = traits_game(rt, hz.default_traits()[hz.RADIANT[0]], hz.default_traits()[hz.RADIANT[1]], minute=12,
-                    knobs={"solo_share": 0, "objective_core_until": 0})       # (the carry / mid exception has its own test)
+                    knobs={"solo_share": 0, "objective_core_until": 0, "plans": 0})       # (the carry / mid exception has its own test)
     for pid in (5, 6):
         g.event("dead_for", pid=pid, seconds=50)
     quiet(g)
@@ -1442,7 +1442,7 @@ def test_objective_push_after_a_pick(rt):
     clean(rt, "objective")
 
 
-ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0, "rosh_never_lo": 0, "rosh_never_hi": 0}
+ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0, "rosh_never_lo": 0, "rosh_never_hi": 0, "plans": 0}   # (the plan tests run the call through the caller)
 
 
 def rosh_game(rt, mmr=4800, minute=29, knobs=None, dead=1):
@@ -1660,6 +1660,86 @@ def test_roshan_call_brings_the_team_and_latches_at_two(rt):
     assert g.desire(0, "roshan", 0.1) == pytest.approx(0.95) and g.desire(0, "retreat", 0.2) < 0.7
     assert g.desire(4, "roshan", 0.1) == pytest.approx(0.95)            # not hit any more: back on him
     clean(rt, "roshan call and latch at two")
+
+
+def plan_game(rt, mmr, minute, team=0.5, knobs=None, ahead=False, dead=0, t3=False):
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "free_towers": 0, "split": 0, "ganks": 0,
+          "stacks": 0, "closing": 0, "solo_share": 0, "rosh_never_lo": 0, "rosh_never_hi": 0, "trace": 1}
+    kn.update(knobs or {})
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(team), skill=hz.default_skill(mmr), knobs=kn)
+    g.set_time(minute * 60 - 10)
+    if t3:
+        for tid in (3, 4, 5):
+            g.event("tower", team=D, id=tid, gone=True)
+    if ahead:
+        g.event("kills", pid=1, n=12)
+    for pid in range(5, 10):
+        g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+    quiet(g, 0)
+    g.set_time(minute * 60)
+    for pid in range(9, 9 - dead, -1):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    return g
+
+
+def test_team_plans(rt):
+    """One plan at a time per team, made by the team's caller (the most team-minded better player alive, a support
+    first among equals): Roshan, a tower together after a pick or for tempo, a siege after 30. Each bot decides once
+    per plan whether it follows: at the bottom about half to two thirds (never near none: Will wants low ranks
+    coherent), at the top nearly all; the team trait moves it. A plan whose reason has gone is dropped, a little
+    later by a weaker caller. What a follower does is what the old rule made everyone do."""
+    S = lambda g: g.S(R)
+    # who follows, over 300 plans
+    def share(mmr, team):
+        g = plan_game(rt, mmr, 24, team=team)
+        n = 0
+        for i in range(300):
+            S(g).PlanMake(g.with_bot(1), "push", hz.LANE_MID, 60, "test")
+            n += 1 if S(g).PlanMember(g.with_bot(1)) else 0
+        return n / 300.0
+    lo, hi, hi_loner = share(600, 0.5), share(6000, 0.5), share(6000, 0.0)
+    assert 0.45 <= lo <= 0.7 and hi >= 0.88 and 0.6 <= hi_loner <= hi - 0.1, (lo, hi, hi_loner)
+    rt.reset()
+    # the caller: a support when everyone is alike; only it calls Roshan
+    g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1})
+    owner = S(g).PlanOwner(g.with_bot(0))
+    assert owner._pid in (3, 4)
+    other = 0 if owner._pid != 0 else 1
+    g.event("alone", pid=owner._pid, seconds=60)
+    assert g.desire(other, "roshan", 0.1) == pytest.approx(0.1)           # not the caller: no call
+    assert g.desire(owner._pid, "roshan", 0.1) >= 0.86
+    pl = S(g).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "roshan"
+    assert all(g.desire(pid, "roshan", 0.1) >= 0.86 for pid in range(5))
+    assert any("KLP roshan" in c for c in rt.diag()["chat"]), rt.diag()["chat"][:5]
+    # a pick at minute 24, top team: a push plan on the team's lane, followers there and nowhere else
+    g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
+    for pid in range(5):
+        g.desire(pid, "push_mid", 0.3)
+    pl = S(g).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "push"
+    lane = pl.lane
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.76, pid
+        for other in set(PUSH.values()) - {PUSH[lane]}:
+            assert g.desire(pid, other, 0.3) == pytest.approx(0.3), (pid, other)
+    # they respawn: the plan is dropped within a few seconds (3 + 8 x (1 - skill))
+    g.event("respawn", pid=9)
+    for step in range(8):
+        g.W.time = g.W.time + 1
+        for pid in range(5):
+            g.desire(pid, "push_mid", 0.3)
+    assert S(g).PlanOf(g.with_bot(0)) is None
+    # a siege after 30 (the old group rule): followers on one lane at 0.84, farm capped; not without plans' followers
+    g = plan_game(rt, 5400, 32, ahead=True, t3=True, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0})
+    for pid in range(5):
+        g.desire(pid, "farm", 0.7)
+    lane = S(g).Group(g.with_bot(0))
+    assert lane is not None and S(g).PlanOf(g.with_bot(0)).goal == "siege"
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.84 and g.desire(pid, "farm", 0.7) <= 0.4, pid
+    clean(rt, "plans")
 
 
 def test_the_aegis_is_used(rt):
