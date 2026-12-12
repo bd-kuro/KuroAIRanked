@@ -52,7 +52,11 @@ local function teamTrait(bot)
 	if ok and type(p) == "table" and type(p.team) == "number" then return p.team end
 	return 0.5
 end
-local function closing(bot)
+local function closing(bot)                    -- the team has something bigger on: closing out, or killing Roshan
+	if S.RoshanState then
+		local okR, rs = pcall(S.RoshanState, bot)
+		if okR and type(rs) == "table" and rs.latch ~= nil then return true end
+	end
 	if not S.Closing then return false end
 	local ok, lane = pcall(S.Closing, bot)
 	return ok and lane ~= nil

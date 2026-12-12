@@ -832,33 +832,148 @@ def test_objective_push_after_a_pick(rt):
     clean(rt, "objective")
 
 
-def test_roshan_rule(rt):
-    """After minute 18 with one more hero alive, nobody near and Roshan up, a healthy bot wants Roshan (0.4 .. 0.84
-    by skill). Not with an enemy hero close, not while he is dead, not while the team holds the Aegis."""
-    def setup(**ev):
-        g = rt.game(seed=8, light=True, no_selection=True, skill=hz.default_skill(4800), traits=hz.default_traits(), knobs={"persona": 0})
-        g.set_time(19 * 60)
+ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0}
+
+
+def rosh_game(rt, mmr=4800, minute=27, knobs=None, dead=1):
+    kn = dict(ROSH_KN)
+    kn.update(knobs or {})
+    g = rt.game(seed=8, light=True, no_selection=True, set_assigned_role=True, skill=hz.default_skill(mmr), traits=hz.default_traits(), knobs=kn)
+    g.set_time(minute * 60)
+    if dead:
         g.event("dead_for", pid=9, seconds=40)
-        quiet(g)
-        g.event("alone", pid=0, seconds=60)
+    quiet(g)
+    g.event("alone", pid=0, seconds=60)
+    return g
+
+
+def at_the_pit(g, pids, hitting=None):
+    """These Radiant bots stand at Roshan; `hitting` of them (default all) are attacking him."""
+    ro = g.W.roshan
+    for i, pid in enumerate(pids):
+        g.event("place", pid=pid, x=ro._loc.x - 150 - 40 * i, y=ro._loc.y - 100, seconds=600)
+    quiet(g, 0)
+    for pid in pids:
+        g.bot(pid)._attackTarget = ro if (hitting is None or pid in hitting) else False
+    g.W.time = g.W.time + 0.6                          # the team's Roshan state is looked at twice a second
+
+
+def test_roshan_rule(rt):
+    """From about minute 24 at 4800 (29 at the bottom of the ladder, 23 at the top) with one more hero alive, nobody
+    near and Roshan up, a healthy bot calls Roshan and the whole team wants it (0.78 or more). No call with an enemy
+    hero close to the caller, while he is dead, while the team holds the Aegis, or from a caller under 55% health."""
+    def setup(minute=27, mmr=4800, **ev):
+        g = rosh_game(rt, mmr=mmr, minute=minute)
         for name, a in ev.items():
             g.event(name, **a)
         return g
     g = setup()
-    want = g.desire(0, "roshan", 0.1)
-    assert want == pytest.approx(0.4 + 0.44 * 0.8)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.78)
     assert setup(foes_near=dict(pid=0, n=1, dist=900, seconds=30)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(roshan_kill=dict()).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(aegis=dict(pid=3)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
     assert setup(low_hp=dict(pid=0, frac=0.4, seconds=30)).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    # when a team starts thinking about him, by rank
+    assert setup(minute=22).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert setup(minute=25, mmr=600).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert setup(minute=25, mmr=5700).desire(0, "roshan", 0.1) >= 0.78
+    assert setup(minute=30, mmr=600).desire(0, "roshan", 0.1) >= 0.78
     # he is back eleven minutes after he died
     g = setup(roshan_kill=dict())
-    g.set_time(19 * 60 + 11 * 60 + 10)
+    g.set_time(27 * 60 + 11 * 60 + 10)
     g.event("dead_for", pid=9, seconds=40)
     quiet(g)
     g.event("alone", pid=0, seconds=60)
     assert g.desire(0, "roshan", 0.1) > 0.4
     clean(rt, "roshan")
+
+
+def test_roshan_call_takes_the_team_and_levels_teams_take_him_too(rt):
+    """One bot's call is the team's: the others go although an enemy stands near one of them and one is at half
+    health (each used to decide alone and drop out); only a badly hurt bot stays away. No push is called over it.
+    With the teams level he is called a couple of minutes later than after a pick."""
+    g = rosh_game(rt)
+    assert g.desire(0, "roshan", 0.1) >= 0.78
+    g.event("foes_near", pid=2, n=1, dist=900, seconds=30)
+    g.event("low_hp", pid=3, frac=0.5, seconds=30)
+    g.event("low_hp", pid=4, frac=0.3, seconds=30)
+    assert g.desire(1, "roshan", 0.1) >= 0.78 and g.desire(2, "roshan", 0.1) >= 0.78 and g.desire(3, "roshan", 0.1) >= 0.78
+    assert g.desire(4, "roshan", 0.1) == pytest.approx(0.1)
+    for kind in PUSH.values():
+        assert g.desire(1, kind, 0.3) <= 0.35, kind                  # one enemy is dead, but nobody calls a push now
+    assert rosh_game(rt, minute=25, dead=0).desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert rosh_game(rt, minute=27, dead=0).desire(0, "roshan", 0.1) >= 0.78
+    clean(rt, "roshan call")
+
+
+def test_roshan_latch_keeps_the_team_on_him(rt):
+    """Three bots are hitting Roshan: from then on every healthy ally wants Roshan at 0.95 and nothing else above 0.3,
+    also when two defenders die at the pit and the close-out rule would send everyone to a lane. Only the bot he is
+    hitting steps out when low. It ends when he dies, when the team is outnumbered there, or when nobody is hitting."""
+    def latched(minute=27):
+        g = rosh_game(rt, minute=minute, dead=0)
+        at_the_pit(g, (0, 1, 2))
+        st = g.S(R).RoshanState(g.with_bot(0))
+        assert st.latch is not None
+        return g
+    g = latched()
+    for pid in range(5):
+        assert g.desire(pid, "roshan", 0.1) == pytest.approx(0.95), pid
+        for kind in ("farm", "ward", "roam", "push_mid"):
+            assert g.desire(pid, kind, 0.6) <= 0.3, (pid, kind)
+    # two of them die there: a close-out would start, and does not
+    g.event("kill", pid=8, by=0)
+    g.event("kill", pid=9, by=1)
+    g.W.time = g.W.time + 0.6
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is not None
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.95) and g.desire(3, "push_mid", 0.6) <= 0.3
+    # the one he is hitting, low: out. Another bot just as low: stays.
+    g.W.roshan._attackTarget = g.bot(1)
+    g.event("low_hp", pid=1, frac=0.3, seconds=30)
+    g.event("low_hp", pid=2, frac=0.3, seconds=30)
+    for pid in (1, 2):
+        g.bot(pid)._attackTarget = g.W.roshan
+    assert g.desire(1, "roshan", 0.1) == pytest.approx(0.1) and g.desire(2, "roshan", 0.1) == pytest.approx(0.95)
+    # he dies
+    g.event("roshan_kill", pid=0)
+    g.W.time = g.W.time + 0.6
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is None and g.desire(3, "roshan", 0.1) == pytest.approx(0.1)
+    # four of theirs walk in on three: off, and no new call for a while
+    g = latched()
+    ro = g.W.roshan
+    for i, pid in enumerate((5, 6, 7, 8)):
+        g.event("place", pid=pid, x=ro._loc.x + 300 + 60 * i, y=ro._loc.y + 200, seconds=600)
+    for pid in (3, 4, 9):
+        g.event("place", pid=pid, x=-6500 if pid < 5 else 6500, y=-6000 if pid < 5 else 6000, seconds=600)
+    quiet(g, 0)
+    for pid in (0, 1, 2):
+        g.bot(pid)._attackTarget = ro
+    g.W.time = g.W.time + 0.6
+    st = g.S(R).RoshanState(g.with_bot(0))
+    assert st.latch is None and st.restAt is not None
+    assert g.desire(3, "roshan", 0.1) == pytest.approx(0.1)
+    # they stop hitting him: the latch lets go after a few seconds
+    g = latched()
+    for pid in (0, 1, 2):
+        g.bot(pid)._attackTarget = False
+    g.W.time = g.W.time + 7
+    assert g.S(R).RoshanState(g.with_bot(0)).latch is None
+    # a team without a skill table: the base script's answer
+    g = rt.game(seed=8, light=True, no_selection=True, skill=None, start_at=1700)
+    assert g.desire(0, "roshan", 0.95) == 0.95 and g.desire(0, "roshan", 0.1) == 0.1
+    clean(rt, "roshan latch")
+
+
+def test_the_aegis_is_used(rt):
+    """The team holds the Aegis, heroes level, minute 30: every bot wants the team's lane at 0.88 or more, also a
+    loner and a far-away carry; high ground is not held back."""
+    g = rosh_game(rt, minute=30, dead=0, knobs={"persona": 1, "form_spread": 0, "tilt": 0, "misread_lo": 0, "misread_hi": 0, "calls": 0})
+    g.event("aegis", pid=0)
+    quiet(g)
+    kind = PUSH[g.S(R).TeamLane(g.with_bot(0))]
+    for pid in range(5):
+        assert g.desire(pid, kind, 0.3) >= 0.88, pid
+    clean(rt, "aegis")
 
 
 def test_lapses_and_last_hits_scale_with_skill(jit):
@@ -1811,7 +1926,7 @@ def test_trace_knob_reports_mode_shares(jit):
     g = jit.game(seed=15, light=True, no_selection=True, traits=hz.default_traits(), knobs={"trace": 1, "calls": 0})
     while g.time < 1900:
         g.tick(2.0, real=False, think=False, bases=[0.3])
-    lines = [c for c in jit.diag()["chat"] if " KL" in c]
+    lines = [c for c in jit.diag()["chat"] if re.search(r" KL\d ", c)]            # (KLR / KLH event lines are separate)
     assert len(lines) == 18, lines
     for line in lines:
         assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+$", line), line

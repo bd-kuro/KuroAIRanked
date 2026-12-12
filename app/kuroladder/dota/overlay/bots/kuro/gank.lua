@@ -272,6 +272,10 @@ function G.Desire(bot, base)
 		local okC, lane = pcall(S.Closing, bot)
 		if okC and lane ~= nil then finish(r, "closing") return nil end   -- the base is there to take: not now
 	end
+	if S.RoshanState then
+		local okR, rs = pcall(S.RoshanState, bot)
+		if okR and type(rs) == "table" and rs.latch ~= nil then finish(r, "roshan") return nil end
+	end
 	check(r)
 	-- one look a second for the callers (positions 2 to 4) and one for the others, who only ever lead a smoke
 	local pos = posOf(bot)

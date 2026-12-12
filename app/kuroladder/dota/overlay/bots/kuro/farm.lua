@@ -210,6 +210,10 @@ function F.Desire(bot, base)
 		local okC, lane = pcall(S.Closing, bot)
 		if okC and lane ~= nil then bot.kuroFarm = nil return nil end
 	end
+	if okS and S and S.RoshanState then             -- nor through a Roshan that is being killed
+		local okR, rs = pcall(S.RoshanState, bot)
+		if okR and type(rs) == "table" and rs.latch ~= nil then bot.kuroFarm = nil return nil end
+	end
 	bot.kuroFarm = nil
 	if not (okS and S) then return nil end
 	local s = S.Skill(bot)

@@ -345,29 +345,134 @@ function M.TeamHasAegis(bot)
 	return false
 end
 
--- Roshan: after a pick (one more hero alive than the enemy), or late with the teams level, a team that can kill him
--- goes and does it. The Aegis then counts as a lead for pushing. Never with an enemy hero close by.
+-- A line in all chat for whoever reads the replay afterwards (test games only: knob trace = 1).
+local function note(bot, text)
+	if knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
+end
+M.Note = note
+
+-- Roshan. Real teams take him about minute 37 at Herald, 33 at Archon, 28 at Immortal, as often level on heroes as
+-- after a pick, and then use the Aegis: a building follows within three minutes in most games.
+-- Two parts. The call: one bot judges that he can be taken now and the team goes (each bot used to decide alone
+-- every tick, so they arrived one at a time and left one at a time). The latch: once three of them are hitting
+-- him nobody healthy leaves until he is dead, a fight starts at the pit, or more enemies than allies turn up;
+-- only the one he is hitting steps out when low. While the latch holds nothing else outranks him: not a push on
+-- the hero they just killed at the pit, not the close-out rule.
+local rosh = {}
+local function roshRec(bot)
+	local r = rosh[bot:GetTeam()]
+	if r == nil then
+		r = { checkAt = -1000 }
+		rosh[bot:GetTeam()] = r
+	end
+	return r
+end
+local function roshanOf(m)
+	local tg = m:GetAttackTarget()
+	if tg ~= nil and not tg:IsNull() and tg:IsAlive() and string.find(tg:GetUnitName(), "roshan", 1, true) then return tg end
+	return nil
+end
+local function roshanDead()
+	local killed = GetRoshanKillTime()
+	return killed ~= nil and killed > 0 and DotaTime() - killed < 11 * 60 + 5
+end
+-- The team's Roshan state, looked at twice a second: { call = until when, latch = since when, loc }.
+function M.RoshanState(bot)
+	local r, t = roshRec(bot), DotaTime()
+	if t - r.checkAt < 0.5 and t >= r.checkAt then return r end
+	r.checkAt = t
+	if knob("roshan", 1) ~= 1 then r.call, r.latch = nil, nil return r end
+	local hitting, unit = 0, nil
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() then
+			local u = roshanOf(m)
+			if u ~= nil then hitting, unit = hitting + 1, u end
+		end
+	end
+	if unit ~= nil then r.loc, r.hitAt = unit:GetLocation(), t end
+	local function stop(why)
+		if r.latch ~= nil then note(bot, "KLR end " .. why .. " after " .. math.floor(t - r.latch) .. "s") end
+		r.latch, r.call = nil, nil
+		r.restAt = t + knob("rosh_rest", 20)                              -- no new call straight after one that broke
+	end
+	if roshanDead() then
+		if r.latch ~= nil or r.call ~= nil then stop("dead") r.restAt = nil end
+		return r
+	end
+	if r.call ~= nil and t > r.call and r.latch == nil then                -- called, and it never got going
+		r.call = nil
+		r.restAt = t + knob("rosh_rest", 20)
+		note(bot, "KLR call lapsed")
+	end
+	if r.latch == nil and hitting >= knob("rosh_latch_n", 3) then
+		r.latch = t
+		note(bot, "KLR start " .. hitting .. " hitting, alive " .. aliveCount(bot:GetTeam()) .. "v" .. aliveCount(GetOpposingTeam()))
+	end
+	if r.latch ~= nil and r.loc ~= nil then
+		-- who is there, on both sides (their heroes only when someone on the team can see them)
+		local mates, foes, fought = 0, 0, false
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and m:IsAlive() and GetUnitToLocationDistance(m, r.loc) < knob("rosh_pit", 1300) then
+				mates = mates + 1
+				if m:WasRecentlyDamagedByAnyHero(2) then fought = true end
+			end
+		end
+		for _, u in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+			if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() and GetUnitToLocationDistance(u, r.loc) < knob("rosh_foe_range", 1600) then foes = foes + 1 end
+		end
+		if foes > mates then stop("outnumbered " .. mates .. "v" .. foes)
+		elseif fought and foes >= 2 then stop("fight at the pit " .. mates .. "v" .. foes)
+		elseif mates < 2 then stop("only " .. mates .. " left")
+		elseif t - (r.hitAt or r.latch) > knob("rosh_idle", 6) then stop("nobody hitting")
+		elseif t - r.latch > knob("rosh_max", 100) then stop("too long") end
+	end
+	return r
+end
+
 local function roshan(bot, d, s)
 	local t = DotaTime()
-	if knob("roshan", 1) ~= 1 or t < 60 * knob("roshan_from", 18) or not bot:IsAlive() then return d end
-	local killed = GetRoshanKillTime()
-	if killed ~= nil and killed > 0 and t - killed < 11 * 60 + 5 then return d end           -- he is dead
-	if M.TeamHasAegis(bot) then return d end
+	if knob("roshan", 1) ~= 1 or not bot:IsAlive() then return d end
+	local r = M.RoshanState(bot)
+	local hp = bot:GetHealth() / math.max(1, bot:GetMaxHealth())
+	if r.latch ~= nil then
+		-- he is being killed: stay. Only the one he is hitting backs off when low (someone else takes the hits).
+		local tanking = false
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and m:IsAlive() then
+				local u = roshanOf(m)
+				if u ~= nil and u:GetAttackTarget() == bot then tanking = true break end
+			end
+		end
+		if hp < knob("rosh_tank_hp", 0.4) and (tanking or hp < knob("rosh_min_hp", 0.2)) then return d end
+		return math.max(d, knob("rosh_latch_want", 0.95))
+	end
+	-- when a team of this rank starts thinking about him at all
+	local from = math.max(knob("roshan_from", 18), slope("roshan_start", 29, 23, s))
+	if t < 60 * from or roshanDead() or M.TeamHasAegis(bot) then return d end
+	local want = math.max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78))
+	if r.call ~= nil then
+		-- called: everyone healthy goes, whatever they see from where they stand
+		if hp < knob("rosh_go_hp", 0.45) then return d end
+		return math.max(d, want)
+	end
+	if r.restAt ~= nil and t < r.restAt then return d end
 	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
 	local mis = M.Misread(bot, s)
 	if mis == "under" then return d end                                  -- "not now", when it was there
-	if mine < (mis == "over" and 3 or 4) or bot:GetHealth() < 0.55 * bot:GetMaxHealth() then return d end
+	if mine < (mis == "over" and 3 or 4) or hp < 0.55 then return d end
 	local lead = mine - theirs
 	if mis == "over" then lead = lead + 1 end                            -- a bad call: starts it without the numbers
-	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * knob("roshan_level_from", 22))) then return d end
+	-- after a pick at any time from then on; level on heroes a little later (half of real Roshans are taken level)
+	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 2)))) then return d end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
 	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
-	local want = slope("roshan", 0.4, 0.84, s)
-	if want > d then
-		M.Call(bot, "roshan", nil)
-		return want
-	end
-	return d
+	r.call = t + knob("rosh_call", 40)
+	note(bot, "KLR call alive " .. mine .. "v" .. theirs .. (mis == "over" and " (misread)" or ""))
+	M.Call(bot, "roshan", nil)
+	return math.max(d, want)
 end
 
 -- Objectives: with a clear numbers lead after the laning stage, a better team goes for a tower instead of drifting.
@@ -375,15 +480,18 @@ local function objective(kind, bot, d, s)
 	local lane = PUSH_LANE[kind]
 	if lane == nil or DotaTime() < 60 * knob("objective_from", 10) or not bot:IsAlive() then return d end
 	if bot:GetHealth() < 0.5 * bot:GetMaxHealth() then return d end
+	local okR, rs = pcall(M.RoshanState, bot)
+	if okR and type(rs) == "table" and (rs.latch ~= nil or rs.call ~= nil) then return d end   -- the team is on Roshan: no push call now
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
-	if M.TeamHasAegis(bot) then lead = lead + 1 end                       -- a second life is worth a hero
+	local aegis = M.TeamHasAegis(bot)
+	if aegis then lead = lead + 1 end                                     -- a second life is worth a hero
 	if M.Ahead(bot) then lead = lead + 1 end                              -- so is a clear lead on the scoreboard
 	local mis, p = M.Misread(bot, s), M.Persona(bot)
 	if mis == "under" then return d end                                   -- hangs back from a push that was on
 	if mis == "over" then lead = lead + 1 end                             -- goes without the numbers
 	-- doing its own thing instead of answering the call: a minute at a time, more for the less team-minded
 	local minuteNow = math.floor(DotaTime() / 60)
-	if knob("persona", 1) == 1 and ((minuteNow * 4409 + bot:GetPlayerID() * 6113 + 11) % 100) / 100 < (1 - p.team) * knob("solo_share", 0.3) then return d end
+	if not aegis and knob("persona", 1) == 1 and ((minuteNow * 4409 + bot:GetPlayerID() * 6113 + 11) % 100) / 100 < (1 - p.team) * knob("solo_share", 0.3) then return d end
 	-- Early in the mid game a team waits for two kills before it goes for a tower; later one is enough (sooner for
 	-- better teams). Level teams do not group up: they split push, look for a pick or take Roshan (below). Only
 	-- very late, so that no game lasts forever, does a level team walk down mid together.
@@ -391,11 +499,14 @@ local function objective(kind, bot, d, s)
 	if t > knob("one_lo", 20) + (knob("one_hi", 14) - knob("one_lo", 20)) * s then need = 1 end
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
 	if t > late + knob("late_all", 14) then need = 0 end
+	-- The Aegis is for now: the team that holds it goes for a building with the heroes it has (real teams are on
+	-- the enemy high ground within three minutes of two Roshans in three).
+	if aegis and knob("aegis_push", 1) == 1 then need = math.min(need, 1) end
 	if lead < need then return d end
 	-- Before the mid game is over a tower taken on a pick is taken by whoever is near it. The carry and the mid stay
 	-- on their farm unless the lane is close by or the lead is a big one (real teams have four or more heroes
 	-- together 7% of the time in minutes 10-20, and four in ten towers there fall with one attacker or none near).
-	if t < knob("objective_core_until", 20) and lead < knob("objective_core_lead", 3) then
+	if t < knob("objective_core_until", 20) and lead < knob("objective_core_lead", 3) and not aegis then
 		local okPos, pos = pcall(M.Position, bot)
 		if okPos and pos ~= nil and pos <= knob("objective_core_pos", 2)
 		and GetUnitToLocationDistance(bot, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("objective_core_range", 3500) then return d end
@@ -404,6 +515,7 @@ local function objective(kind, bot, d, s)
 	if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end   -- no agreed lane: everyone takes the same one
 	local want = slope("objective", 0.55, 0.86, s)
 	if t > late then want = math.max(want, knob("late_want", 0.8)) end
+	if aegis and knob("aegis_push", 1) == 1 then want = math.max(want, knob("aegis_want", 0.88)) end
 	if want > d then
 		M.Call(bot, "push " .. LANE_WORD[kind] .. ", " .. (5 - aliveCount(GetOpposingTeam())) .. " of them are dead", GetLaneFrontLocation(bot:GetTeam(), lane, 0))
 		return want
@@ -527,6 +639,18 @@ function M.Desire(kind, bot, d)
 	local s = M.Skill(bot)
 	if s == nil then return d end
 	if kind ~= "fight" and bot:IsAlive() then
+		-- Roshan being killed comes before everything but a fight or a retreat: the close-out rule would otherwise pull
+		-- the team off him the moment a defender dies at the pit
+		local okR, rs = pcall(M.RoshanState, bot)
+		if okR and type(rs) == "table" and rs.latch ~= nil then
+			if kind == "roshan" then
+				local ok, v = pcall(roshan, bot, d, s)
+				if ok and type(v) == "number" then return v end
+				return d
+			end
+			if bot:GetHealth() > knob("rosh_tank_hp", 0.4) * bot:GetMaxHealth() then return math.min(d, knob("rosh_other", 0.3)) end
+			return d
+		end
 		local okC, lane = pcall(M.Closing, bot)
 		if okC and lane ~= nil and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
 			if PUSH_LANE[kind] == lane then
@@ -540,7 +664,7 @@ function M.Desire(kind, bot, d)
 		local okH, hold = pcall(M.HoldOffHighGround, bot, PUSH_LANE[kind], s)
 		if okH and hold then return math.min(d, knob("hg_cap", 0.25)) end
 	end
-	if d >= 0.9 then return d end
+	if d >= 0.9 and kind ~= "roshan" then return d end
 	if kind == "roshan" then
 		local ok, v = pcall(roshan, bot, d, s)
 		if ok and type(v) == "number" then return v end
