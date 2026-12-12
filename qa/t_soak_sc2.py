@@ -31,6 +31,8 @@ def finite(x):
 
 def play(outcome, mode="ranked"):
     os.environ["QA_OUTCOME"] = outcome
+    CLOCK[0] += 5
+    lines_before = getattr(L, "_lines_at", 0)
     try:
         L.find_match(mode)
         L.launch()
@@ -58,7 +60,7 @@ def play(outcome, mode="ranked"):
         L.current = None
     if mid and mode == "ranked":
         mine["w" if outcome == "win" else "l"] += 1
-        R.ok(CLOCK[0] - getattr(L, "_lines_at", 0) < 600, "after a ranked result the league lines (who is Grandmaster) should be worked out again at once")
+        R.ok(getattr(L, "_lines_at", 0) > lines_before, "after a ranked result the league lines (who is Grandmaster) should be worked out again at once, not within the hour")
     return mid
 
 
