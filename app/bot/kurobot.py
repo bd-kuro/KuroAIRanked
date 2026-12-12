@@ -1944,6 +1944,7 @@ class KuroBot(BotAI):
                 # One new research per look: the library picks the first idle building, so two orders
                 # in one step both landed in the same engineering bay while the second one sat idle.
                 if self.research(up):
+                    self.log(f"{self.time_formatted} research {up.name}")
                     return
 
     def up_levels(self, ahead: float = 0.0) -> tuple:
