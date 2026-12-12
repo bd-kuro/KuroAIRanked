@@ -1141,6 +1141,8 @@ class Ladder:
                     replay = new
                 except Exception:
                     pass
+            if counted and mode == "ranked":
+                self.refresh_lines(force=True)       # the top of the ladder just moved: who is Grandmaster is worked out again now, not within the hour
             rank_after = self.sim.rank_of(p["mmr"]) if p.get("ranked") else None
             gm = bool(rank_after and is_gm(rank_after))
             score["rating"] = dict(before=round(before), after=round(p["mmr"]), delta=round(delta, 1), placement=bool(placement),

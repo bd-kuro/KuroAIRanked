@@ -58,6 +58,7 @@ def play(outcome, mode="ranked"):
         L.current = None
     if mid and mode == "ranked":
         mine["w" if outcome == "win" else "l"] += 1
+        R.ok(CLOCK[0] - getattr(L, "_lines_at", 0) < 600, "after a ranked result the league lines (who is Grandmaster) should be worked out again at once")
     return mid
 
 
