@@ -138,6 +138,10 @@ end
 
 -- The desire to farm this way right now, or nil to leave it to Open Hyper AI.
 function F.Desire(bot, base)
+	if okS and S and S.Closing then                 -- the team is closing out: nobody farms through it
+		local okC, lane = pcall(S.Closing, bot)
+		if okC and lane ~= nil then bot.kuroFarm = nil return nil end
+	end
 	bot.kuroFarm = nil
 	if not (okS and S) then return nil end
 	local s = S.Skill(bot)

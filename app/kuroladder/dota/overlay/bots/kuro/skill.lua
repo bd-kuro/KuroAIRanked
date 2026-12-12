@@ -196,6 +196,37 @@ function M.Ahead(bot)
 	return aheadIs[team]
 end
 
+-- Closing out. When the other team is missing heroes for long enough to lose buildings, the whole team drops what
+-- it is doing and takes the lane together: towers, barracks, the Ancient. This is not a style choice and no bot
+-- talks itself out of it: three more alive at any time after the lanes, two more from the mid game, and from
+-- minute 28 (when respawns are long) even one more for a team that is already ahead. Returns the lane, or nil.
+local closeAt, closeLane = {}, {}
+function M.Closing(bot)
+	if knob("closing", 1) ~= 1 then return nil end
+	local team, t = bot:GetTeam(), DotaTime()
+	if closeAt[team] ~= nil and t - closeAt[team] < 2 then return closeLane[team] end
+	closeAt[team] = t
+	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
+	local lead, minute = mine - theirs, t / 60
+	local go = false
+	if mine >= 3 and minute >= knob("close_from", 8) then
+		if lead >= 3 then go = true
+		elseif lead >= 2 and minute >= knob("close_two_from", 15) then go = true
+		elseif lead >= 1 and minute >= knob("close_one_from", 28) and (M.Ahead(bot) or M.TeamHasAegis(bot)) then go = true
+		elseif theirs == 0 then go = true end
+	end
+	if not go then closeLane[team] = nil return nil end
+	if closeLane[team] == nil then                     -- picked when the chance opens, then kept until it closes
+		local best, bestA = LANE_MID, -1
+		for _, lane in ipairs({ LANE_MID, LANE_TOP, LANE_BOT }) do
+			local a = GetLaneFrontAmount(team, lane, false)
+			if a > bestA + 0.05 then best, bestA = lane, a end
+		end
+		closeLane[team] = best
+	end
+	return closeLane[team]
+end
+
 function M.TeamHasAegis(bot)
 	for i = 1, 5 do
 		local mate = GetTeamMember(i)
@@ -369,9 +400,19 @@ function M.Desire(kind, bot, d)
 		if okP and type(p) == "table" then return math.min(0.97, d * (1.1 - 0.2 * p.aggr)) end      -- the bold leave later
 		return d
 	end
-	if d >= 0.9 then return d end
 	local s = M.Skill(bot)
 	if s == nil then return d end
+	if kind ~= "fight" and bot:IsAlive() then
+		local okC, lane = pcall(M.Closing, bot)
+		if okC and lane ~= nil and bot:GetHealth() > knob("close_hp", 0.35) * bot:GetMaxHealth() then
+			if PUSH_LANE[kind] == lane then
+				M.Call(bot, "they are down " .. (5 - aliveCount(GetOpposingTeam())) .. ", all " .. LANE_WORD[kind] .. " and end", GetLaneFrontLocation(bot:GetTeam(), lane, 0))
+				return math.max(d, knob("close_want", 0.93))
+			end
+			if d < 0.9 or PUSH_LANE[kind] then return math.min(d, knob("close_other", 0.15)) end    -- farm, camps, wards, Roshan, other lanes: not now
+		end
+	end
+	if d >= 0.9 then return d end
 	if kind == "roshan" then
 		local ok, v = pcall(roshan, bot, d, s)
 		if ok and type(v) == "number" then return v end
