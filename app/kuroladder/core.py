@@ -9,7 +9,7 @@ import threading
 import time
 
 APP_NAME = "KuroLadder"
-VERSION = "1.9.2"
+VERSION = "1.9.3"
 
 # --------------------------------------------------------------------------- leagues
 # Your rank IS your MMR: cross a line and the league changes right away, up or down.
@@ -33,6 +33,7 @@ GM_SIZE = 50
 LINES_MIN_PLAYERS = 20
 PRO_MIN_LADDER = 300          # the pro circuit starts once this many players are ranked
 _L = dict(lines=list(DEFAULT_LINES), gm_n=0, gm_cut=None, n=0, offset=0.0, gm_ids=None)
+_GM_IDS = None
 
 
 def _jsround(x: float) -> int:
@@ -55,8 +56,10 @@ def set_lines(d):
         return
     _L.update(lines=[float(v) for v in d["lines"]], gm_n=int(d.get("gm_n") or 0), gm_cut=d.get("gm_cut"), n=int(d.get("n") or 0),
               offset=float(d.get("offset") or 0.0))
+    global _GM_IDS
     ids = d.get("gm_ids")
-    _L["gm_ids"] = frozenset(int(i) for i in ids) if isinstance(ids, (list, tuple)) else None
+    _L["gm_ids"] = [int(i) for i in ids] if isinstance(ids, (list, tuple)) else None        # a list: lines() goes out as JSON
+    _GM_IDS = frozenset(_L["gm_ids"]) if _L["gm_ids"] is not None else None
     ln = _L["lines"]
     for i, (key, name, _, _) in enumerate(list(LEAGUES)):
         LEAGUES[i] = (key, name, 0 if i == 0 else ln[i], ln[i + 1] if i < 5 else 99999)
@@ -70,9 +73,8 @@ def is_gm(rank, who=None) -> bool:
     """Grandmaster is the top 50 of the ladder, counting only players at or above the Masters line. On the shared
     ladder it has members, drawn once a day (and a person has to keep playing to stay): there, who (a bot's id, or
     minus a player's id) is a Grandmaster exactly when the day's list has them."""
-    ids = _L.get("gm_ids")
-    if ids is not None and who is not None:
-        return int(who) in ids
+    if _GM_IDS is not None and who is not None:
+        return int(who) in _GM_IDS
     return bool(rank) and rank <= _L["gm_n"]
 
 
