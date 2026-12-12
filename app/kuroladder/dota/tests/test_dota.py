@@ -60,7 +60,7 @@ def test_lineup_seats():
     assert sorted(seats["radiant"]) == [1, 3, 4, 5] and sorted(seats["dire"]) == [1, 2, 3, 4, 5]
     assert seats["radiant"][1]["mmr"] == 3100 and seats["radiant"][3]["mmr"] == 2900 and seats["dire"][4]["mmr"] == 2504
     assert seats["radiant"][1]["aggr"] == 0.05                                    # the habit
-    assert seats["radiant"][3] == dict(ladder.bot_traits(12, None), mmr=2900)     # the same leanings as the by-hero table
+    assert seats["radiant"][3] == dict(ladder.bot_traits(12, None, 2900), mmr=2900)     # the same leanings as the by-hero table (teamplay grows with skill)
     src = setup.render_lineup("L-7", ["a"], ["b"], seats=seats, skill={"radiant": 2900, "dire": 2500})
     from lupa import lua51
     c = lua51.LuaRuntime().execute(src)
@@ -186,3 +186,15 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f(); n += 1; print("ok", k)
     print(n, "tests passed")
+
+
+def test_teamplay_grows_with_skill():
+    """Teamplay and awareness lean up with a bot's hidden skill (not its MMR); habits still win; values stay in 0..1."""
+    from kuroladder.dota.ladder import bot_traits
+    lo = [bot_traits(i, None, 300)["team"] for i in range(1, 400)]
+    hi = [bot_traits(i, None, 6000)["team"] for i in range(1, 400)]
+    assert sum(hi) / len(hi) - sum(lo) / len(lo) > 0.2
+    assert min(hi) < 0.5                                    # some top players still play alone
+    assert all(0 <= v <= 1 for t in (bot_traits(i, None, s) for i in range(1, 200) for s in (0, 9000)) for v in t.values())
+    assert bot_traits(7, "splits a lane and never groups", 6000)["team"] == 0.05
+    assert bot_traits(7, None) == bot_traits(7, None)       # no skill given: the old leanings, unchanged

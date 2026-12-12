@@ -48,10 +48,22 @@ HABIT_TRAITS = {"farms the jungle all game": dict(greed=0.92, team=0.25), "dives
                 "carries a smoke at all times": dict(team=0.9, aggr=0.7)}
 
 
-def bot_traits(bot_id, habit):
+# Teamplay and map awareness grow with real skill (not with MMR): better players smoke, rotate, group and read the
+# map more (dota-macro / dota_objectives data: smokes 0 -> 6 per team, gank size 2.3 -> 2.7 from Herald to Divine).
+# Only the centre moves, by up to 0.15 either way: a bot keeps its own leaning, and some top players stay solo.
+SKILL_LEAN = {"team": 0.30, "aware": 0.30}
+
+
+def bot_traits(bot_id, habit, skill=None):
+    """A bot's leanings (0..1). skill: its hidden playing level in MMR units (sim.play_skill), not its rating."""
     rng = random.Random(int(bot_id) * 7919 + 13)
-    t = dict((k, round(rng.betavariate(2.2, 2.2), 2)) for k in ("aggr", "greed", "aware", "team"))
-    t.update(HABIT_TRAITS.get(habit, {}))
+    t = dict((k, rng.betavariate(2.2, 2.2)) for k in ("aggr", "greed", "aware", "team"))
+    if skill is not None:
+        s = max(0.0, min(1.0, float(skill) / 6000.0))
+        for k, w in SKILL_LEAN.items():
+            t[k] = t[k] + (s - 0.5) * w
+    t = dict((k, round(max(0.0, min(1.0, v)), 2)) for k, v in t.items())
+    t.update(HABIT_TRAITS.get(habit, {}))       # a habit is who the bot is, at any level
     return t
 
 
@@ -67,7 +79,7 @@ def lineup_seats(c):
                 role = next((r for r in range(1, 6) if r not in rows and (side == "dire" or r != int(c.get("my_role") or 2))), None)
                 if role is None:
                     continue
-            rows[role] = dict(bot_traits(b["id"], b.get("habit")), mmr=b.get("skill", b["mmr"]))
+            rows[role] = dict(bot_traits(b["id"], b.get("habit"), b.get("skill", b["mmr"])), mmr=b.get("skill", b["mmr"]))
     return out
 
 
@@ -477,7 +489,7 @@ class DotaLadder:
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
                                knobs=tune.knobs(self.kv("learned", {})) or None,
-                               traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"))) for b in c["team"] + c["enemy"]),
+                               traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"), b.get("skill", b["mmr"]))) for b in c["team"] + c["enemy"]),
                                seats=lineup_seats(c))
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,
                                      expected_heroes={"radiant": [b["hero"] for b in c["team"]], "dire": [b["hero"] for b in c["enemy"]]},
