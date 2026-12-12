@@ -205,11 +205,11 @@ def test_normal_attack_still_comes_home_for_a_small_raid():
 
 
 def test_missing_the_opening_is_a_delay_not_a_throw(monkeypatch):
+    b = FakeBot(3050)
     monkeypatch.setattr(kb, "CLOSE_NOTICE", [(0, 0.5)])
     rolls = iter([0.9, 0.9, 0.1])                 # misses twice, then sees it
     monkeypatch.setattr(kb.random, "random", lambda: next(rolls))
     monkeypatch.setattr(kb.random, "uniform", lambda a, b: a)
-    b = FakeBot(3050)
     b.attack_threshold = 80
     b.army(20)
     b.enemy(10, (36, 36))

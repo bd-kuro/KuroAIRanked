@@ -200,21 +200,90 @@ def test_replay_bot_would_not_have_floated_like_that():
     assert sup - at10["sup"] >= 15                          # it was 91 at 10:00
     assert kb.worker_goal(720, kb.macro_targets(3050, "T", 720, 0.5)[1], 86, 68) >= 58   # it had 49
     assert kb.macro_targets(3050, "T", 720, 0.5)[2] + kb.BANK_EXTRA_PROD >= 10           # it had 8 production buildings
-def test_upgrade_tiers_one_step_at_a_time():
+# ---- upgrades on the league's measured timeline
+
+PLAN_KEYS = ("first", "pair1", "lvl2", "pair2", "lvl3")
+
+
+def plans_for(league, n=6000, seed=3):
+    rng = random.Random(seed)
+    m = ANCHORS[league]
+    return [kb.draw_upgrade_plan(m, kb.draw_macro_u("standard", rng), rng) for _ in range(n)]
+
+
+def test_quantile_time():
+    q4 = (0.9, 300, 400, 500)
+    assert kb.quantile_time(q4, 0.25) == 300 and kb.quantile_time(q4, 0.5) == 400 and kb.quantile_time(q4, 0.75) == 500
+    assert kb.quantile_time(q4, 0.0) == 200 and kb.quantile_time(q4, 1.0) == 600
+    assert kb.quantile_time(q4, -3) == 200 and kb.quantile_time(q4, 0.6) == pytest.approx(440)
+
+
+@pytest.mark.parametrize("league", [name for name, _ in kb.LEAGUE_ANCHORS])
+def test_upgrade_plans_match_the_league(league):
+    plans = plans_for(league)
+    none10, none14, first, pair1, lvl2, pair2, lvl3 = kb.LEAGUE_UPGRADES[league]
+    share = lambda pred: sum(1 for p in plans if pred(p)) / len(plans)          # noqa: E731
+    assert share(lambda p: p["first"] > 600) == pytest.approx(none10, abs=0.025)
+    assert share(lambda p: p["first"] > 840) == pytest.approx(none14, abs=0.025)
+    early = sorted(p["first"] for p in plans if p["first"] <= 600)
+    assert abs(early[len(early) // 2] - first[2]) <= 30                         # median first start
+    for key, q4 in (("pair1", pair1), ("lvl2", lvl2), ("pair2", pair2), ("lvl3", lvl3)):
+        got = [p[key] for p in plans if p[key] is not None]
+        assert len(got) / len(plans) == pytest.approx(q4[0], abs=0.03), key   # share of games that get it
+        assert 0 <= sorted(got)[len(got) // 2] - q4[2] <= 90, key               # median start, at most 90 s late
+    for p in plans:                                                            # never out of order
+        assert p["pair1"] is None or p["pair1"] >= p["first"]
+        assert p["lvl2"] is None or p["lvl2"] >= p["first"] + kb.UPGRADE_GAPS[0]
+        assert p["lvl3"] is None or (p["lvl2"] is not None and p["lvl3"] >= p["lvl2"] + kb.UPGRADE_GAPS[1])
+        assert p["pair2"] is None or (p["lvl2"] is not None and p["pair1"] is not None and p["pair2"] >= p["lvl2"])
+        seq = [kb.plan_levels(p, t) for t in range(0, 1800, 20)]
+        assert seq == sorted(seq)
+
+
+def test_nobody_is_on_one_upgrade_in_seventeen_minutes_at_platinum():
+    plans = plans_for("Platinum")
+    one = sum(1 for p in plans if sum(kb.plan_levels(p, 17 * 60 + 40)) <= 1) / len(plans)
+    assert one < 0.25                         # the replay bot's 1 upgrade: a minority outcome, not the rule
+    assert sum(1 for p in plans if kb.plan_levels(p, 1060) == (1, 0)) / len(plans) < 0.15
+
+
+def test_plan_levels():
+    p = dict(first=380, pair1=500, lvl2=620, pair2=700, lvl3=800)
+    assert kb.plan_levels(p, 379) == (0, 0) and kb.plan_levels(p, 380) == (1, 0)
+    assert kb.plan_levels(p, 500) == (1, 1) and kb.plan_levels(p, 620) == (2, 1)
+    assert kb.plan_levels(p, 700) == (2, 2) and kb.plan_levels(p, 800) == (3, 2) and kb.plan_levels(p, 880) == (3, 3)
+    assert kb.plan_levels(dict(first=380, pair1=None, lvl2=None, pair2=None, lvl3=None), 5000) == (1, 0)
+
+
+def test_upgrade_tiers_follow_the_plan_one_step_at_a_time():
     b = FakeBot(3050, t=300)
+    b.upgrade_plan = dict(first=380, pair1=500, lvl2=620, pair2=700, lvl3=None)
     w1, a1 = U.TERRANINFANTRYWEAPONSLEVEL1, U.TERRANINFANTRYARMORSLEVEL1
-    assert b.upgrade_tiers(w1, a1) == ([w1], []) and b.upgrade_buildings() == 1
-    b._t = 500
+    assert b.upgrade_tiers(w1, a1) == ([], []) and b.upgrade_buildings() == 0
+    b._t = 345
+    assert b.upgrade_buildings() == 1                               # the bay goes down 40 s early
+    b._t = 390
+    assert b.upgrade_tiers(w1, a1) == ([w1], [])
+    b._t = 510
     assert b.upgrade_tiers(w1, a1) == ([w1], [a1]) and b.upgrade_buildings() == 2
-    assert max(b.up_levels(ahead=60)) == 1
-    b._t = 670
-    assert max(b.up_levels(ahead=60)) == 2                          # armory goes down a minute early
-    b._t = 800
+    b._t = 650
     assert b.upgrade_tiers(w1, a1) == ([w1], [a1])                  # +2 not asked for before +1 is done
     b.pending_upgrades = {w1: 1, a1: 0.4}
     assert b.upgrade_tiers(w1, a1) == ([U.TERRANINFANTRYWEAPONSLEVEL2], [a1])
     b.pending_upgrades = {w1: 1, a1: 1, U.TERRANINFANTRYWEAPONSLEVEL2: 1, U.TERRANINFANTRYARMORSLEVEL2: 1}
-    assert b.upgrade_tiers(w1, a1) == ([], [])                      # +3 only from 19:00 at this level
+    b._t = 5000
+    assert b.upgrade_tiers(w1, a1) == ([], [])                      # no level 3 in this game's plan
+    # a big bank pulls the plan forward
+    c = FakeBot(3050, t=290)
+    c.upgrade_plan = dict(first=380, pair1=500, lvl2=None, pair2=None, lvl3=None)
+    assert c.up_levels() == (0, 0)
+    c.banked_big = True
+    assert c.up_levels() == (1, 0)
     for first in (U.ZERGMISSILEWEAPONSLEVEL1, U.ZERGGROUNDARMORSLEVEL1, U.PROTOSSGROUNDWEAPONSLEVEL1,
                   U.PROTOSSGROUNDARMORSLEVEL1, w1, a1):
         assert U(first.value + 1).name == first.name[:-1] + "2" and U(first.value + 2).name == first.name[:-1] + "3"
+
+
+def test_every_bot_gets_its_own_plan():
+    plans = [FakeBot(3050).upgrade_plan for _ in range(50)]
+    assert len({p["first"] for p in plans}) > 40

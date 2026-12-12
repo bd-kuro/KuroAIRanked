@@ -57,15 +57,15 @@ BANK_EXTRA_PROD = 2
 BANK_BIG = 2.0
 BANK_UPGRADE_PULL = 120
 BANK_CEILING = 1.5
-# Upgrade timeline on top of the level's upgrade_level. From this MMR up: earliest game second for
-# (+1 armor and a second upgrade building, +2/+2, +3/+3). None = never. 0 = as soon as it can.
-UPGRADE_TIMELINE = [
-    (0,    (840, None, None)),     # bronze/silver: +1/+1 only in a long game
-    (1950, (660, 1080, None)),     # gold: +1 weapons early (as before), armor 11:00, +2/+2 18:00
-    (2650, (450, 720, 1140)),      # plat: armor 7:30, +2/+2 12:00, +3/+3 19:00
-    (3250, (0, 0, 840)),           # diamond: +1/+1 and +2/+2 as before, +3/+3 from 14:00
-    (4200, (0, 0, 0)),             # masters and up: unchanged (all three tiers as money allows)
-]
+# Upgrades. Each game draws a plan from its league's measured timeline (LEAGUE_UPGRADES): whether it
+# skips upgrades until after 10:00 (Bronze 22% ... Diamond 17% ... Pro 10%) or until 14:00-20:00, and
+# when it starts the first upgrade, the second of +1/+1, the first level 2, the second level 2 and level
+# 3 (each one only with the measured share of games that get there). A fast player is fast throughout:
+# one quantile per game, 1 - u +- UPGRADE_NOISE. Level 2 never before level 1 can be done, level 3 never
+# before level 2 (UPGRADE_GAPS, research times). Weapons go first, then armor.
+UPGRADE_NOISE = 0.2
+UPGRADE_GAPS = (120, 140)
+UPGRADE_BUILDING_AHEAD = 40  # seconds before an upgrade is due its building goes down
 # Closing out. The bot "has the lead" when it just won a fight (army value killed vs lost over
 # FIGHT_WINDOW seconds, from its own score) and its army is CLOSE_LEAD x the enemy army it has
 # SEEN in the last ENEMY_MEMORY seconds and not seen die; or, without a fight, CLOSE_LEAD +
@@ -456,19 +456,65 @@ def float_ceiling(mmr: float, t: float) -> float:
     return BANK_CEILING * curve_at(FLOAT_CURVES, mmr, t, grow=150)
 
 
-def upgrade_plan(mmr: float, base_level: int, t: float) -> tuple:
-    """(weapons tier, armor tier) this player researches up to at this game time.
-    base_level is the level's upgrade_level: weapons to that tier from the start, armor too from 2."""
-    weapons = base_level
-    armor = base_level if base_level >= 2 else 0
-    row = UPGRADE_TIMELINE[0][1]
-    for m, r in UPGRADE_TIMELINE:
-        if mmr >= m:
-            row = r
-    for tier, start in enumerate(row, start=1):
-        if start is not None and t >= start:
-            weapons, armor = max(weapons, tier), max(armor, tier)
-    return weapons, armor
+def quantile_time(q4: tuple, q: float) -> float:
+    """Time at quantile q of a measured timing (share, p25, median, p75): linear through the quartiles,
+    extended by the same step past them."""
+    _, p25, med, p75 = q4
+    pts = [(0.0, p25 - (med - p25)), (0.25, p25), (0.5, med), (0.75, p75), (1.0, p75 + (p75 - med))]
+    return knob(pts, max(0.0, min(1.0, q)))
+
+
+def pick_league(mmr: float, rng=random) -> str:
+    """One league for this game's draws, by the MMR's blend weights."""
+    r, acc = rng.random(), 0.0
+    for lg, w in league_weights(mmr):
+        acc += w
+        if r <= acc:
+            return lg
+    return league_weights(mmr)[-1][0]
+
+
+def draw_upgrade_plan(mmr: float, u: float, rng=random) -> dict:
+    """Start times (s) this game for: first, pair1 (+1/+1 both going), lvl2, pair2, lvl3; None = never."""
+    none10, none14, first, pair1, lvl2, pair2, lvl3 = LEAGUE_UPGRADES[pick_league(mmr, rng)]
+    q = max(0.02, min(0.98, 1 - u + rng.uniform(-UPGRADE_NOISE, UPGRADE_NOISE)))
+    r = rng.random()
+    if r < none14:
+        t1 = rng.uniform(840, 1200)
+    elif r < none10:
+        t1 = rng.uniform(600, 840)
+    else:
+        # the measured first-upgrade times include the late starters: use their early part
+        t1 = min(600.0, quantile_time(first, q * (1 - none10) / max(first[0], 1e-6)))
+    shift = max(0.0, t1 - quantile_time(first, q))
+    plan = dict(first=t1, pair1=None, lvl2=None, pair2=None, lvl3=None)
+    # shares are of all 15+ minute games, so they are used as they are; the later steps are conditional
+    if rng.random() < pair1[0]:
+        plan["pair1"] = max(t1, quantile_time(pair1, q) + shift)
+    if rng.random() < lvl2[0]:
+        plan["lvl2"] = max(t1 + UPGRADE_GAPS[0], quantile_time(lvl2, q) + shift)
+        if plan["pair1"] is not None and rng.random() < min(1.0, pair2[0] / max(lvl2[0] * pair1[0], 1e-6)):
+            plan["pair2"] = max(plan["lvl2"], plan["pair1"] + UPGRADE_GAPS[0], quantile_time(pair2, q) + shift)
+        if rng.random() < min(1.0, lvl3[0] / max(lvl2[0], 1e-6)):
+            plan["lvl3"] = max(plan["lvl2"] + UPGRADE_GAPS[1], quantile_time(lvl3, q) + shift)
+    return plan
+
+
+def plan_levels(plan: dict, t: float) -> tuple:
+    """(weapons tier, armor tier) the plan has started by game second t."""
+    def due(k):
+        return plan.get(k) is not None and t >= plan[k]
+    w = 1 if due("first") else 0
+    a = 1 if due("pair1") else 0
+    if w and due("lvl2"):
+        w = 2
+        if a and due("pair2"):
+            a = 2
+        if due("lvl3"):
+            w = 3
+            if a == 2 and t >= plan["lvl3"] + (plan["pair2"] - plan["lvl2"]):
+                a = 3
+    return w, a
 
 
 def fight_won(killed: float, lost: float, mmr: float) -> bool:
@@ -820,6 +866,7 @@ class KuroBot(BotAI):
         self.cfg["max_workers"] = int(round(league_num(self.cfg["mmr"], lambda lg: LEAGUE_MISC[lg]["alive_cap"])))
         self.apply_style()
         self.macro_u = draw_macro_u(self.profile["style"])     # this game's place in its league's range
+        self.upgrade_plan = draw_upgrade_plan(self.cfg["mmr"], self.macro_u)
         self.bank_since = None
         self.banked = self.banked_big = False
         self.attack_threshold = self.cfg["attack_supply"]
@@ -1890,7 +1937,7 @@ class KuroBot(BotAI):
 
     # ------------------------------------------------------------------ shared macro helpers
     ONE_ONLY = {
-        T.SPAWNINGPOOL, T.ROACHWARREN, T.HYDRALISKDEN, T.CYBERNETICSCORE, T.FORGE,
+        T.SPAWNINGPOOL, T.ROACHWARREN, T.HYDRALISKDEN, T.CYBERNETICSCORE,
         T.TWILIGHTCOUNCIL, T.ROBOTICSBAY, T.ARMORY,
     }
 
@@ -2108,8 +2155,10 @@ class KuroBot(BotAI):
                     return
 
     def up_levels(self, ahead: float = 0.0) -> tuple:
-        """(weapons tier, armor tier) it researches up to now (or `ahead` seconds from now)."""
-        return upgrade_plan(self.cfg.get("mmr", 3000), self.cfg["upgrade_level"], self.time + ahead)
+        """(weapons tier, armor tier) it researches up to now (or `ahead` seconds from now), from this
+        game's plan; a big bank (BANK_BIG) pulls the plan forward BANK_UPGRADE_PULL seconds."""
+        pull = BANK_UPGRADE_PULL if getattr(self, "banked_big", False) else 0
+        return plan_levels(self.upgrade_plan, self.time + ahead + pull)
 
     def upgrade_tiers(self, weapon1, armor1):
         """The next weapon and armor upgrade to research, if this level goes that far by this time
@@ -2124,8 +2173,9 @@ class KuroBot(BotAI):
         return nxt(weapon1, w_lvl), nxt(armor1, a_lvl)
 
     def upgrade_buildings(self) -> int:
-        """Engineering bays / evolution chambers wanted: one for weapons, two once armor is on the plan."""
-        w_lvl, a_lvl = self.up_levels()
+        """Engineering bays / evolution chambers / forges wanted: one for weapons, two once armor is on the
+        plan (UPGRADE_BUILDING_AHEAD seconds early, so the research can start on time)."""
+        w_lvl, a_lvl = self.up_levels(ahead=UPGRADE_BUILDING_AHEAD)
         return 2 if a_lvl >= 1 else (1 if w_lvl >= 1 else 0)
 
     # ------------------------------------------------------------------ TERRAN
@@ -2181,7 +2231,7 @@ class KuroBot(BotAI):
 
         # Engineering bays at ~3:52 (+1 weapons, +1 armor)
         ebays_wanted = self.upgrade_buildings()
-        if rax.amount >= 3 and self.supply_used >= 38 and self.count_with_pending(T.ENGINEERINGBAY) < ebays_wanted and self.can_afford(T.ENGINEERINGBAY):
+        if rax.ready and self.count_with_pending(T.ENGINEERINGBAY) < ebays_wanted and self.can_afford(T.ENGINEERINGBAY):
             await self.build(T.ENGINEERINGBAY, near=behind.random_on_distance(6))
 
         # 3rd CC (~4:27), refineries 3-4 (~4:48)
@@ -2237,8 +2287,9 @@ class KuroBot(BotAI):
         """HeroMarine: move out ~20s before +1 weapons finishes, with 3+ tanks."""
         tanks = self.units.of_type({T.SIEGETANK, T.SIEGETANKSIEGED}).amount
         plus1 = self.already_pending_upgrade(U.TERRANINFANTRYWEAPONSLEVEL1)
-        if self.cfg["upgrade_level"] == 0:
-            plus1 = 1.0
+        first = self.upgrade_plan.get("first")
+        if first is None or first > 420:
+            plus1 = 1.0                 # no +1 planned in time for this timing: it does not wait for one
         has_tank_factory = bool(self.structures(T.FACTORYTECHLAB))
         army_supply = sum(self.calculate_supply_cost(u.type_id) for u in self.army_units())
         if has_tank_factory:
@@ -2450,7 +2501,7 @@ class KuroBot(BotAI):
                     break
         lair = self.townhalls.of_type({T.LAIR, T.HIVE})
         evos_wanted = self.upgrade_buildings()
-        if warren and self.supply_used >= 50 and self.count_with_pending(T.EVOLUTIONCHAMBER) < evos_wanted and self.can_afford(T.EVOLUTIONCHAMBER):
+        if pool.ready and self.count_with_pending(T.EVOLUTIONCHAMBER) < evos_wanted and self.can_afford(T.EVOLUTIONCHAMBER):
             await self.build(T.EVOLUTIONCHAMBER, near=self.start_location.towards(self.game_info.map_center, 5).random_on_distance(5))
         if lair.ready:
             self.take_gas({3: 5, 4: 7}.get(self.bases(), 7))
@@ -2622,6 +2673,10 @@ class KuroBot(BotAI):
             if self.count_with_pending(T.ROBOTICSFACILITY) == 0 and self.can_afford(T.ROBOTICSFACILITY) and self.bases() >= 2:
                 await self.build(T.ROBOTICSFACILITY, near=near_pylon())
 
+        # Forges on this game's upgrade plan: one for weapons, a second once armor is due (both at once)
+        if core.ready and self.count_with_pending(T.FORGE) < self.upgrade_buildings() and self.can_afford(T.FORGE):
+            await self.build(T.FORGE, near=near_pylon())
+
         # Mid game
         if self.structures(T.ROBOTICSFACILITY):
             target_gates = int(round({2: 3, 3: 6, 4: 9, 5: 11}.get(self.bases(), 3) * cfg["prod_mult"]))
@@ -2631,8 +2686,6 @@ class KuroBot(BotAI):
             if self.want_next_base():
                 await self.expand()
             if self.bases() >= 3 or self.time > 330:
-                if self.upgrade_buildings() >= 1 and not self.structures(T.FORGE) and self.can_afford(T.FORGE):
-                    await self.build(T.FORGE, near=near_pylon())
                 if not self.structures(T.TWILIGHTCOUNCIL) and self.can_afford(T.TWILIGHTCOUNCIL):
                     await self.build(T.TWILIGHTCOUNCIL, near=near_pylon())
             if self.time > 300 and not self.structures(T.ROBOTICSBAY) and self.can_afford(T.ROBOTICSBAY):
