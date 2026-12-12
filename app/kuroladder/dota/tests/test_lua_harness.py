@@ -2233,13 +2233,15 @@ def test_smoke_gank(rt):
 
 
 # ------------------------------------------------------------------------------------------------- the lane, simulated
-def lane_sim(rt, hero, mmr, knobs=None, seconds=300, seed=1, dt=0.1, aggr=0.5):
+def lane_sim(rt, hero, mmr, knobs=None, seconds=300, seed=1, dt=0.1, aggr=0.5, harass=0, probe=None):
     """A small model of one lane for the Radiant carry, driven by the installed laning file (Open Hyper AI's own
     kill prediction + our overlay): waves of three melee creeps and a ranged one per side meet at a fixed point
     every 30 s and fight (1 attack a second each, 21 / 24 damage, 550 / 300 health); the hero walks at its speed,
     swings with a 0.4 s attack point every 1.5 s and a swing is lost if it moves first. An idle enemy ranged hero
     stands behind its creeps. Returns (last hits, creeps that died). Not modelled: attacks in the air (the mock has
-    no animation state), harassment, the tower, denies, the lane moving."""
+    no animation state), the tower, denies, the lane moving. harass = N: the enemy hero stands closer and hits the
+    carry every N seconds (health is not lowered), and the carry only plays the lane while the laning desire is
+    0.5 or more (otherwise it stands where it is)."""
     import math
     import random
     rng = random.Random(seed)
@@ -2270,7 +2272,7 @@ def lane_sim(rt, hero, mmr, knobs=None, seconds=300, seed=1, dt=0.1, aggr=0.5):
     for h in list(W.heroes.values()):
         if not rt.same(h, bot):
             h._loc = vec(-7000 if h._team == R else 7000, -6600 if h._team == R else 6500, 0)
-    g.bot(8)._loc = at(650, 0)                         # the enemy's ranged support, standing back
+    g.bot(8)._loc = at(650 if not harass else 380, 0)  # the enemy's ranged support, standing back
     bot._loc = at(-400, 60)
     bot._speed = 300
     creeps = []                                        # [unit, team, next attack time, damage]
@@ -2349,9 +2351,16 @@ def lane_sim(rt, hero, mmr, knobs=None, seconds=300, seed=1, dt=0.1, aggr=0.5):
         W.stamp = (W.stamp or 0) + 1
         W.current = bot
         mock.setWorld(W)
+        if probe is not None:                          # a test looks at one moment of the lane instead
+            return probe(lan, [c[0] for c in creeps], at, bot, sync)
         bot._lastActionAt = -1
-        lan.GetDesire()
-        lan.Think()
+        if harass and int(t * 10) % int(harass * 10) == 0:
+            bot._hitByHero = t
+        want = lan.GetDesire()
+        if not harass or (want or 0) >= 0.5:
+            lan.Think()
+        elif bot._lastActionAt != t:
+            order = None
         if bot._lastActionAt == t:
             order = (bot._lastAction, bot._lastActionArg)
         if order is not None:
@@ -2388,6 +2397,46 @@ def test_melee_carry_last_hits_in_a_simulated_lane(jit):
     assert new_hi >= old_hi + 2 and new_lo >= old_lo + 10, (old_hi, new_hi, old_lo, new_lo)
     assert new_lo + 8 <= new_hi, (new_lo, new_hi)
     clean(jit, "lane", ours_only=True)
+
+
+def test_melee_core_takes_the_creep_it_can_reach_and_stays_in_lane_when_hit(jit):
+    """M1 (1500, script 1.6) at 10:00: Sand King (melee mid) 25 last hits of 64 creeps it saw become killable, Ogre
+    (melee offlane) 26 of 45, while 60-77% of their time was in the laning mode; the ranged cores lost far fewer. Two
+    causes in the laning file: (a) the kill prediction leaves out the wave's swings during a melee hero's walk, so
+    it set off for creeps its own wave killed first, and the first killable creep in the list was taken instead of
+    the nearest; (b) one hit from a hero stopped the lane for five seconds. Now a melee hero leaves a creep its wave
+    kills before it arrives and takes the nearest (melee_chase 1), and a core keeps laning through harassment while
+    over 55% health (lane_stay 1)."""
+    jugg = "npc_dota_hero_juggernaut"
+
+    def scene(lan, creeps, at, bot, sync):
+        # a creep of theirs 650 away on 40 health with three of ours on it (dead in under a second), listed first;
+        # one 220 away on 70 health with one of ours on it
+        theirs = [c for c in creeps if c._team == D and "melee" in c._name]
+        ours = [c for c in creeps if c._team == R and "melee" in c._name]
+        far, near = theirs[0], theirs[1]
+        bot._loc = at(-500, 0)
+        far._loc, far._hp = at(150, 0), 40
+        near._loc, near._hp = at(-280, 0), 70
+        for c in ours:
+            c._attackTarget = far
+        ours[0]._attackTarget = near
+        sync()
+        lan.GetDesire()                                 # (refreshes the file's view of the creeps around it)
+        r = lan.GetBestLastHitCreep(jit.table([far, near]))
+        return r[0] if isinstance(r, tuple) else r
+    old = lane_sim(jit, jugg, 3000, knobs={"melee_chase": 0, "lh_base": 1}, probe=scene)
+    new = lane_sim(jit, jugg, 3000, knobs={"lh_base": 1}, probe=scene)
+    assert old is not None and old._hp == 40, "the old rule set off for the far creep"
+    assert new is not None and new._hp == 70, "the creep it can reach"
+    # the lane model, 8 x 5 minutes at 1500: no fewer last hits than before (the model's creeps fight beside the
+    # hero, so the far chase is rare there; the replay's lh / s numbers are the real test)
+    run = lambda mmr, kn, **kw: sum(lane_sim(jit, jugg, mmr, knobs=kn, seed=sd, **kw)[0] for sd in kw.pop("seeds", (1, 2, 3, 4)))
+    assert run(1500, {}) >= run(1500, {"melee_chase": 0}) - 6
+    # hit by a hero every 3 s: the core keeps laning (it used to drop the lane for five seconds after each hit)
+    old, new = run(3000, {"lane_stay": 0}, harass=3, seeds=(1, 2)), run(3000, {}, harass=3, seeds=(1, 2))
+    assert new >= old + 20, (old, new)
+    clean(jit, "lane chase and stay", ours_only=True)
 
 
 # ------------------------------------------------------------------------------------------------- mid-game farm

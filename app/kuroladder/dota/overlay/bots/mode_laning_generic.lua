@@ -82,8 +82,15 @@ function GetDesire()
 	-- 	return BOT_MODE_DESIRE_NONE
 	-- end
 
-	if bot:WasRecentlyDamagedByAnyHero(5)
-	and #J.Utils.GetLastSeenEnemyIdsNearLocation(bot:GetLocation(), 800) > 0 then
+	-- KuroLadder: a core that has taken one hit from a hero used to stop laning for five seconds (unless its side was
+	-- the stronger), so a melee core standing in its creep line spent much of the lane walking away from it. Real
+	-- cores keep last hitting through harassment and step back when they are getting low (bots died a third as often
+	-- in lane as real players and took 0.55-0.7 of their last hits). With a skill: positions 1-3 drop the lane for
+	-- lane_stay_s seconds after a hit only when under lane_stay_hp health; the rest as before.
+	local kuroStay = kuroSkill ~= nil and Kuro.Knob("lane_stay", 1) == 1 and J.GetPosition(bot) <= 3
+	if bot:WasRecentlyDamagedByAnyHero(kuroStay and Kuro.Knob("lane_stay_s", 2) or 5)
+	and #J.Utils.GetLastSeenEnemyIdsNearLocation(bot:GetLocation(), 800) > 0
+	and (not kuroStay or J.GetHP(bot) < Kuro.Knob("lane_stay_hp", 0.55)) then
 		local nLaneFrontLocation = GetLaneFrontLocation(GetTeam(), bot:GetAssignedLane(), 0)
 		local nDistFromLane = GetUnitToLocationDistance(bot, nLaneFrontLocation)
 		if not J.WeAreStronger(bot, 1200) or (nDistFromLane > 700 and J.GetHP(bot) < 0.7) then
@@ -173,10 +180,24 @@ function GetBestLastHitCreep(hCreepList)
 	if kuroSkill and botAttackRange <= 310 then dmgDelta = attackDamage * Kuro.Knob("melee_delta", 1.6) end
 
 	local moveToCreep, soonest = nil, 1e9
+	local bestHit, bestDelay = nil, 1e9
+	local chase = line and Kuro.Knob("melee_chase", 1) == 1
 	for _, creep in pairs(hCreepList) do
 		if J.IsValid(creep) and J.CanBeAttacked(creep) and not creep.kuroSkipLH then
 			local nDelay = J.GetAttackProDelayTime(bot, creep)
-			if J.WillKillTarget(creep, attackDamage, DAMAGE_TYPE_PHYSICAL, nDelay) then
+			local kill = J.WillKillTarget(creep, attackDamage, DAMAGE_TYPE_PHYSICAL, nDelay)
+			-- KuroLadder: Open Hyper AI's prediction counts only the attacks already under way, which for a hero that has
+			-- to walk first leaves out the wave's swings during the walk. A melee hero then set off for a creep that was
+			-- dead before it got there (and the list order, not the distance, chose which). Now a creep its own wave
+			-- kills before the walk ends is left alone, and the nearest killable one is taken.
+			local doomed = false
+			if kill and chase and GetUnitToUnitDistance(bot, creep) > botAttackRange + 50 then
+				local rate = KuroDyingRate(creep)
+				if rate > 0 and creep:GetHealth() - rate * nDelay * Kuro.Knob("melee_chase_rate", 1) <= 0 then
+					kill, doomed = false, true
+				end
+			end
+			if kill then
 				-- KuroLadder: one roll per creep; a failed roll means this bot misses that last hit
 				if kuroSkill and creep.kuroRolledLH == nil then
 					creep.kuroRolledLH = true
@@ -186,7 +207,12 @@ function GetBestLastHitCreep(hCreepList)
 						bot.kuroLHSkip = (bot.kuroLHSkip or 0) + 1
 					end
 				end
-				if not creep.kuroSkipLH then return creep, false end
+				if not creep.kuroSkipLH then
+					if not chase then return creep, false end
+					if nDelay < bestDelay then bestHit, bestDelay = creep, nDelay end
+				end
+			elseif doomed then
+				-- (not counted as a chance: it was never this bot's to take)
 			elseif line then
 				local rate = KuroDyingRate(creep)
 				if rate > 0 then
@@ -201,6 +227,7 @@ function GetBestLastHitCreep(hCreepList)
 			end
 		end
 	end
+	if bestHit then return bestHit, false end
 	if moveToCreep then
 		return moveToCreep, true
 	end
