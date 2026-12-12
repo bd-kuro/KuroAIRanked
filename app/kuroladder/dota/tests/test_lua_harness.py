@@ -888,7 +888,7 @@ def test_an_ahead_team_groups_to_finish(rt):
     barracks or Aegis), not when a hero down, not with group 0."""
     def setup(minute=32, ahead=True, t3=True, dead=0, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
+              "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0, "plans": 0}
         kn.update(knobs or {})
         tr = hz.default_traits()
         tr[hz.RADIANT[3]]["team"] = 0.0
@@ -965,14 +965,14 @@ def test_the_ancient_once_three_are_dead(rt):
 def test_high_rank_teams_take_buildings_together(rt):
     """J3 (6000, script 1.2): the five scattered over three lanes, because each bot pushes the lane of its own last
     push (bot.laneToPush). Real building damage by one or two heroes away from the team at 20-30 is 64% at Herald and
-    27% at Immortal. Now with a pick (or the Aegis), in a minute the team's roll says "together" (20% of minutes at
+    27% at Immortal. Now with a pick (or the Aegis), in a minute the team's roll says "together" (50% of minutes at
     the bottom, 95% at the top), every bot answers the team's lane; the other minutes, and a lead on the scoreboard
-    alone, stay as before. Also: the base towers only once a T3 is down
+    alone, stay as before. (The bottom was 20% until Will asked for coherent low ranks: now about half.) Also: the base towers only once a T3 is down
     and the Ancient only once both base towers are (M1: 'end: ancient' with every T3 and T4 standing); and after the
     late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
     def setup(mmr, minute, pick=True, ahead=True, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0}
+              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0, "plans": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
         g.set_time(minute * 60)
@@ -993,7 +993,7 @@ def test_high_rank_teams_take_buildings_together(rt):
                 n += 1
         return n
     top, bottom = together(6000), together(600)
-    assert top >= 8 and bottom <= 4, (top, bottom)
+    assert top >= 8 and 2 <= bottom <= 7 and bottom < top, (top, bottom)
     g = setup(600, 24)
     with_own = [g.desire(pid, PUSH[g.bot(pid).laneToPush], 0.3) for pid in range(5)]
     assert sum(1 for v in with_own if v >= 0.76) >= 1
@@ -1427,7 +1427,7 @@ def test_objective_push_after_a_pick(rt):
     """Two enemies dead at minute 12 (before the closing rule's minute 15): a healthy bot's desire for the team's
     lane goes up to at least 0.55, the other lanes are not raised, and a bot under half health does not go."""
     g = traits_game(rt, hz.default_traits()[hz.RADIANT[0]], hz.default_traits()[hz.RADIANT[1]], minute=12,
-                    knobs={"solo_share": 0, "objective_core_until": 0})       # (the carry / mid exception has its own test)
+                    knobs={"solo_share": 0, "objective_core_until": 0, "plans": 0})       # (the carry / mid exception has its own test)
     for pid in (5, 6):
         g.event("dead_for", pid=pid, seconds=50)
     quiet(g)
@@ -1442,7 +1442,7 @@ def test_objective_push_after_a_pick(rt):
     clean(rt, "objective")
 
 
-ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0, "rosh_never_lo": 0, "rosh_never_hi": 0}
+ROSH_KN = {"persona": 0, "calls": 0, "ganks": 0, "stacks": 0, "rosh_never_lo": 0, "rosh_never_hi": 0, "plans": 0}   # (the plan tests run the call through the caller)
 
 
 def rosh_game(rt, mmr=4800, minute=29, knobs=None, dead=1):
@@ -1660,6 +1660,86 @@ def test_roshan_call_brings_the_team_and_latches_at_two(rt):
     assert g.desire(0, "roshan", 0.1) == pytest.approx(0.95) and g.desire(0, "retreat", 0.2) < 0.7
     assert g.desire(4, "roshan", 0.1) == pytest.approx(0.95)            # not hit any more: back on him
     clean(rt, "roshan call and latch at two")
+
+
+def plan_game(rt, mmr, minute, team=0.5, knobs=None, ahead=False, dead=0, t3=False):
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "free_towers": 0, "split": 0, "ganks": 0,
+          "stacks": 0, "closing": 0, "solo_share": 0, "rosh_never_lo": 0, "rosh_never_hi": 0, "trace": 1}
+    kn.update(knobs or {})
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(team), skill=hz.default_skill(mmr), knobs=kn)
+    g.set_time(minute * 60 - 10)
+    if t3:
+        for tid in (3, 4, 5):
+            g.event("tower", team=D, id=tid, gone=True)
+    if ahead:
+        g.event("kills", pid=1, n=12)
+    for pid in range(5, 10):
+        g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=999)
+    quiet(g, 0)
+    g.set_time(minute * 60)
+    for pid in range(9, 9 - dead, -1):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    return g
+
+
+def test_team_plans(rt):
+    """One plan at a time per team, made by the team's caller (the most team-minded better player alive, a support
+    first among equals): Roshan, a tower together after a pick or for tempo, a siege after 30. Each bot decides once
+    per plan whether it follows: at the bottom about half to two thirds (never near none: Will wants low ranks
+    coherent), at the top nearly all; the team trait moves it. A plan whose reason has gone is dropped, a little
+    later by a weaker caller. What a follower does is what the old rule made everyone do."""
+    S = lambda g: g.S(R)
+    # who follows, over 300 plans
+    def share(mmr, team):
+        g = plan_game(rt, mmr, 24, team=team)
+        n = 0
+        for i in range(300):
+            S(g).PlanMake(g.with_bot(1), "push", hz.LANE_MID, 60, "test")
+            n += 1 if S(g).PlanMember(g.with_bot(1)) else 0
+        return n / 300.0
+    lo, hi, hi_loner = share(600, 0.5), share(6000, 0.5), share(6000, 0.0)
+    assert 0.45 <= lo <= 0.7 and hi >= 0.88 and 0.6 <= hi_loner <= hi - 0.1, (lo, hi, hi_loner)
+    rt.reset()
+    # the caller: a support when everyone is alike; only it calls Roshan
+    g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1})
+    owner = S(g).PlanOwner(g.with_bot(0))
+    assert owner._pid in (3, 4)
+    other = 0 if owner._pid != 0 else 1
+    g.event("alone", pid=owner._pid, seconds=60)
+    assert g.desire(other, "roshan", 0.1) == pytest.approx(0.1)           # not the caller: no call
+    assert g.desire(owner._pid, "roshan", 0.1) >= 0.86
+    pl = S(g).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "roshan"
+    assert all(g.desire(pid, "roshan", 0.1) >= 0.86 for pid in range(5))
+    assert any("KLP roshan" in c for c in rt.diag()["chat"]), rt.diag()["chat"][:5]
+    # a pick at minute 24, top team: a push plan on the team's lane, followers there and nowhere else
+    g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
+    for pid in range(5):
+        g.desire(pid, "push_mid", 0.3)
+    pl = S(g).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "push"
+    lane = pl.lane
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.76, pid
+        for other in set(PUSH.values()) - {PUSH[lane]}:
+            assert g.desire(pid, other, 0.3) == pytest.approx(0.3), (pid, other)
+    # they respawn: the plan is dropped within a few seconds (3 + 8 x (1 - skill))
+    g.event("respawn", pid=9)
+    for step in range(8):
+        g.W.time = g.W.time + 1
+        for pid in range(5):
+            g.desire(pid, "push_mid", 0.3)
+    assert S(g).PlanOf(g.with_bot(0)) is None
+    # a siege after 30 (the old group rule): followers on one lane at 0.84, farm capped; not without plans' followers
+    g = plan_game(rt, 5400, 32, ahead=True, t3=True, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0})
+    for pid in range(5):
+        g.desire(pid, "farm", 0.7)
+    lane = S(g).Group(g.with_bot(0))
+    assert lane is not None and S(g).PlanOf(g.with_bot(0)).goal == "siege"
+    for pid in range(5):
+        assert g.desire(pid, PUSH[lane], 0.3) >= 0.84 and g.desire(pid, "farm", 0.7) <= 0.4, pid
+    clean(rt, "plans")
 
 
 def test_the_aegis_is_used(rt):
@@ -2506,6 +2586,105 @@ def test_farm_loop_starts_by_position(rt):
     assert on(12, 1)
     assert on(10, 1, {"kfarm_by_pos": 0})                     # the old rule: every core from 12 -> 7
     clean(rt, "farm start")
+
+
+def test_farm_loop_walks_less(rt):
+    """N1 (6000): 57-89% of the farm loop's time at 30:00 was walking or waiting. With no creeps where it stands, a
+    core now takes a camp that is nearer than the lane's wave even when its rhythm says the camp is not due (it used
+    to walk up to 3200 to the lane), and from minute 15 a better core (skill 0.55+) also takes a camp on their side
+    near its own half with no hero of theirs seen near it."""
+    def first(mmr, knobs=None, at=(300, -2000), due=False):
+        g = farm_game(rt, mmr=mmr, minute=16, knobs=knobs)
+        no_lane_creeps(g)
+        for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+            g.event("front", lane=lane, amount=0.3)
+        g.event("place", pid=0, x=at[0], y=at[1], seconds=999)
+        for pid in (1, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        g.bot(0).kuroCampDone = g.time - (100 if due else 1)
+        d, kind, tgt = farm_pick(g, 0)
+        return kind, (g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None)
+    # 400 from a camp, the mid wave 2300 away, camp not due: the camp now, the walk before
+    assert first(5400)[0] == "camp"
+    assert first(5400, {"kfarm_nearer": 0})[0] == "walk"
+    # their medium camp at (3500, -700) is 700 away, the nearest own one about 3000
+    assert first(6000, at=(3000, -1200), due=True) == ("camp", 14)
+    assert first(1500, at=(3000, -1200), due=True)[1] != 14
+    assert first(6000, {"kfarm_theirs": 0}, at=(3000, -1200), due=True)[1] != 14
+    clean(rt, "farm walks less")
+
+
+def test_position_tables_from_real_replays(rt):
+    """kuro/positions_data.lua (tools/build_positions.py, 869 ranked 7.42 games): every cell's zones and shares are
+    sound and the lanes read right (in 0-10 a carry is in the safe lane, a mid in mid, an offlaner in the off lane);
+    the Lua zone cut is the builder's for both teams; a bot draws its zone from its cell, off it (its own half) about
+    a quarter of the time at the bottom and one in twenty at the top; the farm loop takes the camp in its zone over
+    an equally near one."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import build_positions as BP
+    g = farm_game(rt, mmr=5400, minute=16)
+    P = g.env(R).require("bots/kuro/positions_data")
+    Zn = g.env(R).require("bots/kuro/positions")
+    names = [P.Z[i][1] for i in range(1, len(P.Z) + 1)]
+    assert set(names) <= set(BP.ZONES) and len(names) >= 12
+    n = 0
+    for tb in P.T.values():
+        for lb in tb.values():
+            for own in lb.values():
+                for their in own.values():
+                    for rank in their.values():
+                        for pos, cell in rank.items():
+                            vals = [cell[i] for i in range(1, len(cell) + 1)]
+                            zs, sh = vals[0::2], vals[1::2]
+                            assert zs and all(1 <= z <= len(names) for z in zs) and all(0 < x <= 1 for x in sh) and sum(sh) <= 1.02
+                            n += 1
+    assert n > 3000
+    top = lambda pos, rank=2: names[P.T[1][3][1][1][rank][pos][1] - 1]
+    assert top(1).startswith("safe") and top(2).startswith("mid") and top(3).startswith("off"), (top(1), top(2), top(3))
+    for x, y in ((-6000, -6000), (5000, -6200), (-6300, 2000), (0, 0), (500, -4000), (-4500, 800), (4800, 5000), (-200, 3600)):
+        for team, sx in ((R, 1), (D, -1)):
+            assert Zn.ZoneOf(team, x, y) == BP.zone(sx * x, sx * y), (team, x, y)
+    # draws: from the cell, or (noise) from its own half; the noise is 0.05 + 0.20 x (1 - skill): a quarter at most
+    own = {"safe_own", "mid_own", "off_own", "jsafe_own", "joff_own"}
+    def draws(mmr, kn):
+        kn = dict(kn, pos_every=0)
+        h = farm_game(rt, mmr=mmr, minute=35, knobs=kn)
+        b = h.with_bot(0)
+        Zh = h.env(R).require("bots/kuro/positions")
+        cell = Zh.Cell(b, mmr / 6000.0)
+        inc = set(names[cell[i] - 1] for i in range(1, len(cell) + 1, 2))
+        got = []
+        for i in range(200):
+            b.kuroWhere = None
+            got.append(Zh.Where(b).name)
+        return got, inc
+    got, inc = draws(3000, {"pos_noise_lo": 0, "pos_noise_hi": 0})
+    assert set(got) <= inc
+    got, inc = draws(3000, {"pos_noise_lo": 1, "pos_noise_hi": 1})
+    assert set(got) <= own
+    assert Zn.Where is not None
+    # the farm loop: two camps about as near, the one in its zone is taken
+    def camp_with(zone_name, knobs=None):
+        h = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        no_lane_creeps(h)
+        h.event("place", pid=0, x=-3650, y=-2550, seconds=999)      # as near the small camp (-3000,-4700) as the large (-4300,-400)
+        for pid in (1, 2, 3, 4):
+            h.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(h, 0)
+        no_lane_creeps(h)
+        b = h.with_bot(0)
+        b.kuroCampDone = h.time - 100
+        b.kuroWhere = h.rt.table({"at": h.time, "zone": h.rt.table({"name": zone_name, "x": 0, "y": 0})})
+        farm_pick(h, 0)
+        return h.bot(0).kuroCamp.idx if h.bot(0).kuroCamp is not None else None
+    za = Zn.ZoneOf(R, -3000, -4700)
+    zb = Zn.ZoneOf(R, -4300, -400)
+    assert za != zb, (za, zb)
+    assert camp_with(za) == 1 and camp_with(zb) == 4
+    assert camp_with(zb, {"positions": 0}) == 1
+    clean(rt, "positions")
 
 
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):

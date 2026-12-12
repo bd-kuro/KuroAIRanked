@@ -61,7 +61,7 @@ end
 -- a danger ping outside the playing area, off the west edge of the map: x = -8200 + 50 x kind, y = -8200 + 25 x
 -- value (kind 1..15, value 0..599). tools/replay_trace.py reads them back. KINDS there must match the numbers here.
 M.PING = { rosh_call = 1, rosh_start = 2, rosh_end = 3, rosh_lapsed = 4, hg_go = 5, hg_no = 6, hg_out = 7, close_lane = 8,
-	end_target = 9, group = 10, lh10 = 11, lh20 = 12, lh30 = 13, farm_walk = 14 }
+	end_target = 9, group = 10, lh10 = 11, lh20 = 12, lh30 = 13, farm_walk = 14, plan = 15 }
 -- The engine keeps one ping per player per second (M1: the smallest gap between two pings of one player was 30
 -- ticks, and every second event of a bot in the same second was lost). So each bot keeps a queue and sends at most
 -- one ping every trace_ping_gap seconds; the queue is emptied from the bot's own frame (M.Track) and from here.
@@ -627,7 +627,7 @@ local function t3Down()
 	end
 	return false
 end
-function M.Group(bot)
+function M.GroupLane(bot)
 	if knob("group", 1) ~= 1 then return nil end
 	local team, t = bot:GetTeam(), DotaTime()
 	if groupAt[team] ~= nil and t - groupAt[team] < 2 and t >= groupAt[team] then return groupLane[team] end
@@ -652,6 +652,18 @@ function M.Group(bot)
 	lastGroup[team] = lane
 	groupLane[team] = lane
 	return lane
+end
+
+-- The lane the team groups on, for this bot: with plans on, only when it follows the siege plan.
+function M.Group(bot)
+	if knob("plans", 1) == 1 then
+		pcall(M.PlanThink, bot)
+		local p = M.PlanOf(bot)
+		if p == nil or p.goal ~= "siege" then return nil end
+		if not M.PlanMember(bot, "siege") then return nil end
+		return p.lane
+	end
+	return M.GroupLane(bot)
 end
 
 -- The end. After minute 30 with three or more of them dead (for a while yet), a bot inside their base goes for the
@@ -820,6 +832,14 @@ local function answers(m)
 	local hp = m:GetHealth() / math.max(1, m:GetMaxHealth())
 	return hp >= (isSupport(m) and knob("rosh_go_hp_sup", 0.55) or knob("rosh_go_hp", 0.45))
 end
+-- ... and, with plans on, follows the team's Roshan plan
+local function follows(m)
+	if not answers(m) then return false end
+	if knob("plans", 1) ~= 1 then return true end
+	local p = M.PlanOf(m)
+	if p == nil or p.goal ~= "roshan" then return true end      -- (a call without a plan: everyone, as before)
+	return M.PlanMember(m, "roshan")
+end
 M.RoshanPit = function() return pitLoc(nil) end
 -- The team's Roshan state, looked at twice a second: { call = until when, latch = since when, loc }.
 function M.RoshanState(bot)
@@ -890,7 +910,7 @@ function M.RoshanState(bot)
 		local loc = r.loc or pitLoc(r)
 		for i = 1, 5 do
 			local m = GetTeamMember(i)
-			if m ~= nil and (r.hit[i] == nil or t - r.hit[i] > knob("rosh_hit_mem", 3)) and answers(m)
+			if m ~= nil and (r.hit[i] == nil or t - r.hit[i] > knob("rosh_hit_mem", 3)) and follows(m)
 				and (r.call ~= nil or GetUnitToLocationDistance(m, loc) < knob("rosh_pit", 1300))
 				and eta(m, loc) <= knob("rosh_coming_s", 20) then coming = coming + 1 end
 		end
@@ -927,7 +947,7 @@ function M.RoshanBusy(bot)
 	if knob("roshan", 1) ~= 1 or not bot:IsAlive() then return false end
 	local r = M.RoshanState(bot)
 	if r.latch ~= nil then return bot:GetHealth() > knob("rosh_tank_hp", 0.4) * bot:GetMaxHealth() end
-	if r.call ~= nil and knob("rosh_call_pull", 1) == 1 then return answers(bot) end
+	if r.call ~= nil and knob("rosh_call_pull", 1) == 1 then return follows(bot) end
 	return false
 end
 -- Roshan is hitting this bot (someone on the team sees whom he is attacking)
@@ -950,6 +970,146 @@ function M.RoshanStepOut(bot)
 	return hp < (sup and knob("rosh_tank_hp_sup", 0.6) or knob("rosh_tank_hp", 0.4)) and tankingOf(bot)
 end
 
+
+-- Team plans (knob plans 1). One plan at a time per team: Roshan, a tower taken together (after a pick, or for tempo
+-- at 20-30), or a siege after minute 30 (M.Group's conditions). One bot, the team's caller, makes the calls; each bot
+-- decides once per plan whether it follows (better and more team-minded bots nearly always do; at the bottom about
+-- half to two thirds, never near none: Will wants low ranks coherent, their mistakes in execution, not chaos), and
+-- low-rank followers sometimes drift off. What each plan makes a bot do is the same as the rule it replaced (the
+-- Roshan call and latch, the team-lane push, the group). plans 0 = those rules as they were, every bot answering.
+local plans, planNo = {}, 0
+local GOAL_CODE = { roshan = 1, push = 2, tempo = 3, siege = 4 }
+local function persona(bot)
+	if knob("persona", 1) ~= 1 then return nil end
+	local ok, p = pcall(M.Persona, bot)
+	if ok and type(p) == "table" then return p end
+	return nil
+end
+-- the team's caller: the most team-minded of the better players alive (a support first among equals)
+local ownerAt, ownerIs = {}, {}
+function M.PlanOwner(bot)
+	local team, t = bot:GetTeam(), DotaTime()
+	if ownerAt[team] ~= nil and t - ownerAt[team] < 1 and t >= ownerAt[team] and ownerIs[team] ~= nil and ownerIs[team]:IsAlive() then return ownerIs[team] end
+	ownerAt[team] = t
+	local best, bestV = nil, -1
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and m:IsAlive() and m:IsHero() then
+			local okS, sk = pcall(M.Skill, m)
+			local p = persona(m)
+			local v = ((okS and type(sk) == "number") and sk or 0.5) * (0.5 + (p and p.team or 0.5))
+			if isSupport(m) then v = v + knob("plan_owner_sup", 0.1) end
+			v = v + 0.001 * i
+			if v > bestV then best, bestV = m, v end
+		end
+	end
+	ownerIs[team] = best
+	return best
+end
+function M.PlanOf(bot)
+	if knob("plans", 1) ~= 1 then return nil end
+	local p = plans[bot:GetTeam()]
+	if p == nil then return nil end
+	if p.expires ~= nil and DotaTime() > p.expires then plans[bot:GetTeam()] = nil return nil end
+	return p
+end
+local function planMake(bot, goal, lane, secs, why)
+	planNo = planNo + 1
+	local p = { id = planNo, goal = goal, lane = lane, made = DotaTime(), expires = secs and (DotaTime() + secs) or nil, members = {}, why = why }
+	plans[bot:GetTeam()] = p
+	note(bot, "KLP " .. goal .. (lane and (" " .. (LANE_NAME[lane] or "?")) or "") .. ": " .. (why or ""), M.PING.plan, GOAL_CODE[goal] * 10 + (lane or 0))
+	return p
+end
+M.PlanMake = function(bot, goal, lane, secs, why) return planMake(bot, goal, lane, secs, why) end
+local function planDrop(bot, why)
+	local p = plans[bot:GetTeam()]
+	if p == nil then return end
+	plans[bot:GetTeam()] = nil
+	if knob("trace", 0) == 1 then note(bot, "KLP drop " .. p.goal .. ": " .. why, nil, nil) end
+end
+-- Does this bot follow the team's current plan? Decided once per plan (and, for the low ranks, a chance a minute
+-- of drifting off it).
+function M.PlanMember(bot, goal)
+	local p = M.PlanOf(bot)
+	if p == nil or (goal ~= nil and p.goal ~= goal) then return false end
+	local pid = bot:GetPlayerID()
+	local okS, sk = pcall(M.Skill, bot)
+	sk = (okS and type(sk) == "number") and sk or 0.5
+	local m = p.members[pid]
+	if m == nil then
+		local per = persona(bot)
+		local chance = slope("plan_join", 0.55, 0.95, sk) + ((per and per.team or 0.5) - 0.5) * knob("plan_join_team", 0.4)
+		m = { on = RandomFloat(0, 1) < math.max(knob("plan_join_min", 0.35), math.min(1, chance)), at = DotaTime() }
+		p.members[pid] = m
+	end
+	if m.on and DotaTime() - m.at >= 60 then
+		m.at = DotaTime()
+		if RandomFloat(0, 1) < (1 - sk) * knob("plan_drift", 0.08) then m.on = false end
+	end
+	return m.on
+end
+-- The tower a team should take together right now, from the caller's view: (lane, kind) or nil.
+local function pushWanted(bot, s)
+	local t = DotaTime() / 60
+	if t < knob("objective_from", 10) then return nil end
+	local numbers = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
+	local aegis = M.TeamHasAegis(bot)
+	if aegis then numbers = numbers + 1 end
+	local lead = numbers + (M.Ahead(bot) and 1 or 0)
+	local need = knob("objective_lead", 2)
+	if t > knob("one_lo", 20) + (knob("one_hi", 14) - knob("one_lo", 20)) * s then need = 1 end
+	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
+	if t > late + knob("late_all", 14) then need = 0 end
+	if aegis and knob("aegis_push", 1) == 1 then need = math.min(need, 1) end
+	if lead >= need and knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then return M.TeamLane(bot), "push" end
+	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+	and aliveCount(bot:GetTeam()) >= 4 then
+		local m = math.floor(t)
+		if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.TeamLane(bot)) ~= nil then return M.TeamLane(bot), "tempo" end
+	end
+	return nil
+end
+-- The caller looks once a second: drops a plan that has gone (with a delay that is longer for weaker callers), and
+-- makes the next one. Roshan calls are made in roshan() (by the caller only, with plans on).
+local planLook = {}
+function M.PlanThink(bot)
+	if knob("plans", 1) ~= 1 then return end
+	local team, t = bot:GetTeam(), DotaTime()
+	if planLook[team] ~= nil and t - planLook[team] < 1 and t >= planLook[team] then return end
+	local owner = M.PlanOwner(bot)
+	if owner == nil or owner ~= bot then return end
+	planLook[team] = t
+	local okS, s = pcall(M.Skill, bot)
+	s = (okS and type(s) == "number") and s or 0.5
+	local p = M.PlanOf(bot)
+	local r = roshRec(bot)
+	-- a siege (the old group rule) holds while its conditions do
+	local okG, glane = pcall(M.GroupLane, bot)
+	if not okG then glane = nil end
+	if p ~= nil and p.goal == "roshan" then
+		if r.call == nil and r.latch == nil then planDrop(bot, "roshan over") end
+		return
+	end
+	if r.call ~= nil or r.latch ~= nil then return end
+	if glane ~= nil then
+		if p == nil or p.goal ~= "siege" or p.lane ~= glane then planMake(bot, "siege", glane, nil, "group " .. (LANE_NAME[glane] or "?")) end
+		return
+	end
+	if p ~= nil and p.goal == "siege" then planDrop(bot, "group over") p = nil end
+	local lane, kind = pushWanted(bot, s)
+	if p ~= nil then
+		if lane == p.lane and kind ~= nil then p.badSince = nil return end
+		p.badSince = p.badSince or t
+		if t - p.badSince > knob("plan_hold", 3) + (1 - s) * knob("plan_react", 8) then planDrop(bot, "no longer on") end
+		return
+	end
+	if lane == nil then planLook[team .. "wait"] = nil return end
+	if planLook[team .. "wait"] ~= nil and t < planLook[team .. "wait"] then return end
+	-- not every chance becomes a plan: the caller sees it, or not (the old per-minute "together" roll)
+	if kind == "push" and RandomFloat(0, 1) >= slope("obj_team", 0.5, 0.95, s) then planLook[team .. "wait"] = t + 60 return end
+	planMake(bot, kind, lane, kind == "tempo" and knob("plan_tempo_time", 75) or knob("plan_push_time", 120), kind == "push" and "after a pick" or "tempo")
+end
+
 local function roshan(bot, d, s)
 	local t = DotaTime()
 	if knob("roshan", 1) ~= 1 or not bot:IsAlive() then return d end
@@ -968,10 +1128,12 @@ local function roshan(bot, d, s)
 	local want = math.max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78))
 	if r.call ~= nil then
 		-- called: everyone healthy goes, whatever they see from where they stand
-		if not answers(bot) then return d end
+		if not follows(bot) then return d end
 		return math.max(d, want, knob("rosh_called_want", 0.86))
 	end
 	if r.restAt ~= nil and t < r.restAt then return d end
+	-- with plans on, the call is the team caller's
+	if knob("plans", 1) == 1 and M.PlanOwner(bot) ~= bot then return d end
 	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
 	if r.never == nil then r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s) end
 	if r.never then return d end
@@ -989,13 +1151,17 @@ local function roshan(bot, d, s)
 	local pit, ts = pitLoc(r), {}
 	for i = 1, 5 do
 		local m = GetTeamMember(i)
-		if answers(m) then ts[#ts + 1] = eta(m, pit) end
+		if answers(m) then ts[#ts + 1] = eta(m, pit) end         -- (who follows is decided as each one hears it)
 	end
 	table.sort(ts)
 	local third = ts[math.min(3, math.max(1, #ts))] or 0
 	r.call = t + math.max(knob("rosh_call", 40), math.min(knob("rosh_call_max", 75), third + knob("rosh_call_slack", 15)))
 	note(bot, "KLR call alive " .. mine .. "v" .. theirs .. (mis == "over" and " (misread)" or ""), M.PING.rosh_call, (mis == "over" and 100 or 0) + mine * 10 + theirs)
 	M.Call(bot, "roshan", pit)
+	if knob("plans", 1) == 1 then
+		local pl = planMake(bot, "roshan", nil, (r.call - t) + knob("rosh_max", 100) + 10, "alive " .. mine .. "v" .. theirs)
+		pl.members[bot:GetPlayerID()] = { on = true, at = t }          -- the caller goes
+	end
 	return math.max(d, want, knob("rosh_called_want", 0.86))
 end
 
@@ -1006,6 +1172,23 @@ local function objective(kind, bot, d, s)
 	if bot:GetHealth() < 0.5 * bot:GetMaxHealth() then return d end
 	local okR, rs = pcall(M.RoshanState, bot)
 	if okR and type(rs) == "table" and (rs.latch ~= nil or rs.call ~= nil) then return d end   -- the team is on Roshan: no push call now
+	-- a team plan to take a tower together (M.PlanThink): its followers take the plan's lane, and no other
+	if knob("plans", 1) == 1 then
+		pcall(M.PlanThink, bot)
+		local pl = M.PlanOf(bot)
+		if pl ~= nil and (pl.goal == "push" or pl.goal == "tempo") and M.PlanMember(bot) then
+			if lane ~= pl.lane then return d end
+			local want = slope("objective", 0.76, 0.86, s)
+			local late0 = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
+			if DotaTime() / 60 > late0 then want = math.max(want, knob("late_want", 0.8)) end
+			if M.TeamHasAegis(bot) and knob("aegis_push", 1) == 1 then want = math.max(want, knob("aegis_want", 0.88)) end
+			if want > d then
+				M.Call(bot, "push " .. LANE_WORD[kind] .. ", together", GetLaneFrontLocation(bot:GetTeam(), lane, 0))
+				return want
+			end
+			return d
+		end
+	end
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
 	local aegis = M.TeamHasAegis(bot)
 	if aegis then lead = lead + 1 end                                     -- a second life is worth a hero
@@ -1054,11 +1237,23 @@ local function objective(kind, bot, d, s)
 	-- together: with a pick or the Aegis (not on the scoreboard alone: then each keeps its lane and its farm, which
 	-- is how real ahead teams spend most of the time), in a minute the team's roll says so, everyone answers for the
 	-- team's lane (M.TeamLane) instead.
+	-- with plans on, going together is the team plan's (M.PlanThink): a follower takes the plan's lane only, the
+	-- others push as before, each on its own lane, and only with the lead
+	if knob("plans", 1) == 1 then
+		if tempo then return d end
+		if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
+		if bot.laneToPush == nil and lane ~= M.TeamLane(bot) then return d end
+		local want = slope("objective", 0.76, 0.86, s)
+		if t > late then want = math.max(want, knob("late_want", 0.8)) end
+		if aegis and knob("aegis_push", 1) == 1 then want = math.max(want, knob("aegis_want", 0.88)) end
+		if want > d then return want end
+		return d
+	end
 	local together = tempo
 	if not together and knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then
 		local m = math.floor(DotaTime() / 60)
 		local roll = ((m * 3571 + bot:GetTeam() * 197 + 7) % 100) / 100        -- the team's roll, the same for all five
-		together = roll < slope("obj_team", 0.2, 0.95, s)
+		together = roll < slope("obj_team", 0.5, 0.95, s)
 	end
 	if together then
 		if lane ~= M.TeamLane(bot) then return d end

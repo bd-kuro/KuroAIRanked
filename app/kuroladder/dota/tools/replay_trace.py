@@ -22,7 +22,7 @@ import tempfile
 
 # Must match M.PING in overlay/bots/kuro/skill.lua.
 KINDS = {1: "rosh_call", 2: "rosh_start", 3: "rosh_end", 4: "rosh_lapsed", 5: "hg_go", 6: "hg_no", 7: "hg_out",
-         8: "close_lane", 9: "end_target", 10: "group", 11: "lh10", 12: "lh20", 13: "lh30", 14: "farm_walk"}
+         8: "close_lane", 9: "end_target", 10: "group", 11: "lh10", 12: "lh20", 13: "lh30", 14: "farm_walk", 15: "plan"}
 LANES = {1: "top", 2: "mid", 3: "bot"}
 X0, Y0, DX, DY = -8200, -8200, 50, 25
 
@@ -60,6 +60,9 @@ def explain(kind, value):
         return "group up %s" % LANES.get(value, "?")
     if kind in ("lh10", "lh20", "lh30"):
         return "last hits at %s:00: %d" % (kind[2:], value)
+    if kind == "plan":
+        goal = {1: "roshan", 2: "push", 3: "tempo", 4: "siege"}.get(value // 10, "?")
+        return "team plan: %s%s" % (goal, (" " + LANES.get(value % 10, "?")) if value % 10 else "")
     if kind == "farm_walk":
         return "share of farm-loop time walking or waiting: %d%%" % value
     return "%s %d" % (kind, value)

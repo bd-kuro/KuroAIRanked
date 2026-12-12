@@ -4,6 +4,15 @@
 -- (see the addition at the end of mode_farm_generic.lua). Off unless the lineup's knobs turn it on for a skill.
 local F = {}
 local okS, S = pcall(require, GetScriptDirectory() .. '/kuro/skill')
+local okZ, Zn = pcall(require, GetScriptDirectory() .. '/kuro/positions')
+if not okZ or type(Zn) ~= "table" then Zn = nil end
+-- a place in the zone this bot means to be in (kuro/positions.lua, real players' positions) counts as nearer
+local function pull(bot, loc)
+	if Zn == nil then return 1 end
+	local ok, v = pcall(Zn.Pull, bot, loc)
+	if ok and type(v) == "number" then return v end
+	return 1
+end
 local cleared = {}          -- camp index -> the game minute it was found empty (camps come back on the minute)
 local camps = nil
 
@@ -25,8 +34,24 @@ local function ownCamps(bot)
 	return camps
 end
 
+-- Their jungle: from minute 15 a better core also takes the camps on their side that lie near its own half and
+-- that no hero of theirs has been seen near lately (real pos 1: 3-16% of creep kills from the enemy jungle from 15:00,
+-- rising with rank). N1 (6000): 57-89% of the farm loop's time at 30:00 was walking or waiting, with the own jungle
+-- shared by three cores.
+local function theirCampOk(bot, c)
+	if knob("kfarm_theirs", 1) ~= 1 or DotaTime() < 60 * knob("kfarm_theirs_from", 15) then return false end
+	if (bot.kuroS or 0) < knob("kfarm_theirs_skill", 0.55) then return false end
+	if GetUnitToLocationDistance(GetAncient(GetOpposingTeam()), c.location) < knob("kfarm_theirs_base", 5500) then return false end
+	local okI, seen = pcall(GetUnitList, UNIT_LIST_ENEMY_HEROES)
+	if okI and type(seen) == "table" then
+		for _, u in pairs(seen) do
+			if u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen() and GetUnitToLocationDistance(u, c.location) < knob("kfarm_theirs_clear", 2500) then return false end
+		end
+	end
+	return true
+end
 local function campOk(bot, c)
-	if c.team ~= bot:GetTeam() then return false end
+	if c.team ~= bot:GetTeam() and not theirCampOk(bot, c) then return false end
 	local lvl = bot:GetLevel()
 	if c.type == "ancient" and lvl < 12 then return false end
 	if c.type == "large" and lvl < 7 then return false end
@@ -95,24 +120,26 @@ end
 -- on top of them, no enemy hero in sight there.
 local LANES = { LANE_TOP, LANE_MID, LANE_BOT }
 local function safeLane(bot)
-	local best, bestD, bestLoc = nil, knob("kfarm_lane_range", 4500), nil
+	local best, bestD, bestLoc, bestReal = nil, knob("kfarm_lane_range", 4500), nil, nil
 	for _, lane in ipairs(LANES) do
 		if GetLaneFrontAmount(bot:GetTeam(), lane, false) <= knob("kfarm_lane_depth", 0.62) + knob("kfarm_lane_depth_gain", 0.16) * (bot.kuroS or 0) then
 			local loc = GetLaneFrontLocation(bot:GetTeam(), lane, 0)
 			local d = GetUnitToLocationDistance(bot, loc)
 			-- not a lane whose wave is fighting under an enemy tower, and not one a richer core is already on
 			local fix = knob("kfarm_fix", 1) == 1
-			if d < bestD and not (fix and underTheirTower(loc, knob("kfarm_tower", 900) + 100)) and not (fix and laneTaken(bot, loc)) then best, bestD, bestLoc = lane, d, loc end
+			local dz = d * pull(bot, loc)
+			if dz < bestD and not (fix and underTheirTower(loc, knob("kfarm_tower", 900) + 100)) and not (fix and laneTaken(bot, loc)) then best, bestD, bestLoc, bestReal = lane, dz, loc, d end
 		end
 	end
-	return best, bestLoc, bestD
+	return best, bestLoc, bestReal or bestD
 end
 
 local function nearestCamp(bot, range)
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
-		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) then
-			local d = GetUnitToLocationDistance(bot, c.location)
+		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
+		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) and not gaveUp then
+			local d = GetUnitToLocationDistance(bot, c.location) * pull(bot, c.location)
 			if d < bestD then best, bestD = i, d end
 		end
 	end
@@ -140,6 +167,7 @@ local function pick(bot)
 			campClaim[kc.idx] = { pid = bot:GetPlayerID(), at = t }
 			return { kind = "camp", idx = kc.idx, loc = camps[kc.idx].location }
 		end
+		if not inTime then bot.kuroCampSkip = { idx = kc.idx, at = t } end      -- out of time there: not that one again at once
 		bot.kuroCamp, bot.kuroCampDone = nil, t
 	end
 	local pos = bot.assignedRole or 1
@@ -159,11 +187,17 @@ local function pick(bot)
 		end
 		return { kind = "lane", creeps = creeps }
 	end
-	if due then
-		local near = nearestCamp(bot, knob("kfarm_near", 3000))
+	local lane, loc, d = safeLane(bot)
+	-- No creeps here: whatever is nearer, the camp or the lane's wave. (Before, a camp that was not "due" by the
+	-- seat's rhythm was passed for a walk of up to 3200 to a lane, and the wave was often gone when it got there.)
+	local nearMax = 0
+	if knob("kfarm_nearer", 1) == 1 and not due then
+		nearMax = math.min(knob("kfarm_near", 3000), (lane ~= nil and d >= knob("kfarm_at_lane", 800)) and d or 0)
+	end
+	if due or nearMax > 0 then
+		local near = nearestCamp(bot, due and knob("kfarm_near", 3000) or nearMax)
 		if near ~= nil then return startCamp(bot, near, t) end
 	end
-	local lane, loc, d = safeLane(bot)
 	-- Standing at a lane with no wave: a good player does not wait for the next one, it takes the camp beside the
 	-- lane now (whatever its usual rhythm) and is back for the wave. A weak one stands and waits.
 	if knob("kfarm_fix", 1) == 1 then
@@ -226,7 +260,7 @@ function F.Desire(bot, base)
 	local t = DotaTime()
 	-- Drifting: after the lanes break up a weak player spends stretches doing nothing useful (stands, wanders a
 	-- little). Most of it at the bottom of the ladder, none from about Crusader up. Never with an enemy in sight.
-	local drift = knob("drift_lo", 0.2) * (1 - s / math.max(0.01, knob("drift_until", 0.3)))
+	local drift = knob("drift_lo", 0.08) * (1 - s / math.max(0.01, knob("drift_until", 0.3)))
 	if drift > 0 and t > 600 and t < 60 * knob("kfarm_end", 32) then
 		local chunk = math.floor(t / 6)
 		if ((chunk * 7919 + bot:GetPlayerID() * 104729 + 7) % 100) / 100 < drift and safe(bot) then
