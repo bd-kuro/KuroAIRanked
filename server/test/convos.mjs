@@ -40,7 +40,7 @@ function fakeAI(answer) {
   assert.equal(new Set(s.concat(d).map((c) => c.id)).size, 4, "ids are unique across both games");
   const first = ai.calls[0];
   assert.equal(first.model, MODELS[0]);
-  assert.ok(first.input.max_tokens > 0 && first.input.max_tokens <= 400, "small output limit");
+  assert.ok((first.input.max_tokens ?? first.input.max_completion_tokens / 2) > 0 && (first.input.max_tokens ?? first.input.max_completion_tokens / 2) <= 400, "small output limit");
   assert.ok(/StarCraft II/.test(first.input.messages[1].content) && /Dota 2/.test(ai.calls[1].input.messages[1].content));
   assert.ok(first.input.messages.every((m) => !/[\u2014\u2013]/.test(m.content)));
   // the endpoint: public (no token, no admin key needed), newer than `after` only
