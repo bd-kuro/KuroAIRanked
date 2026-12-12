@@ -23,7 +23,7 @@ INTERNALS = re.compile(r"invalid literal|NoneType|Traceback|object has no|not su
 
 def run(mode):
     R = Report("api fuzz (%s)" % mode)
-    a = App(mode).start()
+    a = App(mode, dota_bare=True).start()
     try:
         a.onboard()
         if mode == "owner":

@@ -377,7 +377,7 @@ class Ladder:
             n = self.sim.advance(now, on_month=self.on_month)
             self.refresh_lines()
             cur = season_bounds(now)[0]
-            if self.store.get("season") != cur:
+            if (self.store.get("season") or "") < cur:          # never for a clock that was set back into an earlier month
                 self.on_month(self.store.get("season"), cur, now)
             return n
 

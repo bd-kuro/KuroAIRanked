@@ -181,17 +181,22 @@ class DotaLadder:
         if have is None:
             self.set_kv("season_key", key)
             self.set_kv("season_no", int(self.kv("season_no") or 0))
-        elif have != key:
-            no = int(self.kv("season_no") or 0) + 1
-            pull = 1.0 if hard_act(no) else SOFT_PULL
-            for b in self.sim.bots.values():
-                b["mmr"] = round(b["mmr"] + (dsim.START_MMR - b["mmr"]) * pull, 1)
-                self.sim.dirty.add(b["id"])
+        elif key > have:
+            # one act for every month that went by (the app may have been closed for more than one); a clock that
+            # was set back into an earlier month changes nothing
+            (y0, m0), (y1, m1) = [[int(x) for x in k.split("-")] for k in (have, key)]
+            no = int(self.kv("season_no") or 0)
+            for _ in range(min(36, (y1 - y0) * 12 + (m1 - m0))):
+                no += 1
+                pull = 1.0 if hard_act(no) else SOFT_PULL
+                for b in self.sim.bots.values():
+                    b["mmr"] = round(b["mmr"] + (dsim.START_MMR - b["mmr"]) * pull, 1)
+                    self.sim.dirty.add(b["id"])
+                p = self.player()
+                if p and not p.get("placements_left"):
+                    p["mmr"] = round(p["mmr"] + (dsim.START_MMR - p["mmr"]) * pull, 1)
+                    self.set_kv("player", p)
             self.sim._rank = None
-            p = self.player()
-            if p and not p.get("placements_left"):
-                p["mmr"] = round(p["mmr"] + (dsim.START_MMR - p["mmr"]) * pull, 1)
-                self.set_kv("player", p)
             self.set_kv("season_key", key)
             self.set_kv("season_no", no)
             self.sim.save()

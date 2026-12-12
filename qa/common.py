@@ -58,7 +58,7 @@ def start_service():
 class App:
     """One running copy of the app. mode: owner | friend | shared | unregistered"""
 
-    def __init__(self, mode="owner", data=None, root=None, dota_days=2, env=None):
+    def __init__(self, mode="owner", data=None, root=None, dota_days=2, env=None, dota_bare=False):
         self.mode = mode
         self.tmp = tempfile.mkdtemp(prefix="klqa_%s_" % mode)
         self.data = data or os.path.join(self.tmp, "data")
@@ -72,18 +72,30 @@ class App:
                 json.dump({"dota": True, "admin_key": "qa-local-key-not-a-real-one-0123456789"}, f)
             self.dota_root = fake_dota_root(self.tmp)
             if dota_days is not None and not os.path.exists(os.path.join(self.data, "dota.db")):
-                self.seed_dota(dota_days)
+                self.seed_dota(dota_days, bare=dota_bare)
         if mode in ("shared", "unregistered"):
             with open(os.path.join(self.data, "mode.json"), "w") as f:
                 json.dump({"online": True}, f)
         self.proc, self.port = None, None
 
-    def seed_dota(self, days):
-        code = ("import os,sys,time\nfrom kuroladder.dota.ladder import DotaLadder\nD=DotaLadder();D._ticker=None\n"
-                "t=time.time()-%r*86400\n"
-                "with D.lock:\n D.set_kv('dota_path',%r);D.set_kv('ladder_start',t);D.set_kv('sim_time',t);D.tick();D.db.commit()\nD.db.close()\nos._exit(0)\n"
-                % (days, self.dota_root))
-        subprocess.run([sys.executable, "-c", code], env=base_env(KL_DATA=self.data, KL_ROOT=self.root), check=True, cwd=APP)
+    def seed_dota(self, days, bare=False):
+        subprocess.run([sys.executable, os.path.join(REPO, "qa", "seed_dota.py"), self.data, self.root, self.dota_root, str(days)] + (["--bare"] if bare else []),
+                       env=base_env(KL_DATA=self.data, KL_ROOT=self.root), check=True, cwd=APP, stdout=subprocess.DEVNULL)
+
+    def play_sc2(self, n=1, mode="ranked", outcome="win"):
+        """Queue, start and finish SC2 games through the app's own routes (the fake runner stands in for the game)."""
+        ids = []
+        for _ in range(n):
+            self.post("queue", dict(mode=mode))
+            self.post("launch", {})
+            for _ in range(100):
+                c = self.get("current")["current"]
+                if c and c["phase"] in ("review", "done"):
+                    break
+                time.sleep(0.1)
+            ids.append((c or {}).get("result_id"))
+            self.post("dismiss", {})
+        return ids
 
     def start(self):
         env = base_env(KL_DATA=self.data, KL_ROOT=self.root, **self.extra_env)
@@ -184,8 +196,10 @@ def play_dota(D, root, win=True, find=True):
     D.launch(open_dota=False)
     c["match"].reader = dota_reader(c, win, (D.player() or {}).get("name", "Kuro"))
     _N[0] += 1
-    with open(os.path.join(root, "game", "dota", "replays", "auto-%d-%d.dem" % (os.getpid(), _N[0])), "wb") as f:
+    dem = os.path.join(root, "game", "dota", "replays", "auto-%d-%d.dem" % (os.getpid(), _N[0]))
+    with open(dem, "wb") as f:
         f.write(b"x" * (100 + _N[0]))
+    os.utime(dem, (time.time(), time.time()))          # (a test may run the app on its own clock)
     D.poll(); time.sleep(0.05); D.poll()
     assert D.current["phase"] == "done", (D.current["phase"], D.current.get("reason"))
     return D.match(D.current["result_id"])
