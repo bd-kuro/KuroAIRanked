@@ -37,6 +37,24 @@ HABITS = ["farms the jungle all game", "dives towers too early", "buys wards eve
           "always says glhf", "never buys a TP scroll", "rotates for every rune", "goes Roshan at the worst time",
           "chases kills into fog", "splits a lane and never groups", "silent, all business", "spams the chat wheel",
           "pings everything", "plays safe to a fault", "tilts after two deaths", "carries a smoke at all times"]
+# What a habit means for how the bot plays (kuro/skill.lua: aggr, greed, aware, team, each 0..1). The rest of a
+# bot's leanings are its own, made from its id, so the same bot plays the same way every time you meet it.
+HABIT_TRAITS = {"farms the jungle all game": dict(greed=0.92, team=0.25), "dives towers too early": dict(aggr=0.95, aware=0.3),
+                "buys wards every time": dict(team=0.9, aware=0.75), "flames after first blood": dict(aware=0.35, team=0.3),
+                "never buys a TP scroll": dict(aware=0.2), "rotates for every rune": dict(aggr=0.65, greed=0.35),
+                "goes Roshan at the worst time": dict(aggr=0.8, aware=0.2), "chases kills into fog": dict(aggr=0.95, aware=0.2),
+                "splits a lane and never groups": dict(greed=0.8, team=0.05), "silent, all business": dict(aware=0.8, team=0.7),
+                "plays safe to a fault": dict(aggr=0.05), "tilts after two deaths": dict(aware=0.25),
+                "carries a smoke at all times": dict(team=0.9, aggr=0.7)}
+
+
+def bot_traits(bot_id, habit):
+    rng = random.Random(int(bot_id) * 7919 + 13)
+    t = dict((k, round(rng.betavariate(2.2, 2.2), 2)) for k in ("aggr", "greed", "aware", "team"))
+    t.update(HABIT_TRAITS.get(habit, {}))
+    return t
+
+
 HERO_NAMES = {"skeleton_king": "Wraith King", "wisp": "Io", "nevermore": "Shadow Fiend", "zuus": "Zeus",
               "obsidian_destroyer": "Outworld Destroyer", "furion": "Nature's Prophet", "magnataur": "Magnus",
               "rattletrap": "Clockwerk", "shredder": "Timbersaw", "windrunner": "Windranger", "life_stealer": "Lifestealer",
@@ -431,7 +449,8 @@ class DotaLadder:
                                skill=dict([(b["hero"], b.get("skill", b["mmr"])) for b in c["team"] + c["enemy"]],
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
-                               knobs=tune.knobs(self.kv("learned", {})) or None)
+                               knobs=tune.knobs(self.kv("learned", {})) or None,
+                               traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"))) for b in c["team"] + c["enemy"]))
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,
                                      expected_heroes={"radiant": [b["hero"] for b in c["team"]], "dire": [b["hero"] for b in c["enemy"]]},
                                      gsi=g)

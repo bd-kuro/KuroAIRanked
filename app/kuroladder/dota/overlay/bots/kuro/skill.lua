@@ -15,17 +15,84 @@ function M.MMR(bot)
 	return tonumber(v)
 end
 
--- 0 (bottom of Herald) .. 1 (top of Immortal)
-function M.Skill(bot)
-	local m = M.MMR(bot)
-	if m == nil then return nil end
-	return math.max(0, math.min(1, m / 6000))
-end
-
 local function knob(name, default)
 	local k = C and C.KuroKnobs
 	if type(k) == "table" and tonumber(k[name]) then return tonumber(k[name]) end
 	return default
+end
+
+-- Who this bot is. No two bots play the same: each has its own leanings (0..1), from the lineup file when the
+-- ladder knows the bot, otherwise rolled when the game starts, and its own form on the day.
+--   aggr  how readily it fights, dives and chases        greed  how much it puts its own farm first
+--   aware how well it reads the map and the fight        team   how readily it follows the team's call
+local TRAITS = { "aggr", "greed", "aware", "team" }
+function M.Persona(bot)
+	local p = bot.kuroPersona
+	if p ~= nil then return p end
+	local given = C and type(C.KuroTraits) == "table" and C.KuroTraits[bot:GetUnitName()] or nil
+	p = {}
+	for _, name in ipairs(TRAITS) do
+		local v = type(given) == "table" and tonumber(given[name]) or nil
+		if v == nil then v = (RandomFloat(0, 1) + RandomFloat(0, 1)) / 2 end
+		p[name] = math.max(0, math.min(1, v))
+	end
+	p.form = (RandomFloat(0, 1) + RandomFloat(0, 1) - 1) * knob("form_spread", 0.08)     -- a good day or a bad one
+	p.deaths, p.wasAlive = {}, true
+	bot.kuroPersona = p
+	return p
+end
+
+-- Tilt: a bot that keeps dying plays worse for a while (more for some than for others).
+local function tilt(bot, p)
+	local t = DotaTime()
+	local alive = bot:IsAlive()
+	if p.wasAlive and not alive then p.deaths[#p.deaths + 1] = t end
+	p.wasAlive = alive
+	local n = 0
+	for i = #p.deaths, 1, -1 do
+		if t - p.deaths[i] < 60 * knob("tilt_minutes", 4) then n = n + 1 else break end
+	end
+	if n < 2 then return 0 end
+	return knob("tilt", 0.03) * math.min(3, n - 1) * (0.5 + (1 - p.aware))
+end
+
+-- 0 (bottom of Herald) .. 1 (top of Immortal): the bot's rating, moved by its form today and by tilt
+function M.Skill(bot)
+	local m = M.MMR(bot)
+	if m == nil then return nil end
+	local s = m / 6000
+	if knob("persona", 1) == 1 then
+		local ok, p = pcall(M.Persona, bot)
+		if ok and type(p) == "table" then
+			s = s + p.form
+			local okT, v = pcall(tilt, bot, p)
+			if okT and type(v) == "number" then s = s - v end
+		end
+	end
+	return math.max(0, math.min(1, s))
+end
+
+-- A misread: for a short while the bot judges the situation wrongly. "over" = it thinks things are better than
+-- they are (stays in a lost fight, pushes without the numbers, starts Roshan with enemies about); "under" = it
+-- hangs back from something that was there to take. Everyone has them, the best players too, only less often:
+-- never zero at any rating.
+function M.Misread(bot, s)
+	if knob("persona", 1) ~= 1 then return nil end
+	local t = DotaTime()
+	if t < 60 * knob("misread_from", 5) then return nil end
+	if bot.kuroMisUntil ~= nil and t < bot.kuroMisUntil then return bot.kuroMis end
+	if bot.kuroMisRoll ~= nil and t < bot.kuroMisRoll then return nil end
+	bot.kuroMisRoll = t + knob("misread_every", 30)
+	bot.kuroMis = nil
+	local p = M.Persona(bot)
+	local a, b = knob("misread_lo", 0.24), knob("misread_hi", 0.07)
+	local chance = (a + (b - a) * s) * (1.35 - 0.7 * p.aware)
+	if RandomFloat(0, 1) < chance then
+		bot.kuroMis = RandomFloat(0, 1) < (0.3 + 0.5 * p.aggr) and "over" or "under"
+		bot.kuroMisUntil = t + RandomFloat(knob("misread_min", 10), knob("misread_max", 28))
+		bot.kuroMisCount = (bot.kuroMisCount or 0) + 1
+	end
+	return bot.kuroMis
 end
 
 M.Knob = knob
@@ -60,6 +127,8 @@ local function slope(name, lo, hi, s) local a = knob(name .. "_lo", lo) return a
 
 -- How much a bot wants a mode (farm, push, roam, ward, fight). Urgent desires (0.9 and up) and "no" are left alone.
 local DESIRE = { farm = { 1, 1 }, push = { 1, 1 }, roam = { 1, 1 }, ward = { 1, 1 }, fight = { 1, 1 } }
+-- which leaning moves which desire, and by how much either way (0.5 = no change)
+local LEAN = { farm = { "greed", 0.3 }, push = { "aggr", 0.2 }, roam = { "aggr", 0.3 }, fight = { "aggr", 0.3 }, ward = { "team", 0.3 } }
 local PUSH_LANE = { push_top = LANE_TOP, push_mid = LANE_MID, push_bot = LANE_BOT }
 local LANE_WORD = { push_top = "top", push_mid = "mid", push_bot = "bot" }
 
@@ -144,11 +213,14 @@ local function roshan(bot, d, s)
 	if killed ~= nil and killed > 0 and t - killed < 11 * 60 + 5 then return d end           -- he is dead
 	if M.TeamHasAegis(bot) then return d end
 	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
-	if mine < 4 or bot:GetHealth() < 0.55 * bot:GetMaxHealth() then return d end
+	local mis = M.Misread(bot, s)
+	if mis == "under" then return d end                                  -- "not now", when it was there
+	if mine < (mis == "over" and 3 or 4) or bot:GetHealth() < 0.55 * bot:GetMaxHealth() then return d end
 	local lead = mine - theirs
+	if mis == "over" then lead = lead + 1 end                            -- a bad call: starts it without the numbers
 	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * knob("roshan_level_from", 22))) then return d end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
-	if foes ~= nil and #foes > 0 then return d end
+	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
 	local want = slope("roshan", 0.4, 0.84, s)
 	if want > d then
 		M.Call(bot, "roshan", nil)
@@ -165,6 +237,12 @@ local function objective(kind, bot, d, s)
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
 	if M.TeamHasAegis(bot) then lead = lead + 1 end                       -- a second life is worth a hero
 	if M.Ahead(bot) then lead = lead + 1 end                              -- so is a clear lead on the scoreboard
+	local mis, p = M.Misread(bot, s), M.Persona(bot)
+	if mis == "under" then return d end                                   -- hangs back from a push that was on
+	if mis == "over" then lead = lead + 1 end                             -- goes without the numbers
+	-- doing its own thing instead of answering the call: a minute at a time, more for the less team-minded
+	local minuteNow = math.floor(DotaTime() / 60)
+	if ((minuteNow * 4409 + bot:GetPlayerID() * 6113 + 11) % 100) / 100 < (1 - p.team) * knob("solo_share", 0.3) then return d end
 	-- Early in the mid game a team waits for two kills before it goes for a tower; later one is enough (sooner for
 	-- better teams). Level teams do not group up: they split push, look for a pick or take Roshan (below). Only
 	-- very late, so that no game lasts forever, does a level team walk down mid together.
@@ -260,7 +338,7 @@ local function track(bot)
 			for i = 1, math.min(6, #list) do parts[#parts + 1] = list[i][1] .. math.floor(100 * list[i][2] / math.max(1, total) + 0.5) end
 			local hooks = 0
 			for _, c in pairs(bot.kuroHooks or {}) do hooks = hooks + 1 end
-			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks, true)
+			bot:ActionImmediate_Chat("KL" .. bot.kuroWindow .. " " .. string.sub(bot:GetUnitName(), 15, 20) .. " " .. table.concat(parts, " ") .. " h" .. hooks .. " m" .. (bot.kuroMisCount or 0), true)
 		end
 		bot.kuroModes = {}
 		bot.kuroWindow = window
@@ -276,7 +354,22 @@ function M.Desire(kind, bot, d)
 		bot.kuroHooks = bot.kuroHooks or {}
 		bot.kuroHooks[kind] = (bot.kuroHooks[kind] or 0) + 1
 	end
-	if type(d) ~= "number" or d >= 0.9 then return d end
+	if type(d) ~= "number" then return d end
+	if kind == "retreat" then
+		-- Leaving a fight: a bot that misreads it stays too long (and dies) or runs from one it was winning.
+		-- An outright "get out now" (1.0 and up) is always obeyed.
+		if d <= 0 or d >= 0.98 or knob("persona", 1) ~= 1 then return d end
+		local s0 = M.Skill(bot)
+		if s0 == nil then return d end
+		local okM, mis = pcall(M.Misread, bot, s0)
+		if not okM then return d end
+		if mis == "over" then return d * knob("over_retreat", 0.6) end
+		if mis == "under" then return math.min(0.97, d * knob("under_retreat", 1.25)) end
+		local okP, p = pcall(M.Persona, bot)
+		if okP and type(p) == "table" then return math.min(0.97, d * (1.1 - 0.2 * p.aggr)) end      -- the bold leave later
+		return d
+	end
+	if d >= 0.9 then return d end
 	local s = M.Skill(bot)
 	if s == nil then return d end
 	if kind == "roshan" then
@@ -287,7 +380,20 @@ function M.Desire(kind, bot, d)
 	local base = PUSH_LANE[kind] and "push" or kind
 	local def = DESIRE[base]
 	if def == nil then return d end
-	if d > 0 then d = math.min(0.89, d * slope(base, def[1], def[2], s)) end
+	if d > 0 then
+		local mult = slope(base, def[1], def[2], s)
+		if knob("persona", 1) == 1 then
+			local lean = LEAN[base]
+			local okP, p = pcall(M.Persona, bot)
+			if lean and okP and type(p) == "table" then mult = mult * (1 + (p[lean[1]] - 0.5) * 2 * lean[2] * knob("lean", 1)) end
+			if base == "fight" or base == "roam" then
+				local okM, mis = pcall(M.Misread, bot, s)
+				if okM and mis == "over" then mult = mult * knob("over_fight", 1.35) end
+				if okM and mis == "under" then mult = mult * knob("under_fight", 0.55) end
+			end
+		end
+		d = math.min(0.89, d * mult)
+	end
 	if PUSH_LANE[kind] and knob("objectives", 1) == 1 then
 		local ok, v = pcall(objective, kind, bot, d, s)
 		if ok and type(v) == "number" then d = v end
@@ -311,7 +417,7 @@ end
 function M.Lapse(bot)
 	local s = M.Skill(bot)
 	if s == nil then return false end
-	local share = slope("lapse", 0, 0, s)
+	local share = slope("lapse", 0.07, 0.012, s)                            -- never zero: everybody fumbles a spell sometimes
 	if share <= 0 then return false end
 	local t = DotaTime()
 	if bot.kuroLapseUntil and t < bot.kuroLapseUntil then return true end

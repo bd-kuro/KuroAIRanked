@@ -196,6 +196,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("hero_selection.lua", None, _ROLE_HOOK),
     ("mode_roam_generic.lua", None, _DESIRE_HOOK % "roam"),
     ("mode_roshan_generic.lua", None, _DESIRE_HOOK % "roshan"),
+    ("mode_retreat_generic.lua", None, _DESIRE_HOOK % "retreat"),
     ("mode_ward_generic.lua", None, _DESIRE_HOOK % "ward"),
     ("mode_team_roam_generic.lua", "X.GetDesire = GetDesire", _DESIRE_HOOK % "fight"),
     # a weaker player misses last hits: the timed last hit is skipped for a creep that fails its roll
@@ -324,7 +325,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None, human_role=None):
+                  skill=None, knobs=None, human_role=None, traits=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -345,6 +346,8 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
         extra += "Customize.KuroHumanRole = %d\n" % int(human_role)
     if skill:           # {"npc_dota_hero_x": mmr, ..., "radiant": team average, "dire": team average}
         extra += "Customize.KuroSkill = {\n" + "".join("    [%s] = %d,\n" % (_lua_str(k), int(v)) for k, v in skill.items()) + "}\n"
+    if traits:          # {"npc_dota_hero_x": {"aggr": 0..1, "greed": .., "aware": .., "team": ..}}: how each bot leans (kuro/skill.lua)
+        extra += "Customize.KuroTraits = {\n" + "".join("    [%s] = { %s },\n" % (_lua_str(k), ", ".join("%s = %.2f" % (n, float(x)) for n, x in sorted(v.items()) if n in ("aggr", "greed", "aware", "team"))) for k, v in traits.items()) + "}\n"
     if knobs:
         extra += "Customize.KuroKnobs = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), float(v)) for k, v in knobs.items()) + "}\n"
     sub(r"\nreturn Customize", "\n" + extra + "\nreturn Customize")

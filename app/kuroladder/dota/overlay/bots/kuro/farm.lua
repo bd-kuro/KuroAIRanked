@@ -159,6 +159,13 @@ function F.Desire(bot, base)
 	-- looking at the map. It is the mistake that gets low-rank players picked off (and gives the other team its
 	-- numbers lead). Most at the bottom of the ladder, gone by about Ancient. Stops short of the enemy tower.
 	local careless = knob("careless_lo", 0.25) * (1 - s / math.max(0.01, knob("careless_until", 0.6)))
+	-- nobody is above it: the best still get caught farming a lane too far up now and then, the greedy and the
+	-- unaware most of all
+	careless = math.max(careless, knob("careless_min", 0.04))
+	if okS and S and S.Persona and knob("persona", 1) == 1 then
+		local okP, p = pcall(S.Persona, bot)
+		if okP and type(p) == "table" then careless = careless * (0.5 + p.greed) * (1.5 - p.aware) end
+	end
 	if careless > 0 and t > 60 * knob("careless_from", 12) and (bot.assignedRole or 1) <= 3
 	and bot:IsAlive() and bot:GetHealth() > 0.4 * bot:GetMaxHealth() then
 		local minute = math.floor(t / 60)
