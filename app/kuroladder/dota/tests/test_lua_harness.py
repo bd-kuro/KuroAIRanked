@@ -2466,6 +2466,20 @@ def farm_pick(g, pid):
     return d, (b.kuroFarm.kind if b.kuroFarm is not None else None), b.kuroFarm
 
 
+def test_farm_loop_starts_by_position(rt):
+    """Real cores start taking camps between waves at minute 11 -> 8 (pos 1, Herald -> Immortal), 16 -> 11 (mid) and
+    16 -> 9 (offlane) (dota-laning L2). At 5400: carry from about 8.3, offlane 9.7, mid 11.5."""
+    def on(minute, pid, knobs=None):
+        g = farm_game(rt, minute=minute, knobs=knobs)
+        d, kind, _ = farm_pick(g, pid)
+        return d is not None and d >= 0.7
+    assert on(9, 0) and not on(9, 2) and not on(9, 1)
+    assert on(10, 2) and not on(10, 1)
+    assert on(12, 1)
+    assert on(10, 1, {"kfarm_by_pos": 0})                     # the old rule: every core from 12 -> 7
+    clean(rt, "farm start")
+
+
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
     """The wave is fighting under the enemy tier-1 and the core's last camp was a moment ago. Before: an enemy
     tower within 1300 meant "no creeps", the lane still counted as the place to be, and the core stood at it. Now

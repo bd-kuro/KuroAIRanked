@@ -262,9 +262,18 @@ function F.Desire(bot, base)
 		end
 	end
 	if not onNow(bot, s) then return nil end
-	local start = knob("kfarm_start_lo", 12) + (knob("kfarm_start_hi", 7) - knob("kfarm_start_lo", 12)) * s
+	-- From when: real cores start taking camps between waves at minute 11 (Herald) to 8 (Immortal) on position 1,
+	-- 16 to 11 on mid and 16 to 9 on the offlane (dota-laning L2, 487 ranked 7.42 games). kfarm_by_pos 0 = the old
+	-- 12 to 7 for every core.
+	local role = bot.assignedRole or 1
+	if role > 3 then return nil end
+	local lo, hi = knob("kfarm_start_lo", 12), knob("kfarm_start_hi", 7)
+	if knob("kfarm_by_pos", 1) == 1 then
+		lo = knob("kfarm_start" .. role .. "_lo", role == 1 and 11 or 16)
+		hi = knob("kfarm_start" .. role .. "_hi", role == 1 and 8 or role == 2 and 11 or 9)
+	end
+	local start = lo + (hi - lo) * s
 	if t < 60 * start or t > 60 * knob("kfarm_end", 32) then return nil end
-	if (bot.assignedRole or 1) > 3 then return nil end
 	if not safe(bot) then return nil end
 	local target = pick(bot)
 	if target == nil then return nil end
