@@ -6,6 +6,25 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 4 (after E2 and review 1).**
+  1. **Lane first.** Until a bot's lane ends: old-base modes are not offered (wards and shops only, capped 0.44);
+     `src = "team"` intents are capped at `kl_lane_cap` 0.45 for everyone; role and hero intents are capped for
+     pos 1 to 3 except `rune` for pos 2 and anything `urgent`. Supports' own role intents are free. Knob
+     `kl_lane_only` 1 drops team, role and hero proposals and all old-base modes.
+  2. **Dwell.** An intent stands for `kl_dwell` 1.5 s (a retreat 3 s) unless the new one is `urgent` or scores 0.2
+     higher. Do not propose things for a single tick and expect them to run.
+  3. **Units.** `U.valid` is now `U.seen`: a real handle, alive, in sight, with a place. `ctx.creeps.*` and
+     `ctx.towers.*` are cleaned once per frame. In your own code never call `u:IsNull()` on something that may not
+     be a handle: use `U.seen(u)`. (`team/state.lua`'s `standing` was made type-safe; ten other raw `IsNull()`
+     calls in roles and team remain.)
+  4. **Denies.** `P.denyRate` is 0.06 to 0.30 (real numbers); for pos 4 and 5 the core multiplies the plan's
+     `deny` by `kl_sup_deny` 0.2. A role that sets `deny = 1` gets that share of chances, not every creep.
+  5. **Support last hits.** With `lastHit = 0` and `protect`, a support takes only creeps its core is more than
+     `kl_sup_lh_far` 1100 from.
+  6. **`KLS` line** has new fields: `sw near try= dtry= err bias lead t=`. `KLA` (API probe) at 1:30 and 5:00.
+     `KLN` for odd inputs. No pings except the seven counters at the minute marks with `trace_ping` 1.
+  7. **`ctx.act.say`** is for the team brain's replies to the person only.
+
 - **13 Dec, rev 3 (after the first real game E1; `roles_core`, `roles_sup`, `teambrain`, `heroes1` merged).**
   1. **Executors added** (`acts.lua`; `CC.Exec(kind, fallback)` now reaches them):
      - `rune`: `loc`, `data.rune` (RUNE_* id), `data.at` (spawn time). Walks there, waits, picks it up; returns
