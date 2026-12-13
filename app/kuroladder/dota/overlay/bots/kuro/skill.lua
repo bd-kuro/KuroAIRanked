@@ -1560,10 +1560,18 @@ local function track(bot)
 				-- far above "lh" the timing is failing; if "seen" is low the bot was not at the wave (retreating, dead, pushed out)
 				-- w: of the time in our farming loop, the share spent walking or waiting (not hitting anything)
 				.. " lh" .. bot:GetLastHits() .. " s" .. (bot.kuroLHSeen or 0) .. " x" .. (bot.kuroLHSkip or 0)
-				.. " w" .. math.floor(100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0) + 0.5), true)
+				.. " w" .. math.floor(100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0) + 0.5)
+				-- the walking split (shares of all farm-loop time) and camps found empty / cleared, and the farm loop's
+				-- share of the bot's frames (f): is it the measure, or the loop?
+				.. (function()
+					local fw, n = bot.kuroFarmWhy or {}, math.max(1, bot.kuroFarmN or 0)
+					local pct = function(k) return math.floor(100 * (fw[k] or 0) / n + 0.5) end
+					return " wl" .. pct("wl") .. " wt" .. pct("wt") .. " wc" .. pct("wc") .. " e" .. (fw.e or 0) .. " c" .. (fw.c or 0)
+						.. " f" .. math.floor(100 * (bot.kuroFarmN or 0) / math.max(1, bot.kuroFrames or 0) + 0.5)
+				end)(), true)
 			code(bot, M.PING["lh" .. ((bot.kuroWindow + 1) * 10)], bot:GetLastHits())
 			code(bot, M.PING.farm_walk, 100 * (bot.kuroFarmW or 0) / math.max(1, bot.kuroFarmN or 0))
-			bot.kuroFarmW, bot.kuroFarmN = 0, 0
+			bot.kuroFarmW, bot.kuroFarmN, bot.kuroFarmWhy, bot.kuroFrames = 0, 0, {}, 0
 		end
 		bot.kuroModes = {}
 		bot.kuroWindow = window
@@ -1572,6 +1580,7 @@ end
 
 function M.Track(bot)
 	if knob("trace", 0) == 1 or knob("trace_ping", 0) == 1 then
+		if bot:IsAlive() then bot.kuroFrames = (bot.kuroFrames or 0) + 1 end    -- (frames alive: the farm loop's share, f)
 		if bot.kuroPingQ ~= nil then pcall(flush, bot) end
 		pcall(track, bot)
 	end

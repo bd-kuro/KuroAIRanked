@@ -2806,6 +2806,21 @@ def test_farm_loop_walks_less(rt):
     assert first(6000, at=(3000, -1200), due=True) == ("camp", 14)
     assert first(1500, at=(3000, -1200), due=True)[1] != 14
     assert first(6000, {"kfarm_theirs": 0}, at=(3000, -1200), due=True)[1] != 14
+    # standing at an own camp that is empty (seen in passing): not that one (O2: walks to camps already gone)
+    def at_empty(knobs=None):
+        g = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        g.event("place", pid=0, x=-1900 + 150, y=-4100 + 100, seconds=999)
+        for pid in (1, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        for c in list(g.W.creeps.values()):                       # camp 2's neutrals are dead (the others stand)
+            if c._kind == "neutral" and abs(c._loc.x + 1900) < 300 and abs(c._loc.y + 4100) < 300:
+                c._alive, c._gone = False, True
+        g.bot(0).kuroCampDone = g.time - 100
+        farm_pick(g, 0)
+        return g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None
+    assert at_empty() != 2 and at_empty({"kfarm_see": 0}) == 2
     clean(rt, "farm walks less")
 
 
@@ -3156,7 +3171,7 @@ def test_trace_knob_reports_mode_shares(jit):
     lines = [c for c in jit.diag()["chat"] if re.search(r" KL\d ", c)]            # (KLR / KLH event lines are separate)
     assert len(lines) == 18, lines
     for line in lines:
-        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+$", line), line
+        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+ wl\d+ wt\d+ wc\d+ e\d+ c\d+ f\d+$", line), line
     speakers = set(line.split(" ")[2].rstrip(":") for line in lines)
     assert speakers == set(h[14:] for h in hz.RADIANT[:3] + hz.DIRE[:3]), speakers
     clean(jit, "trace")
