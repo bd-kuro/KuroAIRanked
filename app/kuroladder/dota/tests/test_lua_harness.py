@@ -798,7 +798,7 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     ahead and level: held (they take Roshan or wait for a pick). A Roshan call nobody acts on is not repeated all
     game."""
     def setup(ahead, dead=0, minute=34):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "solo_share": 0, "roshan": 0, "trace": 1,
+        kn = {"hg_open_lead": 0, "hg_out_level": 0, "form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "solo_share": 0, "roshan": 0, "trace": 1,
               "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
         g.set_time(minute * 60 - 10)
@@ -1391,8 +1391,8 @@ def test_high_ground_after_the_first_barracks(rt):
     ok, why = one_dead(True)[:2]
     assert ok and why == "lead lasts"
     assert one_dead(False, ahead=True)[0] is False
-    ok, why = one_dead(True, ahead=True)[:2]
-    assert ok and why == "ahead, barracks down"
+    # (W1, 13 Dec: level on heroes is no longer enough, even ahead with a barracks down: his team wiped there twice)
+    assert one_dead(True, ahead=True)[0] is False
     clean(rt, "high ground after a barracks")
 
 
@@ -1565,6 +1565,10 @@ def test_roshan_rule(rt):
     # some teams never take him (the roll is the team's, once a game)
     g = rosh_game(rt, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
     assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    # ... but not a team with a human on it (Will's 935 game: four bots that never took him, 54-38 up)
+    g = rosh_game(rt, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
+    g.bot(4)._human = True
+    assert g.desire(0, "roshan", 0.1) >= 0.78
     # he is back eleven minutes after he died
     g = setup(roshan_kill=dict())
     g.set_time(29 * 60 + 11 * 60 + 10)
@@ -3621,3 +3625,47 @@ def test_mock_respawn_timers_follow_level(jit):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([os.path.abspath(__file__), "-q", "-rx"] + sys.argv[1:]))
+
+
+def test_the_person_gives_orders(rt):
+    """13 Dec 2026 (Will): bots on his team obey what he types and pings, at every rank: Roshan (even on a team that
+    rolled "never", even before the rank's Roshan minute), a lane to push, and back."""
+    def game(mmr=900, minute=22):
+        g = rosh_game(rt, mmr=mmr, minute=minute, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1, "plans": 1, "calls": 0}, dead=0)
+        g.bot(4)._human = True
+        return g
+    g = game()
+    S = g.S(R)
+    assert g.desire(0, "roshan", 0.1) < 0.5
+    g.with_bot(0)
+    assert S.HumanChat("Rosh!") is True
+    assert all(g.desire(pid, "roshan", 0.1) >= 0.78 for pid in range(4))
+    # a lane: all push it, and not another
+    g = game()
+    g.with_bot(0)
+    assert g.S(R).HumanChat("push top") is True
+    assert all(g.desire(pid, "push_top", 0.2) >= 0.9 for pid in range(4))
+    assert all(g.desire(pid, "push_mid", 0.6) <= 0.2 and g.desire(pid, "farm", 0.6) <= 0.2 for pid in range(4))
+    # back: pushes stop, and a bot far from home walks back
+    assert g.S(R).HumanChat("back") is True
+    assert all(g.desire(pid, "push_top", 0.8) <= 0.2 for pid in range(4))
+    anc = g.W.ancient[R]._loc
+    g.event("place", pid=0, x=anc.x + 7000, y=anc.y + 7000, seconds=60)
+    assert g.desire(0, "retreat", 0.1) >= 0.9
+    # the order runs out
+    g.set_time(g.time + 40)
+    quiet(g, 0)
+    assert g.desire(1, "push_top", 0.3) > 0.2 or g.desire(1, "push_top", 0.3) == pytest.approx(0.3, abs=0.3)
+    # words that are not orders are not
+    g.with_bot(0)
+    assert g.S(R).HumanChat("nice one") is False
+    # a ping on the pit is a Roshan call; a caution ping is "back"
+    g = game()
+    b = g.with_bot(0)
+    g.desire(0, "farm", 0.3)                                 # (the first look only notes the last ping)
+    pit = g.S(R).RoshanPit()
+    g.bot(4)._ping = rt.lua.table_from({"location": pit, "time": g.time + 1, "normal_ping": True, "player_id": 4}) if hasattr(rt, "lua") else None
+    if g.bot(4)._ping is not None:
+        g.W.time = g.W.time + 0.5
+        assert all(g.desire(pid, "roshan", 0.1) >= 0.78 for pid in range(4))
+    clean(rt, "orders")

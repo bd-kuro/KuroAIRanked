@@ -615,7 +615,7 @@ for name, v in pairs(UNIT_CONSTANTS) do
 		if v == "vec" then return Vector(0, 0, 0) end
 		if v == "loc" then return self._loc end
 		if v == "arg1" then return type(a1) == "number" and a1 or 0 end
-		if v == "ping" then return { location = self._loc, time = -1000, normal_ping = true, player_id = self._pid } end
+		if v == "ping" then return self._ping or { location = self._loc, time = -1000, normal_ping = true, player_id = self._pid } end
 		if v == "aoe" then return { count = 0, targetloc = self._loc } end
 		return v
 	end

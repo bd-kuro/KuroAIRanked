@@ -1,7 +1,7 @@
 -- KuroLadder report hook (test version 0.1). Prints status lines to the console only.
 -- Lines start with "[KUROLADDER]" so the app can find them in console.log.
 local R = {}
-local VERSION = "2.8"
+local VERSION = "2.9"
 local loaded = false
 local lastBeat = -1000
 local ended = false
@@ -57,7 +57,14 @@ local function onChat(c)
 	if pid == nil or type(text) ~= "string" then return end
 	if safe(IsPlayerBot, pid) ~= false then return end
 	local words = string.lower(text):gsub("^%s+", ""):gsub("%s+$", "")
-	if not GG_WORDS[words] then return end
+	if not GG_WORDS[words] then
+		-- anything else the person on this team types may be an order to the bots (kuro/skill.lua M.HumanChat)
+		if safe(GetTeamForPlayer, pid) == GetTeam() then
+			local okS, S = pcall(require, GetScriptDirectory() .. "/kuro/skill")
+			if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) end
+		end
+		return
+	end
 	conceded = true
 	local mine = safe(GetTeamForPlayer, pid) == GetTeam()
 	if mine then
