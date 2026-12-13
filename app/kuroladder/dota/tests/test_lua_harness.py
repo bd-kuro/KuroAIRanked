@@ -2462,6 +2462,32 @@ def test_defend_is_a_team_plan(rt):
     clean(rt, "defend")
 
 
+def test_pickoffs_are_aimed_at_the_objective(rt):
+    """Two of theirs alone: one a little nearer the callers but far from the team's objective, one near the objective.
+    A top team takes the one near the objective; a bottom team (and a kill-chaser) the nearest."""
+    def target(mmr, seeds=range(1, 9)):
+        got = []
+        for sd in seeds:
+            g = gank_game(rt, mmr, seed=sd, near=())
+            o = g.S(R).Objective(g.with_bot(1))
+            bx, by = o.loc.x - 1150, o.loc.y - 1150
+            cx, cy = bx - 2000, by
+            for pid in (1, 2, 3):
+                g.event("place", pid=pid, x=cx - 50 * pid, y=cy, seconds=999)
+            g.event("place", pid=5, x=cx - 1500, y=cy, seconds=999)     # nearer the callers, far from the objective
+            g.event("place", pid=6, x=bx, y=by, seconds=999)            # near the objective
+            quiet(g, 0)
+            for pid in range(5):
+                g.desire(pid, "roam", 0.1)
+            gk = gank_of(g)[1]
+            if gk is not None:
+                got.append(int(gk.pid))
+        return got
+    hi, lo = target(6000), target(300)
+    assert hi and lo and hi.count(6) > len(hi) / 2 and lo.count(5) > len(lo) / 2, (hi, lo)
+    clean(rt, "pick-offs for the objective", ours_only=True)
+
+
 def test_pickoff_is_not_called_when_it_should_not_be(rt):
     """Not alone, under its tower, before the lanes end, a team that is closing out, no skill table, ganks=0, only
     one bot in reach, or a caller in an "under" misread: no gank, and the roam mode's own answer stands."""
