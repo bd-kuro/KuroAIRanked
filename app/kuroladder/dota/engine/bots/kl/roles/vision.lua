@@ -51,7 +51,7 @@ function V.Ours(ctx)
 	local t = GameTime()
 	if T.ours ~= nil and T.oursAt ~= nil and t - T.oursAt < 0.5 and t >= T.oursAt then return T.ours end
 	local out = {}
-	local list = S.list("UNIT_LIST_ALLIED_WARDS")
+	local list = S.list("UNIT_LIST_ALLIED_WARDS") or {}
 	do
 		for _, u in pairs(list) do
 			if U.valid(u) then
@@ -78,7 +78,7 @@ end
 -- enemy wards our team can see now
 function V.Theirs(ctx)
 	local out = {}
-	local list = S.list("UNIT_LIST_ENEMY_WARDS")
+	local list = S.list("UNIT_LIST_ENEMY_WARDS") or {}
 	do
 		for _, u in pairs(list) do
 			if U.seen(u) then

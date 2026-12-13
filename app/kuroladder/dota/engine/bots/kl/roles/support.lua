@@ -90,12 +90,13 @@ function S.call(name, ...)
 	if type(f) ~= "function" then return false, nil end
 	return pcall(f, ...)
 end
+-- a unit list, or nil when the API could not answer (unknown is not the same as empty)
 function S.list(constName)
 	local k = S.const(constName)
-	if k == nil then return {} end
+	if k == nil then return nil end
 	local ok, l = S.call("GetUnitList", k)
 	if ok and type(l) == "table" then return l end
-	return {}
+	return nil
 end
 
 -- stable N(0,1) / roll for this bot and key (perfect play: no noise, every roll that is not 0 passes)
@@ -350,6 +351,7 @@ function S.campEmpty(ctx, camp)
 	local okV, vis = S.call("IsLocationVisible", camp.loc)
 	if not (okV and vis) then return nil end
 	local list = S.list("UNIT_LIST_NEUTRAL_CREEPS")
+	if list == nil then return nil end
 	for _, u in pairs(list) do
 		if U.valid(u) and U.dist(u:GetLocation(), camp.loc) < U.knob("sup_camp_r", 450) then return false end
 	end
@@ -869,7 +871,7 @@ function S.Landmarks(ctx)
 	local T = S.team(ctx)
 	if T.marks ~= nil and (T.marks.n > 0 or not U.every(T, "marks", 20)) then return T.marks end
 	local marks = { shrine = {}, lotus = {}, n = 0 }
-	local list = S.list("UNIT_LIST_ALL")
+	local list = S.list("UNIT_LIST_ALL") or {}
 	do
 		for _, u in pairs(list) do
 			if u ~= nil and not u:IsNull() then
