@@ -208,10 +208,43 @@ local Own = nil
 local function own()
 	if Own == nil then
 		Own = { Skills = require(GetScriptDirectory() .. "/kl/own/skills"), Shop = require(GetScriptDirectory() .. "/kl/own/shop"),
-			Safe = require(GetScriptDirectory() .. "/kl/own/safe") }
+			Safe = require(GetScriptDirectory() .. "/kl/own/safe"), Inv = require(GetScriptDirectory() .. "/kl/own/inv"),
+			Glyph = require(GetScriptDirectory() .. "/kl/own/glyph") }
 	end
 	return Own
 end
+-- The bot's own upkeep under takeover: skill points, the shop and courier, the inventory, and (once per team tick)
+-- the glyph and the scan. Runs whatever the engine's loop did this frame, also while the engine rests after
+-- errors: a bot in the fail-safe still levels up and buys.
+local function ownCtx(bot)
+	local okC, ctx = pcall(Brain.Context, bot)
+	if okC and type(ctx) == "table" then return ctx end
+	-- the context itself is what fails: the least the skill and shop code read
+	local m = U.mem(bot)
+	local Rating = require(GetScriptDirectory() .. "/kl/rating")
+	local Stats = require(GetScriptDirectory() .. "/kl/stats")
+	local hp, maxHp = bot:GetHealth(), math.max(1, bot:GetMaxHealth())
+	local mana, maxMana = bot:GetMana(), math.max(1, bot:GetMaxMana())
+	local pos = U.position(bot) or 1
+	local okR, Roles = pcall(require, GetScriptDirectory() .. "/kl/roles/init")
+	local okT, Team = pcall(require, GetScriptDirectory() .. "/kl/team/init")
+	return { bot = bot, mem = m, P = Rating.Profile(bot), name = bot:GetUnitName(), short = U.short(bot:GetUnitName()), pid = bot:GetPlayerID(),
+		team = bot:GetTeam(), pos = pos, t = DotaTime(), stats = Stats.Get(bot), foes = {}, allies = {}, creeps = { enemy = {}, ally = {}, neutral = {} },
+		role = okR and Roles.Load and Roles.Load(pos) or nil, teamMod = okT and Team or nil,
+		me = { loc = bot:GetLocation(), hp = hp, maxHp = maxHp, hpPct = hp / maxHp, mana = mana, maxMana = maxMana, manaPct = mana / maxMana,
+			lastHitByHero = bot:TimeSinceDamagedByAnyHero() }, sit = "idle", W = { allies = {} } }
+end
+local function upkeep(bot, O)
+	local ok, err = xpcall(function()
+		local ctx = ownCtx(bot)
+		O.Skills.Think(ctx)
+		O.Shop.Think(ctx)
+		O.Inv.Think(ctx)
+		if bot:IsAlive() then O.Glyph.Think(ctx) end
+	end, trace)
+	if not ok then fail(bot, "own", err) end
+end
+M.Upkeep = upkeep
 function M.TakeoverThink(bot)
 	if not bot.klActive then return end
 	local O = own()
@@ -224,7 +257,16 @@ function M.TakeoverThink(bot)
 		end
 		return
 	end
-	if resting(bot) then O.Safe.Think(bot) return end
+	if resting(bot) then
+		local m = U.mem(bot)
+		if m.safeNoted ~= m.restUntil then
+			m.safeNoted = m.restUntil
+			U.note(bot, string.format("KLF fail-safe for %.0f s: %s", (m.restUntil or 0) - GameTime(), string.sub(tostring(bot.klLastError or "?"), -50)))
+		end
+		O.Safe.Think(bot)
+		upkeep(bot, O)
+		return
+	end
 	local ok, err = xpcall(function()
 		if not bot:IsAlive() then
 			Brain.Decide(bot)                              -- (keeps the clock of time spent dead)
@@ -233,9 +275,6 @@ function M.TakeoverThink(bot)
 			Brain.Decide(bot)
 			Brain.Act(bot)
 		end
-		local ctx = Brain.Context(bot)
-		O.Skills.Think(ctx)
-		O.Shop.Think(ctx)
 		if U.nilNew ~= nil then
 			U.note(bot, "KLN nil place at " .. U.nilNew)
 			U.nilNew = nil
@@ -245,6 +284,7 @@ function M.TakeoverThink(bot)
 		fail(bot, "think", err)
 		O.Safe.Think(bot)
 	end
+	upkeep(bot, O)
 end
 -- Illusions and summons of a takeover bot: the minion layer (kl/minion/init.lua; knob kl_minion 0 = off). If it
 -- raises, the unit hits what the hero is hitting, else stays with it (the v1 behaviour); the error is traced (KLE

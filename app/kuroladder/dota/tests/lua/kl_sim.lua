@@ -39,6 +39,7 @@ PURCHASE_ITEM_SUCCESS = 0
 COURIER_ACTION_BURST, COURIER_ACTION_RETURN, COURIER_ACTION_SECRET_SHOP, COURIER_ACTION_RETURN_STASH_ITEMS, COURIER_ACTION_TAKE_STASH_ITEMS,
 	COURIER_ACTION_TRANSFER_ITEMS, COURIER_ACTION_TAKE_AND_TRANSFER_ITEMS = 0, 2, 3, 4, 5, 6, 7
 COURIER_STATE_IDLE, COURIER_STATE_AT_BASE, COURIER_STATE_MOVING, COURIER_STATE_DELIVERING_ITEMS, COURIER_STATE_RETURNING_TO_BASE, COURIER_STATE_DEAD = 0, 1, 2, 3, 4, 5
+ATTRIBUTE_STRENGTH, ATTRIBUTE_AGILITY, ATTRIBUTE_INTELLECT = 0, 1, 2
 local B_PASSIVE, B_NOTARGET, B_UNIT, B_POINT, B_AOE, B_CHANNEL, B_TOGGLE = 2, 4, 8, 16, 32, 128, 512
 S.B = { passive = B_PASSIVE, none = B_NOTARGET, target = B_UNIT, point = B_POINT, aoe = B_AOE, channel = B_CHANNEL, toggle = B_TOGGLE }
 
@@ -90,6 +91,11 @@ function AbilityRaw:GetSpecialValueFloat(k) return (self._special and self._spec
 function AbilityRaw:GetSpecialValueInt(k) return floor((self._special and self._special[k]) or 0) end
 function AbilityRaw:GetCurrentCharges() return self._charges or 0 end
 function AbilityRaw:GetToggleState() return self._on == true end
+function AbilityRaw:GetPowerTreadsStat() return self._stat or ATTRIBUTE_STRENGTH end
+function AbilityRaw:IsCombineLocked() return false end
+function AbilityRaw:GetSecondaryCharges() return self._charges2 or 0 end
+function AbilityRaw:GetPurchaseTime() return self._boughtAt or -100 end
+function AbilityRaw:IsFullyCastableItem() return true end
 function AbilityRaw:IsInAbilityPhase() return self._owner._cast ~= nil and self._owner._cast.ab == self and not self._owner._cast.done end
 -- the owner's private state: asking it of an enemy's ability is reading hidden information
 local PRIVATE = {
@@ -152,6 +158,7 @@ function Raw:GetPlayerOwnerID() return self._ownerPid or self._pid or -1 end
 function Raw:GetRemainingLifespan() if self._dieAt ~= nil then return math.max(0, self._dieAt - W.time) end return 9999 end
 function Raw:HasScepter() return self._scepter == true end
 function Raw:IsNightmared() return false end
+function Raw:IsAncientCreep() return self._ancientCreep == true end
 function Raw:GetUnitName() return self._name end
 function Raw:GetLocation() return self._loc end
 function Raw:GetHealth() return self._alive and self._hp or 0 end
@@ -351,33 +358,63 @@ function Raw:ActionImmediate_LevelAbility(name)
 	self._skilled[#self._skilled + 1] = name
 end
 local function itemCost(name) return (W.costOf and W.costOf(name)) or 100 end
-local function give(u, name)
+-- an item as the shop makes it: W.itemDefs[name] = { behavior=, cd=, charges=, effect=, ... } for items a test wants usable
+local function makeItem(u, name)
+	local d = (W.itemDefs and W.itemDefs[name]) or {}
+	local def = { name = name, item = true, behavior = d.behavior or B_PASSIVE }
+	for k, v in pairs(d) do def[k] = v end
+	def.name, def.item = name, true
+	local it = newAbility(u, def)
+	it._charges = d.charges or (W.stack and W.stack[name]) or nil
+	it._boughtAt = W.time
+	return it
+end
+S.makeItem = makeItem
+local function give(u, name, item)
+	-- stackable consumables join the stack (wards, tangos, salves...)
+	if item == nil and W.stack and W.stack[name] then
+		for slot = 0, 8 do
+			local it = u._items[slot]
+			if it ~= nil and it._name == name then it._charges = (it._charges or 1) + (W.stack[name] or 1) return true end
+		end
+	end
 	for slot = 0, 8 do
 		if u._items[slot] == nil then
-			u._items[slot] = newAbility(u, { name = name, item = true, behavior = B_PASSIVE })
+			local it = item or makeItem(u, name)
+			it._owner = u
+			u._items[slot] = it
 			return true
 		end
 	end
 	return false
 end
+S.give = give
 function Raw:ActionImmediate_PurchaseItem(name)
-	local buyer = self._kind == "courier" and W.byPid[self._pid] or self
+	local buyer = self._payer or (self._kind == "courier" and W.byPid[self._pid]) or self
 	local cost = itemCost(name)
 	if (buyer._gold or 0) < cost then return 1 end
 	if W.secret and W.secret[name] and Raw.DistanceFromSecretShop(self) > 0 then return 2 end
 	buyer._gold = buyer._gold - cost
 	buyer._bought = buyer._bought or {}
 	buyer._bought[#buyer._bought + 1] = name
+	if W.stock ~= nil and W.stock[name] ~= nil then
+		if W.stock[name] <= 0 then buyer._gold = buyer._gold + cost return 3 end
+		W.stock[name] = W.stock[name] - 1
+	end
 	if self._kind == "courier" then
 		self._carry = self._carry or {}
 		self._carry[#self._carry + 1] = name
-		buyer._courierValue = (buyer._courierValue or 0) + cost
-	elseif dist(self._loc, W.fountain[self._team]) < 1500 or (W.secret and W.secret[name]) then
 		give(self, name)
+		buyer._courierValue = (buyer._courierValue or 0) + cost
+	elseif (dist(self._loc, W.fountain[self._team]) < 1500 or (W.secret and W.secret[name])) and give(self, name) then
+		-- (in hand)
 	else
 		self._stash = self._stash or {}
 		self._stash[#self._stash + 1] = name
 		self._stashValue = (self._stashValue or 0) + cost
+		for slot = 9, 14 do
+			if self._items[slot] == nil then self._items[slot] = makeItem(self, name) break end
+		end
 	end
 	return PURCHASE_ITEM_SUCCESS
 end
@@ -396,12 +433,25 @@ function Raw:ActionImmediate_Courier(c, action)
 	if action == COURIER_ACTION_TAKE_STASH_ITEMS then
 		c._carry = c._carry or {}
 		for _, n in ipairs(owner._stash or {}) do c._carry[#c._carry + 1] = n end
+		for slot = 9, 14 do
+			local it = owner._items[slot]
+			if it ~= nil then owner._items[slot] = nil give(c, it._name, it) end
+		end
 		owner._courierValue = (owner._courierValue or 0) + (owner._stashValue or 0)
 		owner._stash, owner._stashValue = {}, 0
 		c._state = COURIER_STATE_MOVING
 	elseif action == COURIER_ACTION_TRANSFER_ITEMS then
-		for _, n in ipairs(c._carry or {}) do give(owner, n) end
-		c._carry, owner._courierValue = {}, 0
+		-- what does not fit in the hero's nine slots stays on the courier
+		local keep = {}
+		for slot = 0, 8 do
+			local it = c._items[slot]
+			if it ~= nil then
+				c._items[slot] = nil
+				if not give(owner, it._name, it) then keep[#keep + 1] = it end
+			end
+		end
+		for i, it in ipairs(keep) do c._items[i - 1] = it end
+		c._carry, owner._courierValue = {}, (#keep > 0) and 1 or 0
 		c._state = COURIER_STATE_AT_BASE
 		c._loc = Vector(W.fountain[c._team].x, W.fountain[c._team].y, 0)
 	elseif action == COURIER_ACTION_SECRET_SHOP then
@@ -409,6 +459,72 @@ function Raw:ActionImmediate_Courier(c, action)
 		if sh ~= nil then c._loc = Vector(sh.x, sh.y, 0) end
 		c._state = COURIER_STATE_IDLE
 	end
+end
+-- inventory: swaps (a swap puts the moved items on a 6 s cooldown, as in the game), selling (only at a shop),
+-- dropped items (W.dropped = { {item=, owner=, playerid=, location=} }) and picking them up
+function Raw:ActionImmediate_SwapItems(a, b)
+	W.swaps = (W.swaps or 0) + 1
+	local ia, ib = self._items[a], self._items[b]
+	self._items[a], self._items[b] = ib, ia
+	for _, it in ipairs({ ia, ib }) do if it ~= nil then it._readyAt = math.max(it._readyAt or -1, W.time + 6) end end
+end
+function Raw:ActionImmediate_SellItem(it)
+	if it == nil then return end
+	local atShop = dist(self._loc, W.fountain[self._team]) < 1000 or Raw.DistanceFromSecretShop(self) == 0
+	if not atShop then W.badSells = (W.badSells or 0) + 1 return end
+	for slot = 0, 16 do
+		if self._items[slot] == it then
+			self._items[slot] = nil
+			self._sold = self._sold or {}
+			self._sold[#self._sold + 1] = it._name
+			self._gold = (self._gold or 0) + math.floor(itemCost(it._name) / 2)
+			return
+		end
+	end
+end
+function GetDroppedItemList()
+	local out = {}
+	for _, d in ipairs(W.dropped or {}) do out[#out + 1] = d end
+	return out
+end
+function Raw:Action_PickUpItem(it)
+	W.orders = W.orders + 1
+	self._orders = (self._orders or 0) + 1
+	self._atk, self._move = nil, nil
+	for i, d in ipairs(W.dropped or {}) do
+		if d.item == it then
+			if dist(self._loc, d.location) <= 150 then
+				if give(self, it._name, it) then
+					table.remove(W.dropped, i)
+					self._picked = self._picked or {}
+					self._picked[#self._picked + 1] = it._name
+				end
+			else
+				self._move = Vector(d.location.x, d.location.y, 0)
+			end
+			return
+		end
+	end
+end
+function Raw:Action_DropItem(it, loc)
+	W.orders = W.orders + 1
+	for slot = 0, 8 do
+		if self._items[slot] == it then
+			self._items[slot] = nil
+			W.dropped = W.dropped or {}
+			W.dropped[#W.dropped + 1] = { item = it, location = Vector(loc.x, loc.y, 0), owner = self, playerid = self._pid }
+			return
+		end
+	end
+end
+function GetItemStockCount(name) if W.stock == nil or W.stock[name] == nil then return 5 end return W.stock[name] end
+-- buildings by id: W.towerIds[team][TOWER_x] = unit, W.raxIds[team][BARRACKS_x] = unit; the glyph
+function GetGlyphCooldown() return math.max(0, (W.glyphReady and W.glyphReady[W.current._team] or -1) - W.time) end
+function Raw:ActionImmediate_Glyph()
+	W.glyphs = W.glyphs or {}
+	W.glyphs[#W.glyphs + 1] = { team = self._team, t = W.time }
+	W.glyphReady = W.glyphReady or {}
+	W.glyphReady[self._team] = W.time + 300
 end
 function Raw:ActionImmediate_Chat(text) W.chat[#W.chat + 1] = { self._pid, text } end
 function Raw:ActionImmediate_Ping(x, y) W.pings[#W.pings + 1] = { self._pid, x, y } end
@@ -561,7 +677,7 @@ function GetTeamMember(i) return W.byPid[W.players[W.current._team][i] or -1] en
 function IsHeroAlive(pid) local h = W.byPid[pid] return h ~= nil and h._alive end
 function GetHeroLevel(pid) local h = W.byPid[pid] return h and h._level or 1 end
 function GetAncient(team) return W.ancient[team] end
-function GetTower(team, id) return nil end
+function GetTower(team, id) local t = W.towerIds and W.towerIds[team] and W.towerIds[team][id] if t ~= nil and t._alive then return t end return nil end
 function GetUnitToUnitDistance(a, b) return dist(a:GetLocation(), b:GetLocation()) end
 function GetUnitToLocationDistance(a, l) return dist(a:GetLocation(), l) end
 function IsLocationVisible(loc)
@@ -582,7 +698,7 @@ function GetRuneStatus(id) local r = W.runes and W.runes[id] return r and r.stat
 function GetRuneSpawnLocation(id) local r = W.runes and W.runes[id] return r and r.loc or Vector(0, 0, 0) end
 -- (for the team brain: the scoreboard, buildings and lanes it reads; no barracks or Roshan in this arena)
 function GetHeroKills(pid) return (W.kills and W.kills[pid]) or 0 end
-function GetBarracks(team, id) return nil end
+function GetBarracks(team, id) local t = W.raxIds and W.raxIds[team] and W.raxIds[team][id] if t ~= nil and t._alive then return t end return nil end
 function GetRoshanKillTime() return W.roshanKill or 0 end
 function GetLaneFrontAmount(team, lane)
 	local f = W.front[lane]

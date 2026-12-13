@@ -35,7 +35,16 @@ function M.Think(ctx)
 		for _, name in ipairs(b.skills) do
 			want[name] = (want[name] or 0) + 1
 			local ab = bot:GetAbilityByName(name)
-			if ab ~= nil and ab:GetLevel() < want[name] and canLevel(ab) then pick = name break end
+			if ab == nil then
+				-- a name the hero does not have (renamed in a patch, or a facet's spell): written down once, and the
+				-- build goes on with its next valid spell
+				local m = ctx.mem
+				m.skillUnknown = m.skillUnknown or {}
+				if not m.skillUnknown[name] then
+					m.skillUnknown[name] = true
+					U.note(bot, "KLK unknown spell " .. tostring(name))
+				end
+			elseif ab:GetLevel() < want[name] and canLevel(ab) then pick = name break end
 		end
 	end
 	if pick == nil and (b == nil or type(b.skills) ~= "table") then

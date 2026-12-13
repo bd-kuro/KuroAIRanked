@@ -88,6 +88,69 @@ def test_extract_items_and_big_items():
     assert P["axe"]["core1_min"] == "never"            # Blink costs under 2500: not a big item
 
 
+def death(victim, killer="", source="", assists=(), illusion=False, reinc=False, hero=True):
+    return NS(log_type="DEATH", target_name="npc_dota_hero_" + victim, attacker_name=killer and "npc_dota_hero_" + killer,
+              damage_source_name=source, target_is_hero=hero, target_is_illusion=illusion, will_reincarnate=reinc,
+              assist_players=tuple(assists))
+
+
+def zero_kda_match(**kw):
+    m = match()
+    for p in m.players:
+        p.kills = p.deaths = p.assists = 0
+    for k, v in kw.items():
+        setattr(m, k, v)
+    return m
+
+
+def test_kda_from_combat_log_when_the_replay_has_no_scoreboard():
+    """L4 / E2: gem reads 0/0/0 for every hero of a local bot game while it has time dead. Deaths, kills and
+    assists then come from the combat log's hero deaths (illusions and Aegis / reincarnation triggers left out)."""
+    log = [death("lion", "phantom_assassin", assists=(6, 7)),
+           death("lion", "invoker"),
+           death("axe", "phantom_assassin", reinc=True),                  # Aegis trigger: not a death
+           death("axe", "phantom_assassin", illusion=True),               # an illusion
+           death("invoker", "antimage", source="npc_dota_hero_antimage", assists=(1, 0)),
+           death("crystal_maiden", "", source="npc_dota_neutral_kobold"),  # died to a neutral: death, no kill
+           NS(log_type="DAMAGE", target_name="npc_dota_hero_lion", attacker_name="npc_dota_hero_invoker", target_is_hero=True)]
+    P = {r["hero"][14:]: r for r in G.extract(zero_kda_match(combat_log=log))}
+    assert (P["lion"]["k"], P["lion"]["d"], P["lion"]["a"]) == (0, 2, 0)
+    assert (P["phantom_assassin"]["k"], P["phantom_assassin"]["d"]) == (1, 0)
+    assert (P["invoker"]["k"], P["invoker"]["d"], P["invoker"]["a"]) == (1, 1, 1)      # assisted on the first Lion death
+    assert (P["mars"]["a"], P["rubick"]["a"]) == (1, 0)          # pid 7 = mars assisted
+    assert (P["antimage"]["k"], P["queenofpain"]["a"]) == (1, 1)  # the killer is not his own assist
+    assert P["axe"]["d"] == 0 and P["crystal_maiden"]["d"] == 1
+    assert P["lion"]["kda_from"] == "combat_log"
+    assert P["antimage"]["deaths_per10"] == 0.0 and P["lion"]["deaths_per10"] == pytest.approx(0.67, abs=0.01)
+    # participation now has kills to divide by: Radiant 1 (antimage) -> antimage (1+0)/1, queenofpain (0+1)/1
+    assert P["antimage"]["fight_participation_pct"] == 100.0 and P["queenofpain"]["fight_participation_pct"] == 100.0
+
+
+def test_kda_scoreboard_wins_and_fallbacks():
+    P = {r["hero"][14:]: r for r in G.extract(match(), )}
+    assert (P["antimage"]["k"], P["antimage"]["d"], P["antimage"]["a"]) == (6, 1, 2) and P["antimage"]["kda_from"] == "scoreboard"
+    # no combat log on the object: gem's per-player streams
+    m = zero_kda_match()
+    for p in m.players:
+        p.killed_by = {}
+    m.players[3].killed_by = {"npc_dota_hero_phantom_assassin": 2, "npc_dota_neutral_kobold": 1}
+    m.players[5].kills_log = [NS(target_name="npc_dota_hero_lion", target_is_hero=True, will_reincarnate=False)] * 2
+    P = {r["hero"][14:]: r for r in G.extract(m)}
+    assert P["lion"]["d"] == 3 and P["phantom_assassin"]["k"] == 2 and P["lion"]["kda_from"] == "killed_by"
+    # only time dead (an old parse): an estimate, at least one death per hero that was dead
+    m = zero_kda_match()
+    m.players[2].life_state_dead = 34
+    m.players[3].life_state_dead = 72
+    P = {r["hero"][14:]: r for r in G.extract(m)}
+    assert P["axe"]["d"] == 1 and P["lion"]["d"] == 2 and P["antimage"]["d"] == 2      # antimage: 90 s in the fixture
+    assert P["queenofpain"]["d"] == 0 and P["axe"]["kda_from"] == "time_dead_estimate"
+    rows = G.extract(m)
+    for r in rows:
+        r.update(pos=1, pos_from="lineup", mmr=2000, band=None, plays_like=None, grades=[], band_scores={})
+    text = G.report(rows, dict(dur_min=30.0))
+    assert "time spent dead" in text and " 0/1/0 " in text
+
+
 def test_core_times_ignores_components():
     assert BC.core_times([(600, "reaver"), (900, "satanic"), (60, "tango")]) == (15.0, "never")
     assert BC.core_times([]) == ("never", "never")

@@ -1172,24 +1172,72 @@ def test_takeover_levels_up_buys_and_uses_the_courier(kind):
 
 
 def test_takeover_error_falls_back_to_the_native_safe_behaviour(kind):
-    """Under full takeover an engine error never reaches the old base: the frame goes to kl/own/safe.lua, which
-    walks a hurt bot to its tower and attack-moves a healthy one to the lane front."""
-    a = lane(kind, loc=[-1500, -1500], time=200)
+    """Under full takeover an engine error never reaches the old base: the frame goes to kl/own/safe.lua. A healthy
+    bot attack-moves to the lane front, but never past the outermost standing tower of ours on its lane (review 2:
+    at 30:00 the front can be in their base); a hurt one goes to that tower and stands there, not at the Ancient."""
+    a = lane(kind, loc=[-3600, -3600], time=200)
     a.run(TAKEOVER)
     a.run(kh.WAVES)
-    moved, home = a.run("""
+    out = a.run("""
         lane_towers()
+        S.W.towerIds = { [TEAM_RADIANT] = { [TOWER_MID_1] = towerR }, [TEAM_DIRE] = { [TOWER_MID_1] = towerD } }
+        local base = S.W.ancient[TEAM_RADIANT]._loc
+        local towerD0 = S.dist(towerR._loc, base)
         S.run(0.3, takeover_think)
         Brain.Act = function() error("planted") end
-        local d0 = S.dist(hero._loc, Vector(0, 0, 0))
-        S.run(3, takeover_think)
-        local toward = S.dist(hero._loc, Vector(0, 0, 0)) < d0 - 300
+        local res = { maxOut = 0 }
+        local d0 = S.dist(hero._loc, towerR._loc)
+        S.run(12, takeover_think, nil, function() res.maxOut = math.max(res.maxOut, S.dist(hero._loc, base) - towerD0) return false end)
+        res.toTower = S.dist(hero._loc, towerR._loc) < 400 and d0 > 1000
+        -- the front comes back behind the tower: it goes there
+        S.W.front[LANE_MID] = Vector(-2900, -2900, 0)
+        S.run(4, takeover_think)
+        res.toFront = S.dist(hero._loc, Vector(-2900, -2900, 0)) < 350
+        -- hurt, an enemy close: back to the tower, not the Ancient
+        S.W.front[LANE_MID] = Vector(0, 0, 0)
         hero._hp = 100
         S.hero({ name = "npc_dota_hero_dummy", team = TEAM_DIRE, pid = 5, loc = { hero._loc.x + 300, hero._loc.y }, script = function() end })
-        local t0 = S.dist(hero._loc, towerR._loc)
-        S.run(2, takeover_think)
-        return toward, S.dist(hero._loc, towerR._loc) < t0 - 200""")
-    assert moved and home
+        S.run(5, takeover_think)
+        res.hurtAtTower = S.dist(hero._loc, towerR._loc) < 400
+        res.notAncient = S.dist(hero._loc, base) > 2000
+        return res""")
+    assert out["toTower"] and out["maxOut"] < 50, dict(out)
+    assert out["toFront"] and out["hurtAtTower"] and out["notAncient"], dict(out)
+
+
+def test_takeover_fail_safe_still_levels_buys_and_logs_once(kind):
+    """Five engine errors in a minute rest the engine for the bot (fail-safe movement). Meanwhile it still spends
+    its skill points and buys (review 2: points sat unspent and nothing was bought), and the fail-safe is written
+    down once per rest, not every frame."""
+    a = lane(kind, name="npc_dota_hero_sven", melee=True, loc=[-3000, -3000], time=300, knobs={"trace": 1}, abilities=[
+        dict(name="sven_storm_bolt", behavior="target", range=600, castPoint=0.3, mana=110, cd=18, damage=80, stun=1.4, level=1),
+        dict(name="sven_great_cleave", behavior="passive", level=1),
+        dict(name="sven_warcry", behavior="none", castPoint=0.2, mana=60, cd=30, level=1),
+        dict(name="sven_gods_strength", behavior="none", castPoint=0.3, mana=100, cd=100, ult=True, level=0)])
+    a.run(TAKEOVER)
+    a.run(kh.WAVES)
+    out = a.run("""
+        lane_towers()
+        S.W.towerIds = { [TEAM_RADIANT] = { [TOWER_MID_1] = towerR } }
+        hero.assignedRole, hero._level, hero._gold = 1, 6, 0
+        S.run(0.5, takeover_think)
+        Brain.Act = function() error("planted") end
+        S.run(1, takeover_think)
+        local res = { resting = E.Resting(hero) }
+        hero._abilityPoints, hero._gold = 2, 3000
+        local chat0 = #S.W.chat
+        S.run(5, takeover_think)
+        local n = 0
+        for i = chat0 + 1, #S.W.chat do if tostring(S.W.chat[i][2]):find("^KLF") then n = n + 1 end end
+        res.klf = n
+        res.points = hero._abilityPoints
+        res.bought = #(hero._bought or {})
+        local klf0 = 0
+        for i = 1, #S.W.chat do if tostring(S.W.chat[i][2]):find("^KLF") then klf0 = klf0 + 1 end end
+        res.klfAll = klf0
+        return res""")
+    assert out["resting"] and out["points"] == 0 and out["bought"] >= 1, dict(out)
+    assert out["klfAll"] == 1, dict(out)
 
 
 def test_the_build_wires_the_takeover():

@@ -223,6 +223,11 @@ R.item_tango = function(ctx, sit, F)
 	return { on = "tree", tree = trees[1], why = "tango", prio = 0.45, instant = true }
 end
 
+-- the rest of the actives (Arcane Boots, Midas, Bottle, Armlet, ...: kl/mech/items_more.lua) join this table
+do
+	local okX, X = pcall(require, GetScriptDirectory() .. "/kl/mech/items_more")
+	if okX and type(X) == "table" and X.Add then X.Add(R, M) else M.moreError = tostring(X) end
+end
 M.Rules = R
 M.OWNED = {}
 for name in pairs(R) do M.OWNED[name] = true end

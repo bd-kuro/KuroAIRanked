@@ -96,6 +96,83 @@ def game_seconds(m):
     return float(d or 0)
 
 
+def _death_entries(m):
+    """Final hero deaths from the combat log (illusions and Aegis / reincarnation triggers left out)."""
+    out = []
+    for e in getattr(m, "combat_log", None) or []:
+        if str(getattr(e, "log_type", "")).split(".")[-1].upper() not in ("DEATH", "4"):
+            continue
+        if not getattr(e, "target_is_hero", False) or getattr(e, "target_is_illusion", False):
+            continue
+        if getattr(e, "will_reincarnate", False):
+            continue
+        out.append(e)
+    return out
+
+
+def _kda_from_players(m, board):
+    """No combat log on the match object: the per-player streams gem derives from it (kills_log, killed_by,
+    total_deaths_t_min), else deaths estimated from the time spent dead (one per 40 s, at least one)."""
+    by_hero = {p.hero_name: p for p in m.players}
+    k, d, a, src = {}, {}, {}, None
+    for p in m.players:
+        kb = getattr(p, "killed_by", None)
+        td = list(getattr(p, "total_deaths_t_min", None) or [])
+        if isinstance(kb, dict) and kb:
+            d[p.player_id], src = sum(int(v) for v in kb.values()), "killed_by"
+        elif td:
+            d[p.player_id], src = int(td[-1]), "deaths_t_min"
+        k[p.player_id] = sum(1 for e in (getattr(p, "kills_log", None) or [])
+                             if getattr(by_hero.get(getattr(e, "target_name", "")), "team", p.team) != p.team
+                             and getattr(e, "target_is_hero", True) and not getattr(e, "will_reincarnate", False))
+        a[p.player_id] = 0
+    if src is None:
+        dead = {p.player_id: getattr(p, "life_state_dead", 0) or 0 for p in m.players}
+        if not any(v > 0 for v in dead.values()):
+            return board, "none"
+        d = {pid: (max(1, int(round(v / 40.0))) if v > 0 else 0) for pid, v in dead.items()}
+        src = "time_dead_estimate"
+    for p in m.players:
+        d.setdefault(p.player_id, 0)
+    return {p.player_id: (k[p.player_id], d[p.player_id], a[p.player_id]) for p in m.players}, src
+
+
+def kda_of(m):
+    """Kills, deaths and assists per player id, and where they came from.
+
+    A local bot game's replay carries no scoreboard in its match details, so gem reports 0/0/0 for every hero (E2, L4).
+    When every player reads 0/0/0 but the replay shows deaths (DEATH entries in the combat log, or time spent dead),
+    they are counted from the combat log: a death for the hero that died, a kill for the hero (or the hero whose summon
+    or illusion it was) that landed it, an assist for every other player the log names. Returns
+    ({pid: (k, d, a)}, "scoreboard" | "combat_log" | "none")."""
+    board = {p.player_id: (p.kills or 0, p.deaths or 0, p.assists or 0) for p in m.players}
+    if any(sum(v) > 0 for v in board.values()):
+        return board, "scoreboard"
+    deaths = _death_entries(m)
+    if not deaths:
+        return _kda_from_players(m, board)
+    by_hero = {p.hero_name: p for p in m.players}
+    team_of = {p.player_id: p.team for p in m.players}
+    k, d, a = ({p.player_id: 0 for p in m.players} for _ in range(3))
+    for e in deaths:
+        victim = by_hero.get(getattr(e, "target_name", ""))
+        if victim is None:
+            continue
+        d[victim.player_id] += 1
+        killer = None
+        for name in (getattr(e, "damage_source_name", ""), getattr(e, "attacker_name", "")):
+            p = by_hero.get(name)
+            if p is not None and p.team != victim.team:
+                killer = p
+                break
+        if killer is not None:
+            k[killer.player_id] += 1
+        for pid in getattr(e, "assist_players", None) or ():
+            if pid in a and (killer is None or pid != killer.player_id) and team_of[pid] != victim.team:
+                a[pid] += 1
+    return {pid: (k[pid], d[pid], a[pid]) for pid in d}, "combat_log"
+
+
 def extract(m):
     """Per player metrics from a parsed match (gem ParsedMatch or any object with the same attributes).
     The same definitions as benchmarks.json (checked equal to OpenDota's on 54 pro games, see bench/README.md)."""
@@ -106,14 +183,15 @@ def extract(m):
         outc = str(getattr(r, "outcome", ""))
         if getattr(r, "player_id", None) is not None and ("picked" in outc or "bottled" in outc):
             runes[r.player_id] = runes.get(r.player_id, 0) + 1
+    kda, kda_from = kda_of(m)
     team_k = {}
     for p in m.players:
-        team_k[p.team] = team_k.get(p.team, 0) + (p.kills or 0)
+        team_k[p.team] = team_k.get(p.team, 0) + kda[p.player_id][0]
     out = []
     for p in m.players:
         lh, dn, nw, xp, ea = (list(getattr(p, a, None) or []) for a in
                               ("lh_t_min", "dn_t_min", "net_worth_t_min", "xp_t_min", "total_earned_gold_t_min"))
-        k, d, a = p.kills or 0, p.deaths or 0, p.assists or 0
+        k, d, a = kda[p.player_id]
         purchases = [(getattr(e, "game_time_s", None), _key(e)) for e in (getattr(p, "purchase_log", None) or [])]
         first = {}
         for t, key in purchases:
@@ -121,7 +199,7 @@ def extract(m):
                 first[key] = t
         c1, c2 = core_times(purchases)
         r = dict(pid=p.player_id, hero=p.hero_name, team=p.team, lane_role=getattr(p, "lane_role", 0), nw=p.net_worth or 0,
-                 k=k, d=d, a=a, dur_min=round(mins, 2),
+                 k=k, d=d, a=a, kda_from=kda_from, dur_min=round(mins, 2),
                  kills_per10=per10(k, mins), deaths_per10=per10(d, mins), assists_per10=per10(a, mins),
                  fight_participation_pct=round(100.0 * (k + a) / team_k[p.team], 1) if team_k.get(p.team) else None,
                  obs_per10=per10(p.obs_placed or 0, mins), sen_per10=per10(p.sen_placed or 0, mins),
@@ -401,6 +479,13 @@ def report(players, meta, brief=False):
                                                           meta.get("note") or "ratings from the command line"))
     L.append("value [real p25-p75 of the set band and position]; no flag = pass; low/high = outside the middle half, "
              "LOW/HIGH = outside p10-p90; * = position read from the replay")
+    src = players[0].get("kda_from") if players else None
+    if src not in (None, "scoreboard"):
+        L.append("K/D/A: the replay has no scoreboard; counted from %s" % {
+            "combat_log": "the combat log's hero deaths", "killed_by": "each hero's killers and kill log",
+            "deaths_t_min": "the death count per minute and kill logs",
+            "time_dead_estimate": "time spent dead (an estimate: one death per 40 s dead; kills and assists unknown)",
+            "none": "nothing (no deaths in the replay)"}.get(src, src))
     for team, side in ((2, "RADIANT"), (3, "DIRE")):
         ps = sorted([r for r in players if r["team"] == team], key=lambda r: r["pos"])
         idx = [BANDS.index(r["plays_like"]) for r in ps if r["plays_like"]]
