@@ -496,3 +496,30 @@ so watch core deaths in L5: knobs `kl_lane_dying_hp` (0.4) and `kl_lane_dying` (
    large careful share, says he is still standing off the wave.
 3. Viper's `try=` late count against L4's 10, and his early count (the contest lead trades late for early).
 4. Sven's `bias` (now within +-120).
+
+---
+
+# Addendum 5 (13 Dec, after L5)
+
+L5 (f0afde7): Viper 52 last hits at 10:00 (in band), Sven 30 (L4: 9), supports 6 / 3 / 1 (the yield fix held),
+Sniper 10 (L4: 45), Axe 27. Still 0 `KLE`, 0 `KLN`.
+
+| # | L5 finding | cause | change |
+|---|---|---|---|
+| 1 | Sniper: 33% of the lane walking home, 5 teleports | Under Viper's poison he is "hit by a hero" all the time, so no salve; out of regeneration he went home at about 30% health although nobody could kill him. | Home at 22% health (was 28%), or at 35% only when he has just had to run for his life and has nothing to heal with. A salve is ordered under 55% with none in the bag, at most every 80 s (was 150). Covered by a new arena test with damage over time (`test_harass_alone_does_not_send_a_laner_home`). |
+| 2 | "No creeps in sight" for 30 to 47% of lane time | Not known. Probably the walk back after a death or a heal trip is counted as lane time; possibly standing too far from a wave under a tower. | Not fixed. `ln=` now has a sixth number: the share of lane time spent more than 1500 from the lane front (on the way). L6 will say which it is. |
+| 3 | Axe took back 14 of 36 tries | A try was dropped whenever the prediction dipped under "go" for a frame (noise, an enemy hero stepping in and out of the contest range). | A try that is ordered stands unless the creep will die first or clearly survives (predicted health over 125% of the hit). |
+| 4 | Sven dead 10%; lane, 3 s retreat, lane (heroes_fix) | After running for his life he walked straight back in. | After such a run the bot is careful for 8 s, and goes home at 35% if it has nothing to heal with. I cannot say this cuts deaths: the arena kills its cores more often than the game does. |
+
+From heroes_fix: the takeover already levels and buys from `kuro/builds.lua`; where a hero and position has no
+ladder build it now falls back to `Heroes.NextSkill(ctx)` and `Heroes.Build(ctx)` once that branch is merged
+(guarded, so nothing breaks before it is).
+
+`test_kl_engine.py`: 103 passed at the head. Full suite not re-run.
+
+## For L6
+1. Sniper `t=` heal (was 33) and `tp`; his `lh`.
+2. `ln=` sixth number for Sven, Sniper and Axe: if most of the "no creeps" time is travel, the fix is dying and
+   walking less; if not, they are standing away from the wave and I need the replay position.
+3. Axe `try=` dropped (was 14).
+4. Sven's deaths and `t=` dead (was 10).

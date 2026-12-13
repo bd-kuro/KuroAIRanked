@@ -44,7 +44,20 @@ function M.Queue(ctx)
 	if m.shopQ ~= nil then return m.shopQ end
 	local q = {}
 	local b = Skills.Build(ctx)
-	local list = (b ~= nil and b.buy) or { "item_tango", "item_branches", "item_branches", "item_boots" }
+	local list = b ~= nil and b.buy or nil
+	if list == nil then
+		-- no ladder build for this hero and position: the hero layer's (heroes/generic.lua Build), else the bare minimum
+		local okH, H = pcall(require, GetScriptDirectory() .. "/kl/heroes/init")
+		if okH and type(H) == "table" and type(H.Build) == "function" then
+			local okB, hb = pcall(H.Build, ctx)
+			if okB and type(hb) == "table" and type(hb.build) == "table" then
+				list = {}
+				for _, n in ipairs(hb.start or {}) do list[#list + 1] = n end
+				for _, n in ipairs(hb.build) do list[#list + 1] = n end
+			end
+		end
+	end
+	list = list or { "item_tango", "item_branches", "item_branches", "item_boots" }
 	local owned = {}          -- finished items bought so far: usable once as a component of a later item
 	for _, item in ipairs(list) do
 		local ps = {}
@@ -212,8 +225,9 @@ function M.Think(ctx)
 		m.tpBuyAt = t
 		if buy(ctx, bot, "item_tpscroll") then return end
 	end
-	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.5 and bot:IsAlive() and not has(ctx, "item_flask") and not has(ctx, "item_tango")
-		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > U.knob("kl_flask_rebuy", 150)) then
+	-- (L5: a harassed laner ran out and walked home five times.) Under 55% with no salve: one comes, at most every 80 s
+	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.55 and bot:IsAlive() and not has(ctx, "item_flask")
+		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > U.knob("kl_flask_rebuy", 80)) then
 		m.flaskAt = t
 		if buy(ctx, bot, "item_flask") then return end
 	end
