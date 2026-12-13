@@ -131,7 +131,6 @@ end
 -- Lane: 550 range and more with the passive: free hits on melee heroes, Sniper stands at the back of the wave.
 function H.Lane(ctx, plan)
 	plan.harass = math.max(plan.harass or 0, 0.55)
-	plan.standOff = (plan.standOff or 0) + 40
 	return plan
 end
 return H
