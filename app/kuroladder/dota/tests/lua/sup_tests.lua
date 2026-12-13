@@ -33,7 +33,7 @@ function T.lane_leaves_last_hits_to_core()
 	local ctx = H.ctx({ pos = 5, loc = Vector(2800, -6300), allies = { carry } })
 	local plan = S.LanePlan(ctx, carry)
 	eq(plan.protect, 10, "protects its carry")
-	ok(plan.lastHit <= 0.1, "leaves the last hits: " .. plan.lastHit)
+	eq(plan.lastHit, 0, "leaves the last hits")
 	eq(plan.deny, 1, "denies")
 	ok(plan.standOff > 100, "stands behind the carry")
 end
@@ -428,6 +428,17 @@ function T.no_save_without_enemies()
 	local carry = H.ally({ pid = 10, pos = 1, loc = Vector(500, 0), hpPct = 0.2, hitAt = 899.5 })
 	local ctx = H.ctx({ pos = 5, allies = { carry }, items = { [0] = "item_glimmer_cape" } })
 	eq(S.Save(ctx), nil, "no enemy on it: no save")
+end
+
+function T.save_need_goes_and_comes_back()
+	-- the danger passes and comes back on the same ally: the reaction clock restarts (regression: nil saveSince)
+	local S = mods()
+	local ctx, carry = saveScene({ items = { [0] = "item_glimmer_cape" } })
+	S.Save(ctx)
+	carry.unit.hitAt = nil
+	eq(S.Save(ctx), nil, "nothing to save")
+	carry.unit.hitAt = H.time - 0.2
+	ok(S.Save(ctx) ~= nil, "saves again")
 end
 
 -- ================================================================================================ dust
@@ -864,9 +875,9 @@ function T.propose_save_first_and_task_persists()
 	local pull
 	for _, it in ipairs(out) do if it.label == "pull" then pull = it end end
 	ok(pull ~= nil, "the pull task")
-	eq(pull.kind, "custom")
+	eq(pull.kind, "pull")
 	eq(pull.src, "role")
-	ok(pull.mode == BOT_MODE_FARM)
+	eq(pull.modeKind, nil, "the core names the mode of a pull")
 	-- next tick: the same task, same data
 	H.time = H.time + 0.3
 	ctx.t = H.time

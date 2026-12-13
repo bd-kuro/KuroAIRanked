@@ -174,7 +174,7 @@ end
 function R.NewTask(ctx, out)
 	local t = ctx.t or DotaTime()
 	local m = S.mem(ctx)
-	local laning = t < U.knob("sup_lane_end", 600)
+	local laning = t < S.laneEnd(ctx)
 	if U.every(m, "dw", 0.5) then
 		local d = V.DewardPlan(ctx)
 		if d ~= nil then out[#out + 1] = S.intent(ctx, "deward", d.score, "deward " .. d.kind, V.DewardAct, { unit = d.unit, kind = d.kind }, 1.0) end
@@ -256,7 +256,8 @@ function R.FarmRoute(ctx) return S.FarmRoute(ctx) end
 function R.Weights(ctx)
 	local t = ctx.t or DotaTime()
 	local sac = S.C(ctx, "sacrifice")
-	return { lane = (t < 600) and 0.9 or 1, farm = 1 - 0.35 * sac, fight = 1, push = 0.9, defend = 1, rune = 1.25, gank = 1.2, roshan = 1 }
+	return { lane = (t < 600) and 0.9 or 1, farm = 1 - 0.35 * sac, fight = 1, push = 0.9, defend = 1, rune = 1.25, gank = 1.2, roshan = 1,
+		base = U.knob("sup_base_w", 0.85) }
 end
 
 -- the pos 4 starts fights when its hero has a way in (a stun or an initiation spell, or a Blink)

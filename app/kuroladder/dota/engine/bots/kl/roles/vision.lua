@@ -51,8 +51,8 @@ function V.Ours(ctx)
 	local t = GameTime()
 	if T.ours ~= nil and T.oursAt ~= nil and t - T.oursAt < 0.5 and t >= T.oursAt then return T.ours end
 	local out = {}
-	local ok, list = pcall(GetUnitList, UNIT_LIST_ALLIED_WARDS)
-	if ok and type(list) == "table" then
+	local list = S.list("UNIT_LIST_ALLIED_WARDS")
+	do
 		for _, u in pairs(list) do
 			if U.valid(u) then
 				local name = u:GetUnitName()
@@ -78,8 +78,8 @@ end
 -- enemy wards our team can see now
 function V.Theirs(ctx)
 	local out = {}
-	local ok, list = pcall(GetUnitList, UNIT_LIST_ENEMY_WARDS)
-	if ok and type(list) == "table" then
+	local list = S.list("UNIT_LIST_ENEMY_WARDS")
+	do
 		for _, u in pairs(list) do
 			if U.seen(u) then
 				local name = u:GetUnitName()
@@ -166,7 +166,7 @@ function V.Objective(ctx)
 		return plan.loc, w, plan.kind
 	end
 	-- Roshan coming back: vision on the pit before the window (8 to 11 minutes after the kill)
-	local okR, killed = pcall(GetRoshanKillTime)
+	local okR, killed = S.call("GetRoshanKillTime")
 	if okR and type(killed) == "number" and killed > 0 then
 		local since = t - killed
 		if since > U.knob("ward_rosh_from", 7.5 * 60) and since < 11 * 60 then return V.RoshPit(t), 0.8, "rosh window" end

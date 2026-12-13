@@ -77,6 +77,27 @@ do
 	if b then pcall(S.FromBench, b) end
 end
 
+-- API names read through pcall: identical in the game, and a strict test world that does not model one of them
+-- (or a future client that drops one) costs a missing answer, not an engine error
+local G = _G
+function S.const(name)
+	local ok, v = pcall(function() return G[name] end)
+	if ok then return v end
+	return nil
+end
+function S.call(name, ...)
+	local f = S.const(name)
+	if type(f) ~= "function" then return false, nil end
+	return pcall(f, ...)
+end
+function S.list(constName)
+	local k = S.const(constName)
+	if k == nil then return {} end
+	local ok, l = S.call("GetUnitList", k)
+	if ok and type(l) == "table" then return l end
+	return {}
+end
+
 -- stable N(0,1) / roll for this bot and key (perfect play: no noise, every roll that is not 0 passes)
 function S.noise(ctx, key, hold)
 	if ctx.P and ctx.P.perfect then return 0 end
@@ -130,13 +151,13 @@ end
 local MAIN = { 0, 1, 2, 3, 4, 5 }
 function S.item(ctx, name)
 	local bot = ctx.bot
-	local slot = bot:FindItemSlot(name)
-	if slot == nil or slot < 0 then return nil end
-	local main = false
-	for i = 1, #MAIN do if MAIN[i] == slot then main = true break end end
-	if not main and slot ~= 16 then return nil end
-	local it = bot:GetItemInSlot(slot)
-	return it
+	for i = 1, #MAIN do
+		local it = bot:GetItemInSlot(MAIN[i])
+		if it ~= nil and it:GetName() == name then return it end
+	end
+	local it = bot:GetItemInSlot(16)
+	if it ~= nil and it:GetName() == name then return it end
+	return nil
 end
 function S.charges(it)
 	if it == nil then return 0 end
@@ -248,7 +269,7 @@ function S.lanePath(lane)
 	if p ~= nil then return p end
 	p = {}
 	for i = 0, 40 do
-		local ok, v = pcall(GetLocationAlongLane, lane, i / 40)
+		local ok, v = S.call("GetLocationAlongLane", lane, i / 40)
 		if ok and v ~= nil then p[#p + 1] = { loc = v, a = i / 40 } end
 	end
 	LANES[lane] = p
@@ -279,7 +300,7 @@ function S.Camps(ctx)
 	local T = S.team(ctx)
 	if T.camps ~= nil and (#T.camps > 0 or not U.every(T, "camps", 10)) then return T.camps end
 	local out = {}
-	local ok, list = pcall(GetNeutralSpawners)
+	local ok, list = S.call("GetNeutralSpawners")
 	if ok and type(list) == "table" then
 		for i, c in pairs(list) do
 			if type(c) == "table" then
@@ -320,16 +341,15 @@ function S.PullCamp(ctx, lane, team)
 end
 -- our lane front: how far toward the enemy our creeps meet theirs (0 = our base, 1 = theirs)
 function S.front(ctx, lane)
-	local ok, a = pcall(GetLaneFrontAmount, ctx.team, lane or ctx.lane, false)
+	local ok, a = S.call("GetLaneFrontAmount", ctx.team, lane or ctx.lane, false)
 	if ok and type(a) == "number" then return a end
 	return 0.5
 end
 -- a camp seen empty right now (we have vision of the box and no neutral stands in it)
 function S.campEmpty(ctx, camp)
-	local okV, vis = pcall(IsLocationVisible, camp.loc)
+	local okV, vis = S.call("IsLocationVisible", camp.loc)
 	if not (okV and vis) then return nil end
-	local ok, list = pcall(GetUnitList, UNIT_LIST_NEUTRAL_CREEPS)
-	if not ok or type(list) ~= "table" then return nil end
+	local list = S.list("UNIT_LIST_NEUTRAL_CREEPS")
 	for _, u in pairs(list) do
 		if U.valid(u) and U.dist(u:GetLocation(), camp.loc) < U.knob("sup_camp_r", 450) then return false end
 	end
@@ -347,10 +367,10 @@ function S.LanePlan(ctx, core)
 	local why = "alone"
 	if near then
 		plan.protect = core.pid
-		plan.lastHit = U.knob("sup_lh_share", 0.08)        -- only creeps the core cannot reach in time
+		plan.lastHit = 0                                   -- the core's attack layer: 0 = leave them all to the core
 		why = "with core"
 		if S.roll(ctx, "steal", S.C(ctx, "lhSteal"), 8) then
-			plan.lastHit = 0.7
+			plan.lastHit = 1
 			why = "steals lh"
 			S.note(ctx, "steal", "takes last hits off its core", 20)
 		end
@@ -652,9 +672,9 @@ end
 function S.Save(ctx)
 	local a, v, why = S.SaveNeed(ctx)
 	local m = S.mem(ctx)
-	if a == nil then m.saveSince = nil return nil end
+	if a == nil then m.saveFor, m.saveSince = nil, nil return nil end
 	local t = GameTime()
-	if m.saveFor ~= a.pid then m.saveFor, m.saveSince = a.pid, t end
+	if m.saveFor ~= a.pid or m.saveSince == nil then m.saveFor, m.saveSince = a.pid, t end
 	-- reaction: the core's reaction time plus a support-specific lateness; and some saves are never seen at all
 	local late = (ctx.P and ctx.P.react or 0.25) + S.C(ctx, "saveLate") * (1 + 0.3 * S.noise(ctx, "saveLate", 6))
 	if ctx.P and ctx.P.perfect then late = 0 end
@@ -718,7 +738,7 @@ function S.Dust(ctx)
 	local t = GameTime()
 	for _, v in ipairs(S.enemies(ctx)) do
 		if v.alive and not v.live and v.loc and v.lostAt and t - v.lostAt < 1.5 and U.dist(v.loc, ctx.me.loc) < 900 then
-			local okV, vis = pcall(IsLocationVisible, v.loc)
+			local okV, vis = S.call("IsLocationVisible", v.loc)
 			if okV and vis then return { ability = "item_dust", on = "self", why = "dust " .. tostring(v.pid), prio = 0.9 } end
 		end
 	end
@@ -771,7 +791,7 @@ function S.Shopping(ctx)
 	end
 	if S.Count(ctx, "item_tpscroll") < 1 and t > 60 then want("item_tpscroll", 1, "tp", 0.9) end
 	-- observers: the pos 5 takes them all early, the pos 4 shares from the mid game
-	local okS, stock = pcall(GetItemStockCount, "item_ward_observer")
+	local okS, stock = S.call("GetItemStockCount", "item_ward_observer")
 	stock = (okS and type(stock) == "number") and stock or 0
 	local share = (ctx.pos == 5) and 1 or ((t > U.knob("sup_obs4_from", 600)) and 0.5 or 0)
 	if stock > 0 and share > 0 and S.roll(ctx, "wardBuy", S.C(ctx, "wardBuy"), 60) then
@@ -813,7 +833,7 @@ function S.FarmRoute(ctx)
 		return true
 	end
 	for _, lane in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
-		local ok, loc = pcall(GetLaneFrontLocation, ctx.team, lane, 0)
+		local ok, loc = S.call("GetLaneFrontLocation", ctx.team, lane, 0)
 		if ok and loc ~= nil and freeOf(loc) and S.danger(ctx, loc, 1200) * S.C(ctx, "missingCare") < 0.6 then
 			out[#out + 1] = { kind = "wave", loc = loc, lane = lane, value = 1 / (1 + U.dist(loc, ctx.me.loc) / 3000) }
 		end
@@ -849,8 +869,8 @@ function S.Landmarks(ctx)
 	local T = S.team(ctx)
 	if T.marks ~= nil and (T.marks.n > 0 or not U.every(T, "marks", 20)) then return T.marks end
 	local marks = { shrine = {}, lotus = {}, n = 0 }
-	local ok, list = pcall(GetUnitList, UNIT_LIST_ALL)
-	if ok and type(list) == "table" then
+	local list = S.list("UNIT_LIST_ALL")
+	do
 		for _, u in pairs(list) do
 			if u ~= nil and not u:IsNull() then
 				local okN, name = pcall(u.GetUnitName, u)
@@ -944,22 +964,32 @@ function S.TaskIntent(ctx, k)
 	local fn = k.act
 	local it = S.intent(ctx, k.label, k.score, k.why, function(c, intent)
 		local r = fn(c, intent)
-		if not r then intent.data.done = true end
+		if not r then
+			intent.data.done = true
+			intent.till = GameTime()          -- decide again next frame (the brain re-decides once `till` has passed)
+		end
 		return r
 	end, k.data, 0.6)
 	return it
 end
 
--- the Valve mode an intent reports (so old-base team-mates read it right)
-function S.mode(name)
-	local M = { ward = BOT_MODE_WARD, pull = BOT_MODE_FARM, stack = BOT_MODE_FARM, block = BOT_MODE_FARM, save = BOT_MODE_DEFEND_ALLY,
-		deward = BOT_MODE_WARD, shrine = BOT_MODE_RUNE, lotus = BOT_MODE_RUNE, gank = BOT_MODE_ROAM, smoke = BOT_MODE_ROAM, dust = BOT_MODE_ATTACK }
-	return M[name]
-end
--- a custom intent with the support's trace label
+-- Intent kinds the core knows (they get its mode name, situation and the role's weight); the rest are "custom"
+-- with the mode name they report (INTERFACES rev 2, item 7).
+local KINDS = { ward = true, deward = true, pull = true, stack = true, gank = true }
+local MODEKIND = { save = "attack", dust = "attack", smoke = "roam", block = "farm", shrine = "rune", lotus = "rune" }
 function S.intent(ctx, label, score, why, act, data, ttl)
-	return { kind = "custom", score = score, why = "p" .. tostring(ctx.pos) .. " " .. why, src = "role", ttl = ttl or 1.0,
-		mode = S.mode(label), act = act, data = data or {}, label = label }
+	local kind = KINDS[label] and label or "custom"
+	return { kind = kind, score = score, why = "p" .. tostring(ctx.pos) .. " " .. why, src = "role", ttl = ttl or 1.0,
+		modeKind = (kind == "custom") and (MODEKIND[label] or "roam") or nil, act = act, data = data or {}, label = label }
+end
+-- when the supports' lane phase ends (the core's rule: kuro/skill LaneEnd, else 8:00 for a support)
+function S.laneEnd(ctx)
+	local K = U.skill and U.skill()
+	if K and K.LaneEnd then
+		local ok, v = pcall(K.LaneEnd, ctx.bot)
+		if ok and type(v) == "number" then return v end
+	end
+	return U.knob("sup_lane_end", 480)
 end
 -- an order the support layer casts as a custom intent (saves, dust, smoke)
 function S.CastAct(ctx, intent)

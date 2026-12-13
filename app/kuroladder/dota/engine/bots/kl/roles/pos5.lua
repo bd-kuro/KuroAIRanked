@@ -33,7 +33,7 @@ end
 function R.NewTask(ctx, out)
 	local t = ctx.t or DotaTime()
 	local m = S.mem(ctx)
-	local laning = t < U.knob("sup_lane_end", 600)
+	local laning = t < S.laneEnd(ctx)
 	-- a ward we can see: kill it
 	if U.every(m, "dw", 0.5) then
 		local d = V.DewardPlan(ctx)
@@ -149,7 +149,8 @@ function R.FarmRoute(ctx) return S.FarmRoute(ctx) end
 function R.Weights(ctx)
 	local t = ctx.t or DotaTime()
 	local sac = S.C(ctx, "sacrifice")
-	return { lane = 1, farm = 1 - 0.5 * sac, fight = 1, push = 0.85, defend = 1.1, rune = (t < 60) and 1.2 or 0.8, gank = 0.7, roshan = 1 }
+	return { lane = 1, farm = 1 - 0.5 * sac, fight = 1, push = 0.85, defend = 1.1, rune = (t < 60) and 1.2 or 0.8, gank = 0.7, roshan = 1,
+		base = U.knob("sup_base_w", 0.85) }
 end
 
 function R.Stance(ctx, F) return S.Stance(ctx, F, false) end
