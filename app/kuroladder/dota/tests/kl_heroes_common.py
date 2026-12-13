@@ -65,3 +65,27 @@ def table(o):
 @pytest.fixture(params=RUNTIMES)
 def hx(request):
     return Harness(request.param)
+
+
+def rated_count(hx, hero, scene, sit, s, check, n=40, level=10, pos=2):
+    """How many of `n` bots (different seeds) at rating `s` give an order that passes `check` (a Lua expression on
+    `o`) in the same scene. `scene` is Lua that makes the other units and returns the ctx options table (opts.foes,
+    opts.allies ...; s and perfect are filled in)."""
+    src = """
+local n = 0
+for i = 1, %(n)d do
+  H.reset()
+  local V = H.V
+  local RAD, DIRE = 2, 3
+  local bot = H.hero("%(hero)s", { team = RAD, loc = V(0, 0), level = %(level)d })
+  bot.klRng = { s = 1000 + i * 7919 }
+  local opts = (function(bot) %(scene)s end)(bot)
+  opts.s, opts.perfect, opts.pos = %(s)s, %(perfect)s, opts.pos or %(pos)d
+  local ctx = H.ctx(bot, opts)
+  local o = H.think(ctx, "%(sit)s")
+  if o ~= nil and (%(check)s) then n = n + 1 end
+end
+return n
+""" % {"n": n, "hero": hero, "level": level, "scene": scene, "s": repr(float(s)), "perfect": "true" if s >= 1 else "false",
+       "sit": sit, "check": check, "pos": pos}
+    return hx.lua_(src)
