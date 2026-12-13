@@ -396,7 +396,17 @@ M.OuterTower, M.RaxOpen = outerTower, raxOpen
 -- Our lane creeps at the building of theirs this lane's entry would hit (its T3, else a barracks, else a base tower
 -- or the Ancient): without them a tower takes little damage (backdoor protection) and an entry takes nothing (O1:
 -- 2132 damage to a T3 with no wave, nothing fell).
+-- Both of their base towers are down: the Ancient is open (Q6, 2700: 20 minutes from the T4s to the Ancient).
+local function t4sDown()
+	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+		if id ~= nil and standing(GetTower(GetOpposingTeam(), id)) then return false end
+	end
+	return true
+end
+M.T4sDown = t4sDown
+local creepSeen = {}
 local function creepsAtTarget(team, lane)
+	if knob("end_open", 1) == 1 and t4sDown() then return true end           -- the Ancient is open: heroes take it
 	local tw, rx = laneTables()
 	local other = (team == TEAM_RADIANT) and TEAM_DIRE or TEAM_RADIANT
 	local target = GetTower(other, (tw[lane] or {})[3])
@@ -415,7 +425,21 @@ local function creepsAtTarget(team, lane)
 	end
 	if target == nil then target = GetAncient(other) end
 	if not standing(target) then return true end
-	return M.CreepsNear(target)
+	-- a wave there in the last hg_creep_mem seconds counts (P2, 4600: waves come and die every 30 s, and the answer
+	-- flipped every few seconds, which broke entries and sieges that were under way)
+	local key, t = team * 10 + lane, DotaTime()
+	if M.CreepsNear(target) then creepSeen[key] = t return true end
+	return creepSeen[key] ~= nil and t - creepSeen[key] <= knob("hg_creep_mem", 25) and t >= creepSeen[key]
+end
+-- Any barracks of theirs still standing
+local function anyRaxStanding()
+	local _, rx = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		for _, id in pairs(rx[l] or {}) do
+			if standing(GetBarracks(GetOpposingTeam(), id)) then return true end
+		end
+	end
+	return false
 end
 -- Our creeps at this building (within hg_creep_range)
 function M.CreepsNear(u)
@@ -482,10 +506,15 @@ function M.MayGoUp(bot, lane, s)
 		end
 		local tried = t - st.since
 		local limit = knob("hg_try_lo", 25) + (knob("hg_try_hi", 20) - knob("hg_try_lo", 25)) * (s or 0.5)
-		local behind = aliveCount(team) < aliveCount(GetOpposingTeam())
+		-- (W1, Will's 935 game on 2.8: his team took a barracks at 41 and 44 min, stayed on their high ground while the
+		-- defenders came back to five, and lost three or four heroes each time; then lost its own base. Level on
+		-- heroes is no longer enough to stay: out, unless a building is nearly dead or the Aegis is held.)
+		local diff = aliveCount(team) - aliveCount(GetOpposingTeam())
+		local behind = diff < 0 or (diff <= 0 and knob("hg_out_level", 1) == 1 and not M.TeamHasAegis(bot) and not (knob("end_open", 1) == 1 and t4sDown()))
 		-- (an entry with the Aegis is not timed: it lasts until the Aegis is used or something falls; N1 37:34 walked out
 		-- after 3 s with it)
-		local aegisIn = knob("hg_aegis_stay", 1) == 1 and M.TeamHasAegis(bot)
+		-- (the Ancient does not fall in 20 s: with their T4s down only being outnumbered sends the team out)
+		local aegisIn = (knob("hg_aegis_stay", 1) == 1 and M.TeamHasAegis(bot)) or (knob("end_open", 1) == 1 and t4sDown())
 		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow) and not aegisIn)) and not finishing(bot) then
 			upLatch[team], st.since = nil, nil
 			st.outUntil = t + (anyRaxOpen() and knob("hg_reentry", 90) or knob("hg_out", 60))
@@ -511,7 +540,7 @@ function M.MayGoUp(bot, lane, s)
 			else why = "no wave" end
 		elseif latched and lead >= need and edge > knob("hg_leave_before", 4) then ok, why = true, "still up"
 		elseif latched and lead >= 0 and edge > -knob("hg_finish_time", 8) and finishing(bot) then ok, why = true, "finishing"
-		elseif open and lead >= 0 and M.Ahead(bot) then ok, why = true, "ahead, barracks down"
+		elseif open and lead >= knob("hg_open_lead", 1) and M.Ahead(bot) then ok, why = true, "ahead, barracks down"
 		elseif lead >= need then why = "lead too short"
 		elseif not open and t / 60 >= knob("hg_first", 24) and GetLaneFrontAmount(team, lane, false) >= knob("hg_wave", 0.6) then
 			-- Fewer than two up. One up: real teams go when they are also ahead on the scoreboard (and it works about half
@@ -527,14 +556,21 @@ function M.MayGoUp(bot, lane, s)
 		end
 	end
 	-- no entry without our creeps at the building (not for one already up and finishing it)
-	if ok and why ~= "still up" and why ~= "finishing" and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
+	-- (only to start an entry: one under way is ended by the 20-second rule, not by a wave that died)
+	-- (not when two or more heroes up, the Aegis counting as one: a team that strong dives without a wave. S6, script
+	-- 2.7: Dire were up 2-5 heroes for long spells of 36-55 min, twice with the Aegis; every entry was refused "no
+	-- creeps at it" because the defenders cleared each wave before it reached the tower, and the game ran 59 minutes.
+	-- The Aegis alone with even numbers still waits for a wave: O1 on 1.7, such entries took nothing.)
+	local up = aliveCount(team) - aliveCount(GetOpposingTeam()) + (M.TeamHasAegis(bot) and 1 or 0)
+	local strong = up >= knob("hg_creeps_skip_up", 2)
+	if ok and not latched and why ~= "still up" and why ~= "finishing" and not strong and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
 	and not creepsAtTarget(team, lane) then ok, why = false, "no creeps at it" end
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
 	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
 		upLatch[team] = lane
 	elseif not ok and latched then upLatch[team], st.since = nil, nil end
 	-- the entry's clock starts when the first of the team is actually on their high ground
-	if upLatch[team] == lane and st.since == nil and (knob("hg_creeps", 1) ~= 1 or creepsAtTarget(team, lane)) then
+	if upLatch[team] == lane and st.since == nil and (knob("hg_creeps", 1) ~= 1 or strong or creepsAtTarget(team, lane)) then
 		for i = 1, 5 do
 			local m = GetTeamMember(i)
 			if m ~= nil and m:IsAlive() and M.OnTheirHighGround(m) then st.since, st.standing = t, standingNow break end
@@ -686,6 +722,12 @@ function M.GroupLane(bot)
 	local aegis = M.TeamHasAegis(bot) and knob("group_aegis", 1) == 1
 	if t < 60 * knob("group_from", 30) and not aegis and t < 60 * knob("group_ahead_from", 24) then return off() end
 	if aliveCount(team) < math.max(knob("group_min", 4), aliveCount(GetOpposingTeam())) then return off() end
+	-- their Ancient open (both base towers down): everyone on it, by mid, whoever is "ahead"
+	if knob("end_open", 1) == 1 and t4sDown() and standing(GetAncient(GetOpposingTeam())) then
+		if lastGroup[team] ~= LANE_MID then note(bot, "KLG group mid: the Ancient", M.PING.group, LANE_MID) end
+		lastGroup[team], groupLane[team] = LANE_MID, LANE_MID
+		return LANE_MID
+	end
 	if not (aegis or M.Ahead(bot)) then return off() end
 	local wayIn = aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down() and t >= 60 * knob("group_from", 30))
 	local early = not wayIn and knob("group_ahead", 1) == 1
@@ -697,8 +739,9 @@ function M.GroupLane(bot)
 	if lane == nil then return off() end
 	if early and GetLaneFrontAmount(team, lane, false) < knob("group_wave", 0.5) then return off() end   -- with our wave there
 	if outerTower(lane) == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
-		local okU, may = pcall(M.MayGoUp, bot, lane, sk)
-		if not (okU and may) then return off() end
+		local okU, may, why = pcall(M.MayGoUp, bot, lane, sk)
+		-- (the team gathers for the siege while its wave is on the way: "no creeps at it" does not call it off)
+		if not (okU and (may or why == "no creeps at it")) then return off() end
 	end
 	if lastGroup[team] ~= lane then note(bot, "KLG group " .. (LANE_NAME[lane] or "?"), M.PING.group, lane) end
 	lastGroup[team] = lane
@@ -729,7 +772,8 @@ function M.EndTarget(bot)
 	if t < 60 * knob("end_from", 30) then return nil end
 	local anc = GetAncient(GetOpposingTeam())
 	if not standing(anc) or GetUnitToUnitDistance(bot, anc) > knob("end_range", 3600) then return nil end
-	if missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
+	local open = knob("end_open", 1) == 1 and t4sDown() and aliveCount(bot:GetTeam()) >= aliveCount(GetOpposingTeam())
+	if not open and missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
 	if aliveCount(bot:GetTeam()) < 2 then return nil end
 	-- The game's own rules, which every player knows: the base towers can be hit once a tier-3 tower of theirs is
 	-- down, the Ancient once both base towers are. (M1 37:47: "end: ancient" with every T3 and T4 standing; the
@@ -748,7 +792,9 @@ function M.EndTarget(bot)
 	end
 	-- (O2: a T4 fell to heroes alone at 40:48 while the barracks stood until 43.) A base tower is the target only with
 	-- our creeps at it, or once the other one is down; otherwise the base script's order (barracks first) stands.
-	if best ~= nil and best ~= anc and knob("end_t4_creeps", 1) == 1 and t4up >= 2 and not M.CreepsNear(best) then best = nil end
+	-- (only while a barracks of theirs still stands: with all six down, megacreeps die at the T4s and the condition
+	-- held almost never; P2 took 18 minutes from the last T4 to the Ancient)
+	if best ~= nil and best ~= anc and knob("end_t4_creeps", 1) == 1 and t4up >= 2 and anyRaxStanding() and not M.CreepsNear(best) then best = nil end
 	if best == nil and (t4up == 0 or knob("end_rules", 1) ~= 1) and not anc:IsInvulnerable() then best = anc end
 	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
 		endNoted[bot:GetTeam()] = t
@@ -1137,7 +1183,7 @@ local function pushWanted(bot, s)
 	local least = knob("obj_team_numbers", 1)
 	if M.Behind(bot) then least = math.max(least, knob("obj_team_behind", 2)) end
 	if lead >= need and knob("obj_team", 1) == 1 and numbers >= least then return M.ObjLane(bot), "push" end
-	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and (t < knob("tempo_until", 30) or (t < knob("tempo_late_until", 50) and not t3Down())) and numbers >= 0
 	and aliveCount(bot:GetTeam()) >= 4 then
 		local m = math.floor(t)
 		if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.ObjLane(bot)) ~= nil then return M.ObjLane(bot), "tempo" end
@@ -1152,7 +1198,7 @@ local function threatened(bot)
 		DEF_IDS = {}
 		for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
 			local tw = laneTables()[l] or {}
-			for k = 1, 3 do if tw[k] ~= nil then DEF_IDS[#DEF_IDS + 1] = { l, tw[k] } end end
+			for k = 1, 3 do if tw[k] ~= nil then DEF_IDS[#DEF_IDS + 1] = { l, tw[k], k == 3 } end end
 		end
 	end
 	local team = bot:GetTeam()
@@ -1170,9 +1216,34 @@ local function threatened(bot)
 		end
 		if n > bestN then best, bestN, bestLane = u, n, lane end
 	end
-	for _, e in ipairs(DEF_IDS) do look(GetTower(team, e[2]), e[1]) end
-	look(GetAncient(team), LANE_MID)
-	if best == nil or bestN < knob("def_min", 2) or aliveCount(team) < bestN then return nil end
+	local inBase = {}
+	for _, e in ipairs(DEF_IDS) do
+		local u = GetTower(team, e[2])
+		look(u, e[1])
+		if e[3] and u ~= nil and best == u then inBase[u] = true end
+	end
+	local _, rx = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		for _, id in pairs(rx[l] or {}) do
+			local u = GetBarracks(team, id)
+			look(u, l)
+			if u ~= nil and best == u then inBase[u] = true end
+		end
+	end
+	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+		if id ~= nil then
+			local u = GetTower(team, id)
+			look(u, LANE_MID)
+			if u ~= nil and best == u then inBase[u] = true end
+		end
+	end
+	local anc = GetAncient(team)
+	look(anc, LANE_MID)
+	if anc ~= nil and best == anc then inBase[anc] = true end
+	if best == nil or bestN < knob("def_min", 2) then return nil end
+	-- (an outer tower is given up to more of them than there are of us; the base is not: W1, three alive walked out
+	-- of a base five of theirs were in, because "outnumbered" meant "no defence" and the next objective was a tower)
+	if aliveCount(team) < bestN and not (inBase[best] and knob("def_base_always", 1) == 1) then return nil end
 	return bestLane, best:GetLocation(), bestN
 end
 
@@ -1184,7 +1255,7 @@ end
 --   roshan             from the rank's Roshan minute, not behind on heroes, Roshan up, no Aegis
 --   farm               behind on the board with no numbers lead: farm our half, defend, wait for a pick
 --   tower <lane>       otherwise: the next building (M.PickLane)
-local objs = {}
+local objs, objThreat = {}, {}
 local OBJ_CODE = { tower = 11, highground = 12, roshan = 13, defend = 14, farm = 15 }
 function M.Objective(bot)
 	if knob("objective", 1) ~= 1 then return nil end
@@ -1196,11 +1267,23 @@ function M.Objective(bot)
 	s = (okS and type(s) == "number") and s or 0.5
 	local kind, lane, loc, why
 	local dl, dloc = threatened(bot)
+	-- a defence is called once they have stayed at the building obj_def_wait s (heroes walking past a tower are not
+	-- a siege: Q3, 1500, flipped defend / tower 48 times)
+	if dl ~= nil then
+		o = objs[team]
+		objThreat[team] = objThreat[team] or t
+		if t - objThreat[team] < knob("obj_def_wait", 4) and not (o ~= nil and o.kind == "defend") then dl = nil end
+	else
+		objThreat[team] = nil
+	end
+	o = objs[team]
 	local aegis = M.TeamHasAegis(bot)
 	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
 	local behind = M.Behind(bot)
 	if dl ~= nil and knob("defend", 1) == 1 then
 		kind, lane, loc, why = "defend", dl, dloc, "they are at our building"
+	elseif knob("end_open", 1) == 1 and t4sDown() and mine >= theirs - 1 and standing(GetAncient(GetOpposingTeam())) then
+		kind, lane, loc, why = "highground", LANE_MID, GetAncient(GetOpposingTeam()):GetLocation(), "the Ancient: both base towers are down"
 	elseif aegis or (anyRaxOpen() and not behind and mine >= theirs) then
 		local okP, pl = pcall(M.PickLane, bot, s)
 		lane = (okP and pl) or M.TeamLane(bot)
@@ -1210,6 +1293,8 @@ function M.Objective(bot)
 		kind, loc, why = "roshan", pitLoc(roshRec(bot)), "Roshan is up"
 	elseif behind and mine - theirs < 1 then
 		kind, why = "farm", "behind: farm and wait for a pick"
+	elseif mine < theirs and knob("hold_outnumbered", 1) == 1 then
+		kind, why = "farm", "outnumbered: wait for the others"
 	else
 		local okP, pl = pcall(M.PickLane, bot, s)
 		lane = (okP and pl) or M.TeamLane(bot)
@@ -1217,10 +1302,27 @@ function M.Objective(bot)
 		kind, loc, why = "tower", tw and tw:GetLocation() or (lane and GetLaneFrontLocation(team, lane, 0)), tw and "next tower" or "next building"
 	end
 	-- hysteresis: the old one is kept for a while, unless something that cannot wait came up
+	-- (a defence is kept obj_def_hold s after they leave, so the team does not turn round at every step back)
+	if o ~= nil and o.kind == "defend" and kind ~= "defend" and t - o.since < knob("obj_def_hold", 15) and not aegis then
+		o.at = t
+		return o
+	end
 	if o ~= nil and o.kind ~= kind and t - o.since < knob("obj_hold", 45) and kind ~= "defend" and not (kind == "highground" and aegis)
 	and not (o.kind == "roshan" and roshanDead()) and not (o.kind == "defend") then
 		o.at = t
 		return o
+	end
+	-- the lane is kept too: the nearest lane to the team's centre changes as the heroes move (P2: the objective's lane
+	-- went top / mid / bot every few seconds, and plans, ganks and wards followed it). A tower objective keeps its
+	-- lane while that lane's outer tower stands, a high-ground one while obj_lane_hold has not run out.
+	if o ~= nil and o.kind == kind and o.lane ~= nil and lane ~= nil and o.lane ~= lane and kind ~= "defend" then
+		-- (a tower objective whose lane has no outer tower left, "next building", is kept like a high-ground one: Q3)
+		local keep = (kind == "tower" and outerTower(o.lane) ~= nil) or ((kind == "highground" or (kind == "tower" and outerTower(lane) == nil)) and t - o.since < knob("obj_lane_hold", 90))
+		if keep then
+			lane = o.lane
+			local tw = outerTower(lane)
+			loc = (kind == "tower" and tw) and tw:GetLocation() or GetLaneFrontLocation(team, lane, 0)
+		end
 	end
 	local changed = o == nil or o.kind ~= kind or o.lane ~= lane
 	o = { kind = kind, lane = lane, loc = loc, why = why, at = t, since = (changed or o == nil) and t or o.since }
@@ -1272,7 +1374,9 @@ function M.PlanThink(bot)
 		if r.call == nil and r.latch == nil then planDrop(bot, "roshan over") end
 		return
 	end
-	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") then return end    -- kuro/gank.lua ends those
+	-- kuro/gank.lua ends those (but the Aegis does not wait for one: S2, 6200, a gank at 28:02 kept the team that had
+	-- just taken the Aegis from ever making its siege)
+	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") and not (M.TeamHasAegis(bot) and knob("plan_aegis_first", 1) == 1) then return end
 	-- defending: they are at one of our buildings; it comes before a push of our own (not before Roshan or a siege)
 	if knob("defend", 1) == 1 and t >= 60 * knob("def_from", 12) then
 		local dl, dloc, dn = threatened(bot)
@@ -1292,9 +1396,9 @@ function M.PlanThink(bot)
 	-- A siege is an event, not a state: it lasts plan_siege_time (with the Aegis, while the Aegis is held), and the
 	-- next one waits plan_siege_gap (150 s at the bottom to 105 at the top).
 	if glane ~= nil then
-		local aegis = M.TeamHasAegis(bot)
+		local aegis = M.TeamHasAegis(bot) or (knob("end_open", 1) == 1 and t4sDown())   -- (no spacing at the Ancient either)
 		if p ~= nil and p.goal == "siege" then
-			p.lane = glane
+			p.lane, p.badSince = glane, nil
 			return
 		end
 		local nextAt = planLook[team .. "siege"]
@@ -1304,11 +1408,21 @@ function M.PlanThink(bot)
 			planLook[team .. "siege"] = t + (secs or 0) + slope("plan_siege_gap", 150, 105, s)
 			return
 		end
-	elseif p ~= nil and p.goal == "siege" then planDrop(bot, "group over") p = nil end
+	elseif p ~= nil and p.goal == "siege" then
+		-- held a few seconds (longer for a weaker caller) before it is called off (P2: sieges lasted 3 s)
+		p.badSince = p.badSince or t
+		if t - p.badSince > knob("plan_hold", 3) + (1 - s) * knob("plan_react", 8) + knob("plan_siege_hold", 8) then planDrop(bot, "group over") p = nil
+		else return end
+	end
 	if p ~= nil and p.goal == "siege" then return end
 	local lane, kind = pushWanted(bot, s)
 	if p ~= nil then
 		if lane == p.lane and kind ~= nil then p.badSince = nil return end
+		-- follow-through: a tempo plan runs its time and a push plan at least plan_push_min s, while the team is not
+		-- outnumbered and its tower still stands (S2: tempo plans were dropped after 20 s, when the minute's roll
+		-- changed, and no T2 fell from 25 to 53)
+		if (p.goal == "tempo" or p.goal == "push") and p.lane ~= nil and outerTower(p.lane) ~= nil and knob("plan_follow", 1) == 1
+		and aliveCount(team) >= aliveCount(GetOpposingTeam()) and (p.goal == "tempo" or t - p.made < knob("plan_push_min", 45)) then return end
 		-- a plan is given the time to get there (the third-nearest's walk) before it can be dropped
 		if p.lane ~= nil and p.walkUntil == nil then p.walkUntil = p.made + teamTravel(bot, GetLaneFrontLocation(team, p.lane, 0)) end
 		if p.walkUntil ~= nil and t < p.walkUntil and knob("plan_walk_hold", 1) == 1 then return end
@@ -1337,7 +1451,7 @@ local function roshan(bot, d, s)
 	-- when a team of this rank starts thinking about him at all
 	-- (earliest real attempts: minute 31 at Herald to 26 at Immortal; 22 only in pro games)
 	local from = math.max(knob("roshan_from", 18), slope("roshan_start", 31, 26, s))
-	if t < 60 * from or roshanDead() or M.TeamHasAegis(bot) then return d end
+	if (t < 60 * from and not (r.human and r.call ~= nil)) or roshanDead() or M.TeamHasAegis(bot) then return d end
 	local want = math.max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78))
 	if r.call ~= nil then
 		-- called: everyone healthy goes, whatever they see from where they stand
@@ -1370,7 +1484,13 @@ local function roshan(bot, d, s)
 	end
 	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
 	if r.never == nil then
-		r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s)
+		-- (not on a team with a human on it: Will's 935 game, his four bots never took him with a 54-38 lead)
+		local human = false
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and not m:IsBot() then human = true end
+		end
+		r.never = not (human and knob("rosh_never_human", 0) ~= 1) and RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s)
 		if r.never then note(bot, "KLR never: this team will not take him (rolled at skill " .. math.floor(100 * s + 0.5) / 100 .. ")", nil, nil) end
 	end
 	if r.never then return wait("never (team roll)") end
@@ -1456,7 +1576,7 @@ local function objective(kind, bot, d, s)
 	-- Share of minutes tempo_lo 0 .. tempo_hi 0.3 by skill; real Immortal teams are four together 16% of 20-30.
 	local tempo = false
 	if lead < need then
-		if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+		if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and (t < knob("tempo_until", 30) or (t < knob("tempo_late_until", 50) and not t3Down())) and numbers >= 0
 		and aliveCount(bot:GetTeam()) >= 4 then
 			local m = math.floor(t)
 			if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.TeamLane(bot)) ~= nil then tempo = true end
@@ -1646,6 +1766,7 @@ local function track(bot)
 					local fw, n = bot.kuroFarmWhy or {}, math.max(1, bot.kuroFarmN or 0)
 					local pct = function(k) return math.floor(100 * (fw[k] or 0) / n + 0.5) end
 					return " wl" .. pct("wl") .. " wt" .. pct("wt") .. " wc" .. pct("wc") .. " e" .. (fw.e or 0) .. " c" .. (fw.c or 0)
+						.. " ga" .. (fw.ga or 0) .. " gw" .. (fw.gw or 0) .. " pa" .. (fw.pa or 0)
 						.. " f" .. math.floor(100 * (bot.kuroFarmN or 0) / math.max(1, bot.kuroFrames or 0) + 0.5)
 				end)(), true)
 			code(bot, M.PING["lh" .. ((bot.kuroWindow + 1) * 10)], bot:GetLastHits())
@@ -1665,6 +1786,131 @@ function M.Track(bot)
 	end
 end
 
+-- Orders from the person on the team (13 Dec 2026, Will: "the bots do not listen to pings or read text chat"; "I'd
+-- rather mess up my play with bots doing it and it be my fault than nothing ever happen"). Every bot on the team
+-- obeys, at every rank, with no roll: only a bot that is nearly dead does not.
+--   chat:  "rosh" / "roshan" / "rs"                    -> Roshan, now
+--          "push top|mid|bot", "go mid", "top" ...     -> all push that lane
+--          "back" / "b" / "def" / "defend" / "base"    -> stop pushing, come home
+--          "group" / "come" / "with me" / "follow"     -> push the lane the person is in
+--   ping:  on the Roshan pit -> Roshan; a caution (alt) ping, or any ping in our base -> back; anywhere else -> push
+--          the lane nearest the ping
+-- A new order replaces the last. One bot answers in team chat so the person sees it was heard.
+local orders, orderSeen, orderPoll = {}, {}, {}
+local function humanOf(team)
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and not m:IsNull() and not m:IsBot() then return m end
+	end
+	return nil
+end
+local function anyBot()
+	local first = nil
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and not m:IsNull() and m:IsBot() then
+			if m:IsAlive() then return m end
+			first = first or m
+		end
+	end
+	return first
+end
+local function dist2(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+local function laneNear(team, loc)
+	local best, bd = nil, nil
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local okA, r = pcall(GetAmountAlongLane, l, loc)
+		local d = (okA and type(r) == "table" and type(r.distance) == "number") and r.distance or nil
+		if d == nil then d = dist2(GetLaneFrontLocation(team, l, 0), loc) end
+		if bd == nil or d < bd then best, bd = l, d end
+	end
+	return best
+end
+function M.Order(kind, lane)
+	if knob("orders", 1) ~= 1 then return false end
+	local b = anyBot()
+	if b == nil then return false end
+	local team, t = b:GetTeam(), DotaTime()
+	local say = nil
+	if kind == "roshan" then
+		if roshanDead() then pcall(b.ActionImmediate_Chat, b, "rosh is dead", false) return false end
+		local r = roshRec(b)
+		r.never, r.restAt, r.human = false, nil, true
+		r.call = t + knob("order_rosh_time", 90)
+		local pl = planMake(b, "roshan", nil, knob("order_rosh_time", 90) + knob("rosh_max", 100) + 10, "the person called it")
+		for i = 1, 5 do
+			local m = GetTeamMember(i)
+			if m ~= nil and m:IsBot() then pl.members[m:GetPlayerID()] = { on = true, at = t } end
+		end
+		orders[team] = { kind = "roshan", at = t, till = r.call }
+		say = "ok, rosh"
+	elseif kind == "push" and lane ~= nil then
+		orders[team] = { kind = "push", lane = lane, at = t, till = t + knob("order_push_time", 75) }
+		say = "ok, " .. (LANE_NAME[lane] or "going")
+	elseif kind == "back" then
+		orders[team] = { kind = "back", at = t, till = t + knob("order_back_time", 25) }
+		say = "ok, back"
+	else
+		return false
+	end
+	note(b, "KLU order " .. kind .. (lane and (" " .. (LANE_NAME[lane] or "?")) or ""), nil, nil)
+	pcall(b.ActionImmediate_Chat, b, say, false)
+	return true
+end
+local ORDER_WORDS = {
+	rosh = { "roshan" }, roshan = { "roshan" }, rs = { "roshan" }, ["rosh now"] = { "roshan" }, ["do rosh"] = { "roshan" }, ["go rosh"] = { "roshan" },
+	back = { "back" }, b = { "back" }, def = { "back" }, defend = { "back" }, base = { "back" }, ["get back"] = { "back" }, ["fall back"] = { "back" },
+	retreat = { "back" }, ["go back"] = { "back" }, ["back up"] = { "back" }, ["stop"] = { "back" },
+	group = { "follow" }, come = { "follow" }, ["with me"] = { "follow" }, follow = { "follow" }, ["follow me"] = { "follow" }, ["group up"] = { "follow" },
+	["come here"] = { "follow" }, help = { "follow" },
+}
+-- What the person typed (from kuro/report.lua's chat callback, their own team's script only).
+function M.HumanChat(text)
+	if type(text) ~= "string" then return false end
+	local w = string.lower(text):gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%.!%?]+$", "")
+	local o = ORDER_WORDS[w]
+	if o ~= nil and o[1] == "follow" then
+		local b, h = anyBot(), nil
+		if b ~= nil then h = humanOf(b:GetTeam()) end
+		if b == nil or h == nil then return false end
+		return M.Order("push", laneNear(b:GetTeam(), h:GetLocation()))
+	end
+	if o ~= nil then return M.Order(o[1]) end
+	for word, lane in pairs({ top = LANE_TOP, mid = LANE_MID, bot = LANE_BOT, bottom = LANE_BOT, middle = LANE_MID }) do
+		if w == word or w == "push " .. word or w == "go " .. word or w == "all " .. word or w == "group " .. word or w == word .. " push" then
+			return M.Order("push", lane)
+		end
+	end
+	return false
+end
+-- The person's pings, looked at three times a second by whichever bot is thinking.
+local function orderPings(bot)
+	local team, t = bot:GetTeam(), DotaTime()
+	if orderPoll[team] ~= nil and t - orderPoll[team] < 0.3 and t >= orderPoll[team] then return end
+	orderPoll[team] = t
+	if knob("orders", 1) ~= 1 or knob("order_pings", 1) ~= 1 then return end
+	local h = humanOf(team)
+	if h == nil then return end
+	local okP, pg = pcall(h.GetMostRecentPing, h)
+	if not okP or type(pg) ~= "table" or pg.location == nil or type(pg.time) ~= "number" then return end
+	if orderSeen[team] == nil then orderSeen[team] = pg.time return end      -- (whatever was pinged before we looked)
+	if pg.time <= orderSeen[team] then return end
+	orderSeen[team] = pg.time
+	local loc = pg.location
+	local anc = GetAncient(team)
+	if dist2(loc, pitLoc(nil)) < knob("order_pit", 1500) then M.Order("roshan")
+	elseif pg.normal_ping == false or (anc ~= nil and dist2(loc, anc:GetLocation()) < knob("order_base", 3500)) then M.Order("back")
+	else M.Order("push", laneNear(team, loc)) end
+end
+-- The order in force for this bot's team, or nil.
+function M.OrderOf(bot)
+	pcall(orderPings, bot)
+	local o = orders[bot:GetTeam()]
+	if o == nil then return nil end
+	if DotaTime() > o.till or DotaTime() < o.at then orders[bot:GetTeam()] = nil return nil end
+	return o
+end
+
 function M.Desire(kind, bot, d)
 	if knob("trace", 0) == 1 then
 		bot.kuroHooks = bot.kuroHooks or {}
@@ -1676,6 +1922,12 @@ function M.Desire(kind, bot, d)
 		-- An outright "get out now" (1.0 and up) is always obeyed.
 		local s0 = M.Skill(bot)
 		if s0 == nil then return d end
+		do
+			local okOr, od = pcall(M.OrderOf, bot)
+			local anc = GetAncient(bot:GetTeam())
+			if okOr and od ~= nil and od.kind == "back" and bot:IsAlive() and anc ~= nil and d < knob("order_want", 0.92)
+			and GetUnitToUnitDistance(bot, anc) > knob("order_back_dist", 4500) then return knob("order_want", 0.92) end
+		end
 		-- Off their high ground when the team has no right to be on it (the lead has run out, the defenders are about
 		-- to be back): a team that stays is the team that loses three heroes there. A bot in an "over" misread stays.
 		if d < 0.98 and knob("highground", 1) == 1 and knob("hg_leave", 1) == 1 and bot:IsAlive() and DotaTime() > 60 * knob("hg_from", 12) then
@@ -1709,6 +1961,17 @@ function M.Desire(kind, bot, d)
 	local s = M.Skill(bot)
 	if s == nil then return d end
 	if kind ~= "fight" and bot:IsAlive() then
+		local okOr, od = pcall(M.OrderOf, bot)
+		if okOr and od ~= nil and bot:GetHealth() > knob("order_hp", 0.3) * bot:GetMaxHealth() then
+			if od.kind == "push" then
+				if PUSH_LANE[kind] == od.lane then return math.max(d, knob("order_want", 0.92)) end
+				if d < 0.95 then return math.min(d, knob("order_other", 0.2)) end
+			elseif od.kind == "back" and kind ~= "ward" then
+				return math.min(d, knob("order_other", 0.2))
+			end
+		end
+	end
+	if kind ~= "fight" and bot:IsAlive() then
 		-- Roshan being killed comes before everything but a fight or a retreat: the close-out rule would otherwise pull
 		-- the team off him the moment a defender dies at the pit
 		local okR, rs = pcall(M.RoshanState, bot)
@@ -1737,6 +2000,12 @@ function M.Desire(kind, bot, d)
 			end
 			return math.min(d, knob("close_other", 0.15))       -- farm, camps, wards, roaming, Roshan, other lanes: not now, however much the base script wants them
 		end
+	end
+	-- outnumbered (after the laning stage): no pushing until the others are back. (W1: three alive against five chased
+	-- them out of the base twice and died; the Ancient fell with the team ahead 59-48.)
+	if PUSH_LANE[kind] and d > 0 and knob("hold_outnumbered", 1) == 1 and DotaTime() > 60 * knob("hold_from", 15)
+	and aliveCount(bot:GetTeam()) < aliveCount(GetOpposingTeam()) and not M.TeamHasAegis(bot) then
+		return math.min(d, knob("hold_cap", 0.15))
 	end
 	if PUSH_LANE[kind] and d > 0 then
 		local okH, hold = pcall(M.HoldOffHighGround, bot, PUSH_LANE[kind], s)

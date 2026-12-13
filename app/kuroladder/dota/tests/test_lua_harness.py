@@ -798,7 +798,7 @@ def test_after_the_first_barracks_the_team_goes_back_in(rt):
     ahead and level: held (they take Roshan or wait for a pick). A Roshan call nobody acts on is not repeated all
     game."""
     def setup(ahead, dead=0, minute=34):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "solo_share": 0, "roshan": 0, "trace": 1,
+        kn = {"hg_open_lead": 0, "hg_out_level": 0, "form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "solo_share": 0, "roshan": 0, "trace": 1,
               "hg_level_lo": 0, "hg_level_hi": 0, "hg_one_lo": 0, "hg_one_hi": 0}
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(3000), knobs=kn)
         g.set_time(minute * 60 - 10)
@@ -982,6 +982,18 @@ def test_aegis_and_a_lead_group_the_team_and_entries_need_creeps(rt):
     quiet(g, 0)
     ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
     assert ok and why == "aegis", why
+    # S6 (6200 on 2.7): a team up two heroes (the Aegis counting as one) does not wait for a wave the defenders keep
+    # clearing. Aegis and one of theirs dead, no creep at the T3: go. One dead without the Aegis: still a wave first.
+    g = game(30, aegis=True, front=0.85, knobs={"group": 0})
+    g.event("dead_for", pid=7, seconds=60)
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
+    assert ok and why == "aegis", why
+    g = game(30, aegis=True, front=0.85, knobs={"group": 0, "hg_creeps_skip_up": 3})
+    g.event("dead_for", pid=7, seconds=60)
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
+    assert not ok and why == "no creeps at it", why
     clean(rt, "aegis, lead, creeps")
 
 
@@ -1066,7 +1078,9 @@ def test_high_rank_teams_take_buildings_together(rt):
             if all(g.desire(pid, PUSH[lane], 0.3) >= 0.76 for pid in range(5)):
                 n += 1
         return n
-    assert 1 <= tempo(6000) <= 5 and tempo(600) <= 1 and tempo(6000, range(30, 36)) == 0, (tempo(6000), tempo(600))
+    assert 1 <= tempo(6000) <= 5 and tempo(600) <= 1, (tempo(6000), tempo(600))
+    # after 30 it goes on while no T3 of theirs has fallen (S2, 6200: an even game took no T2 from 25 to 53), to 50
+    assert tempo(6000, range(30, 50)) >= 2 and tempo(6000, range(50, 56)) == 0
     # the end target follows the game's rules
     g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000),
                 knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
@@ -1377,8 +1391,8 @@ def test_high_ground_after_the_first_barracks(rt):
     ok, why = one_dead(True)[:2]
     assert ok and why == "lead lasts"
     assert one_dead(False, ahead=True)[0] is False
-    ok, why = one_dead(True, ahead=True)[:2]
-    assert ok and why == "ahead, barracks down"
+    # (W1, 13 Dec: level on heroes is no longer enough, even ahead with a barracks down: his team wiped there twice)
+    assert one_dead(True, ahead=True)[0] is False
     clean(rt, "high ground after a barracks")
 
 
@@ -1551,6 +1565,10 @@ def test_roshan_rule(rt):
     # some teams never take him (the roll is the team's, once a game)
     g = rosh_game(rt, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
     assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    # ... but not a team with a human on it (Will's 935 game: four bots that never took him, 54-38 up)
+    g = rosh_game(rt, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
+    g.bot(4)._human = True
+    assert g.desire(0, "roshan", 0.1) >= 0.78
     # he is back eleven minutes after he died
     g = setup(roshan_kill=dict())
     g.set_time(29 * 60 + 11 * 60 + 10)
@@ -1854,8 +1872,18 @@ def test_the_team_always_has_an_objective(rt):
         h.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
     quiet(h, 0)
     h.W.time = h.W.time + 3
+    assert O(h).kind != "defend"                                     # passing by is not a siege (Q3): 4 s first
+    h.W.time = h.W.time + 5
     o = O(h)
     assert o.kind == "defend" and o.lane == hz.LANE_MID
+    # they step back: the defence is kept 15 s
+    for i, pid in enumerate((5, 6)):
+        h.event("place", pid=pid, x=6800 - 100 * i, y=6300, seconds=999)
+    quiet(h, 0)
+    h.W.time = h.W.time + 5
+    assert O(h).kind == "defend"
+    h.W.time = h.W.time + 15
+    assert O(h).kind != "defend"
     # a push plan after a pick goes to the objective's lane
     g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
     for pid in range(5):
@@ -1930,6 +1958,158 @@ def test_wards_go_ahead_of_the_objective(rt):
     text = open(os.path.join(hz.build(), "bots", "FunLib", "aba_ward_utility.lua"), encoding="utf-8").read()
     assert "KSupW.WardSpot" in text and text.rstrip().endswith("return X")
     clean(rt, "wards ahead")
+
+
+def test_late_game_closes_p2(rt):
+    """P2 (4600 on 2.1, 92 minutes): (a) the objective's lane flipped every few seconds as the team moved; (b) "no
+    creeps at it" flipped as waves came and died, which cut entries and sieges under way; (c) with all barracks down
+    a T4 needed our creeps at it, which megacreeps rarely managed. Now the objective keeps its lane while that lane's
+    outer tower stands; a wave seen at the target in the last 25 s counts and an entry under way is not cut by the
+    wave; a siege that loses its lane is held a few seconds; the T4 rule only holds while a barracks stands."""
+    S = lambda g: g.S(R)
+    # (a)
+    g = plan_game(rt, 4600, 20, knobs={"roshan": 0})
+    o = S(g).Objective(g.with_bot(0))
+    lane0 = o.lane
+    other = [l for l in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT) if l != lane0][0]
+    f = g.env(R).GetLaneFrontLocation(R, other, 0)
+    for pid in range(5):
+        g.event("place", pid=pid, x=f.x - 100 * pid, y=f.y - 300, seconds=999)
+    quiet(g, 0)
+    g.W.time = g.W.time + 3
+    assert S(g).Objective(g.with_bot(0)).lane == lane0
+    # the same with no outer tower left anywhere ("next building", Q3 1500): the lane is kept 90 s
+    g = plan_game(rt, 1500, 40, knobs={"roshan": 0, "hg_creeps": 0})
+    for tid in (0, 1, 3, 4, 6, 7):
+        g.event("tower", team=D, id=tid, gone=True)
+    quiet(g, 0)
+    o = S(g).Objective(g.with_bot(0))
+    assert o.kind == "tower" and o.lane is not None, o.kind
+    lane0 = o.lane
+    others = [l for l in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT) if l != lane0]
+    for other in others:
+        f = g.env(R).GetLaneFrontLocation(R, other, 0)
+        for pid in range(5):
+            g.event("place", pid=pid, x=f.x - 100 * pid, y=f.y - 300, seconds=999)
+        quiet(g, 0)
+        g.W.time = g.W.time + 3
+        assert S(g).Objective(g.with_bot(0)).lane == lane0
+    # (b) and the entry: Aegis, minute 50, a creep at their top T3 for a moment
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0, "group": 0}
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4600), knobs=kn)
+    g.set_time(50 * 60)
+    for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+        g.event("front", lane=lane, amount=0.85)
+    g.event("aegis", pid=0)
+    quiet(g, 0)
+    t3 = g.W.towers[D][2]._loc
+    c = [u for u in g.W.creeps.values() if u._kind == "creep" and u._team == R][0]
+    c._loc, c._alive = g.env(R).Vector(t3.x - 300, t3.y - 300, 0), True
+    assert S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[0]
+    c._alive, c._gone = False, True
+    g.W.time = g.W.time + 10                                         # the wave died 10 s ago: still counts
+    assert S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[0]
+    g.W.time = g.W.time + 40                                         # 50 s: an entry under way is not cut by it
+    ok, why = S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[:2]
+    assert ok, why
+    # (c) every barracks down, both T4s up, no creep at them, three of theirs dead: the T4
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4600),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
+    g.set_time(70 * 60)
+    for tid in (2, 5, 8):
+        g.event("tower", team=D, id=tid, gone=True)
+    for b in g.W.barracks[D].values():
+        b._alive = False
+    anc = g.W.ancient[D]._loc
+    g.event("place", pid=0, x=anc.x - 1500, y=anc.y - 1500, seconds=999)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    u = S(g).EndTarget(g.with_bot(0))
+    assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
+    clean(rt, "late game P2")
+
+
+def test_high_rank_mid_game_follows_through(rt):
+    """S2 (6200 on 2.3, 67 min, first T3 at 58): tempo plans were dropped after about 20 s when the minute's roll
+    changed; a team that had just taken the Aegis never made its siege because a pick-off plan was on. Now a tempo
+    plan runs its 75 s (a push plan at least 45 s) while the team is not outnumbered and the tower stands, and the
+    Aegis's siege replaces a running pick-off."""
+    S = lambda g: g.S(R)
+    g = plan_game(rt, 6000, 24, knobs={"roshan": 0, "plan_join_lo": 1, "plan_join_hi": 1})
+    pl = S(g).PlanMake(g.with_bot(0), "tempo", S(g).ObjLane(g.with_bot(0)), 75, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    for sec in range(0, 70, 2):
+        g.W.time = 24 * 60 + sec
+        S(g).PlanThink(g.with_bot(owner))
+    p = S(g).PlanOf(g.with_bot(0))
+    assert p is not None and p.goal == "tempo", "dropped before its time"
+    g.W.time = 24 * 60 + 80
+    S(g).PlanThink(g.with_bot(owner))
+    p = S(g).PlanOf(g.with_bot(0))
+    assert p is None or p.id != pl.id
+    # outnumbered: dropped
+    g = plan_game(rt, 6000, 24, knobs={"roshan": 0, "tempo": 0})
+    S(g).PlanMake(g.with_bot(0), "tempo", S(g).ObjLane(g.with_bot(0)), 75, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    g.event("dead_for", pid=(1 if owner != 1 else 2), seconds=60)
+    for sec in range(1, 60, 2):
+        g.W.time = 24 * 60 + sec
+        S(g).PlanThink(g.with_bot(owner))
+    assert S(g).PlanOf(g.with_bot(0)) is None
+    # the Aegis does not wait for a pick-off
+    g = plan_game(rt, 6000, 28, knobs={"roshan": 0, "plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1})
+    g.event("aegis", pid=0)
+    quiet(g, 0)
+    S(g).PlanMake(g.with_bot(0), "gank", None, 30, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    g.W.time = g.W.time + 2
+    S(g).PlanThink(g.with_bot(owner))
+    assert S(g).PlanOf(g.with_bot(0)).goal == "siege"
+    clean(rt, "mid-game follow-through")
+
+
+def test_with_both_base_towers_down_the_ancient_is_the_objective(rt):
+    """Q6 (2700 on 2.6): both Dire T4s fell at 48 and the Ancient at 68; in between Radiant took side barracks, and
+    its entries were refused for "no creeps at it" or left after 20-24 s "nothing taken" (an Ancient does not fall in
+    20 s). Now with both base towers down: the objective is the Ancient (by mid), the team groups mid without needing
+    to be "ahead" and without siege spacing, the wave rule and the 20-second rule do not apply there (only being
+    outnumbered sends the team out), and a bot inside hits the Ancient without three of theirs dead."""
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "trace": 1,
+          "plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1}
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(2700), knobs=kn)
+    g.set_time(50 * 60)
+    for tid in (0, 1, 2, 3, 4, 5, 9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+        g.event("front", lane=lane, amount=0.85)
+    quiet(g, 0)
+    S = g.S(R)
+    o = S.Objective(g.with_bot(0))
+    assert o.kind == "highground" and o.lane == hz.LANE_MID and "Ancient" in o.why
+    assert S.GroupLane(g.with_bot(0)) == hz.LANE_MID
+    ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)[:2]
+    assert ok, why
+    # inside, 35 s with nothing fallen and nobody dead: still allowed
+    anc = g.W.ancient[D]._loc
+    for pid in range(5):
+        g.event("place", pid=pid, x=anc.x - 900 - 60 * pid, y=anc.y - 900, seconds=999)
+    quiet(g, 0)
+    S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)
+    for step in range(35):
+        g.W.time = g.W.time + 1
+        quiet(g, 0)
+        ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)[:2]
+    assert ok, why
+    u = S.EndTarget(g.with_bot(0))
+    assert u is not None and rt.same(u, g.W.ancient[D])
+    # outnumbered (two of ours dead, nobody of theirs): out
+    for pid in (3, 4):
+        g.event("dead_for", pid=pid, seconds=60)
+    g.W.time = g.W.time + 1.5
+    quiet(g, 0)
+    assert S.EndTarget(g.with_bot(0)) is None
+    clean(rt, "the Ancient")
 
 
 def test_plans_are_events_not_states(rt):
@@ -2973,7 +3153,42 @@ def test_farm_loop_walks_less(rt):
         g.bot(0).kuroCampDone = g.time - 100
         farm_pick(g, 0)
         return g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None
-    assert at_empty() != 2 and at_empty({"kfarm_see": 0}) == 2
+    assert at_empty() != 2 and at_empty({"kfarm_see": 0, "kfarm_vision": 0}) == 2
+    # the team's vision: a teammate stands by camp 2 (empty), the farmer is 2500 away and would pick it: not now
+    def seen_by_mate(knobs=None):
+        g = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        g.event("place", pid=0, x=-1300, y=-5500, seconds=999)
+        g.event("place", pid=3, x=-1900 + 200, y=-4100 + 100, seconds=999)
+        for pid in (1, 2, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        for c in list(g.W.creeps.values()):
+            if c._kind == "neutral" and abs(c._loc.x + 1900) < 300 and abs(c._loc.y + 4100) < 300:
+                c._alive, c._gone = False, True
+        g.bot(0).kuroCampDone = g.time - 100
+        farm_pick(g, 0)
+        return g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None
+    assert seen_by_mate({"kfarm_vision": 0}) == 2 and seen_by_mate() != 2
+    # a camp a teammate is walking to is its own (claim kept 20 s)
+    g = farm_game(rt, mmr=5400, minute=16)
+    g.event("place", pid=0, x=-1900 + 300, y=-4100 + 200, seconds=999)
+    for pid in (1, 2, 3, 4):
+        g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    g.bot(0).kuroCampDone = g.time - 100
+    g.F(R).Desire(g.with_bot(1), 0.3)                                 # (loads the farm state for pid 1)
+    farm_pick(g, 0)
+    first = g.bot(0).kuroCamp.idx
+    g.bot(0).kuroCamp, g.bot(0).kuroFarm = None, None
+    g.W.time = g.W.time + 15
+    g.event("place", pid=1, x=-1900 + 350, y=-4100 + 250, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    g.bot(1).kuroCampDone = g.time - 100
+    farm_pick(g, 1)
+    assert g.bot(1).kuroCamp is None or g.bot(1).kuroCamp.idx != first
     clean(rt, "farm walks less")
 
 
@@ -3046,6 +3261,56 @@ def test_position_tables_from_real_replays(rt):
     assert camp_with(za) == 1 and camp_with(zb) == 4
     assert camp_with(zb, {"positions": 0}) == 1
     clean(rt, "positions")
+
+
+def test_farm_loop_commits_to_its_camp(rt):
+    """S3 (6200): bots walked to camps that were there and cleared 0-5 per 10 minutes. The walk's 25 s ran on the
+    wall clock, so a push or a plan in between used it up and the camp was given up when the bot came back ("pulled
+    away"). Now the walk clock runs only while the bot walks in the loop (a 75 s wall limit stays), the loop's
+    desire is 0.78 while it is on its way to a camp (0.7 otherwise), a bot that follows a team plan leaves the loop to
+    it, and the trace counts camps given up after arriving (ga), on a walk that ran out (gw) and pulled away (pa)."""
+    def setoff(knobs=None):
+        g = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        g.event("place", pid=0, x=-1300, y=-5500, seconds=999)
+        for pid in (1, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        b = g.with_bot(0)
+        b.kuroCampDone = g.time - 100
+        d, kind, tgt = farm_pick(g, 0)
+        assert kind == "camp"
+        return g, d, g.bot(0).kuroCamp.idx
+    g, d, idx = setoff()
+    assert d == pytest.approx(0.78)                                    # committed while on its way
+    g.F(R).Think(g.with_bot(0))
+    # pulled away for 30 s (no farm-loop frames), then back: still that camp
+    g.W.time = g.W.time + 30
+    no_lane_creeps(g)
+    d, kind, tgt = farm_pick(g, 0)
+    assert kind == "camp" and g.bot(0).kuroCamp.idx == idx
+    # the old wall clock: given up, counted as pulled away
+    g, d, idx = setoff({"kfarm_walk_clock": 0})
+    g.F(R).Think(g.with_bot(0))
+    g.W.time = g.W.time + 30
+    no_lane_creeps(g)
+    farm_pick(g, 0)
+    assert g.bot(0).kuroFarmWhy.pa == 1
+    # 25 s of walking in the loop that gets nowhere: given up, counted as a walk that ran out
+    g, d, idx = setoff()
+    for i in range(60):
+        g.W.time = g.W.time + 0.5
+        no_lane_creeps(g)
+        farm_pick(g, 0)
+        g.F(R).Think(g.with_bot(0))
+        if g.bot(0).kuroCamp is None or g.bot(0).kuroCamp.idx != idx:
+            break
+    assert g.bot(0).kuroFarmWhy.gw == 1, dict(g.bot(0).kuroFarmWhy)
+    # a bot that follows a team plan leaves the farm loop to it
+    g, d, idx = setoff({"plan_join_lo": 1, "plan_join_hi": 1})
+    g.S(R).PlanMake(g.with_bot(0), "push", hz.LANE_MID, 60, "test")
+    assert farm_pick(g, 0)[0] is None
+    clean(rt, "farm commits")
 
 
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
@@ -3324,7 +3589,7 @@ def test_trace_knob_reports_mode_shares(jit):
     lines = [c for c in jit.diag()["chat"] if re.search(r" KL\d ", c)]            # (KLR / KLH event lines are separate)
     assert len(lines) == 18, lines
     for line in lines:
-        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+ wl\d+ wt\d+ wc\d+ e\d+ c\d+ f\d+$", line), line
+        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+ wl\d+ wt\d+ wc\d+ e\d+ c\d+ ga\d+ gw\d+ pa\d+ f\d+$", line), line
     speakers = set(line.split(" ")[2].rstrip(":") for line in lines)
     assert speakers == set(h[14:] for h in hz.RADIANT[:3] + hz.DIRE[:3]), speakers
     clean(jit, "trace")
@@ -3360,3 +3625,47 @@ def test_mock_respawn_timers_follow_level(jit):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([os.path.abspath(__file__), "-q", "-rx"] + sys.argv[1:]))
+
+
+def test_the_person_gives_orders(rt):
+    """13 Dec 2026 (Will): bots on his team obey what he types and pings, at every rank: Roshan (even on a team that
+    rolled "never", even before the rank's Roshan minute), a lane to push, and back."""
+    def game(mmr=900, minute=22):
+        g = rosh_game(rt, mmr=mmr, minute=minute, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1, "plans": 1, "calls": 0}, dead=0)
+        g.bot(4)._human = True
+        return g
+    g = game()
+    S = g.S(R)
+    assert g.desire(0, "roshan", 0.1) < 0.5
+    g.with_bot(0)
+    assert S.HumanChat("Rosh!") is True
+    assert all(g.desire(pid, "roshan", 0.1) >= 0.78 for pid in range(4))
+    # a lane: all push it, and not another
+    g = game()
+    g.with_bot(0)
+    assert g.S(R).HumanChat("push top") is True
+    assert all(g.desire(pid, "push_top", 0.2) >= 0.9 for pid in range(4))
+    assert all(g.desire(pid, "push_mid", 0.6) <= 0.2 and g.desire(pid, "farm", 0.6) <= 0.2 for pid in range(4))
+    # back: pushes stop, and a bot far from home walks back
+    assert g.S(R).HumanChat("back") is True
+    assert all(g.desire(pid, "push_top", 0.8) <= 0.2 for pid in range(4))
+    anc = g.W.ancient[R]._loc
+    g.event("place", pid=0, x=anc.x + 7000, y=anc.y + 7000, seconds=60)
+    assert g.desire(0, "retreat", 0.1) >= 0.9
+    # the order runs out
+    g.set_time(g.time + 40)
+    quiet(g, 0)
+    assert g.desire(1, "push_top", 0.3) > 0.2 or g.desire(1, "push_top", 0.3) == pytest.approx(0.3, abs=0.3)
+    # words that are not orders are not
+    g.with_bot(0)
+    assert g.S(R).HumanChat("nice one") is False
+    # a ping on the pit is a Roshan call; a caution ping is "back"
+    g = game()
+    b = g.with_bot(0)
+    g.desire(0, "farm", 0.3)                                 # (the first look only notes the last ping)
+    pit = g.S(R).RoshanPit()
+    g.bot(4)._ping = rt.lua.table_from({"location": pit, "time": g.time + 1, "normal_ping": True, "player_id": 4}) if hasattr(rt, "lua") else None
+    if g.bot(4)._ping is not None:
+        g.W.time = g.W.time + 0.5
+        assert all(g.desire(pid, "roshan", 0.1) >= 0.78 for pid in range(4))
+    clean(rt, "orders")

@@ -1,7 +1,7 @@
 -- KuroLadder report hook (test version 0.1). Prints status lines to the console only.
 -- Lines start with "[KUROLADDER]" so the app can find them in console.log.
 local R = {}
-local VERSION = "2.1"
+local VERSION = "2.9"
 local loaded = false
 local lastBeat = -1000
 local ended = false
@@ -50,14 +50,27 @@ end
 -- never concede, and a bot typing gg (they do, after a game) means nothing here.
 local GG_WORDS = { ["gg"] = true, ["ff"] = true, ["gg wp"] = true, ["ggwp"] = true, ["gg go next"] = true, ["/ff"] = true }
 local conceded = false
+local lastChat = nil
+local chatAt = nil
 
 local function onChat(c)
 	if conceded or type(c) ~= "table" then return end
 	local pid, text = c.player_id, c.string
 	if pid == nil or type(text) ~= "string" then return end
 	if safe(IsPlayerBot, pid) ~= false then return end
+	-- (one message can arrive through more than one installed callback)
+	local now = safe(GameTime) or 0
+	if lastChat ~= nil and lastChat[1] == pid and lastChat[2] == text and now - lastChat[3] < 1 then return end
+	lastChat = { pid, text, now }
 	local words = string.lower(text):gsub("^%s+", ""):gsub("%s+$", "")
-	if not GG_WORDS[words] then return end
+	if not GG_WORDS[words] then
+		-- anything else the person on this team types may be an order to the bots (kuro/skill.lua M.HumanChat)
+		if safe(GetTeamForPlayer, pid) == GetTeam() then
+			local okS, S = pcall(require, GetScriptDirectory() .. "/kuro/skill")
+			if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) end
+		end
+		return
+	end
 	conceded = true
 	local mine = safe(GetTeamForPlayer, pid) == GetTeam()
 	if mine then
@@ -86,6 +99,21 @@ function R.Think()
 			type(CreateHTTPRequest), type(CreateHTTPRequestScriptVM), type(CreateRemoteHTTPRequest)))
 	end
 	if ended then return end
+	-- The base script installs its own chat callbacks (hero selection; later one bot's "reply to the person"), and the
+	-- engine keeps one: ours was replaced, so gg and orders were never heard (T1, 13 Dec). On the person's team, once
+	-- the game is on, ours is put back every few seconds.
+	do
+		local t0 = safe(DotaTime) or -1
+		if t0 >= 0 and (chatAt == nil or t0 - chatAt >= 3 or t0 < chatAt) then
+			chatAt = t0
+			local human = false
+			for i = 1, 5 do
+				local m = safe(GetTeamMember, i)
+				if m ~= nil and safe(function() return m:IsBot() end) == false then human = true end
+			end
+			if human then safe(InstallChatCallback, onChat) end
+		end
+	end
 	local t = safe(DotaTime) or 0
 	local state = safe(GetGameState)
 	local anc = safe(GetAncient, GetTeam())
