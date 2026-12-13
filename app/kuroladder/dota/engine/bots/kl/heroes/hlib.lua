@@ -55,7 +55,13 @@ function L.Mem(ctx)
 end
 
 -- ------------------------------------------------------------------------------------------- units
-local function locOf(x) return Cast.LocOf(x) end
+-- a place from a record, a handle or a plain point
+local function locOf(x)
+	if x == nil then return nil end
+	if type(x) == "userdata" then return x end            -- a Vector in the game
+	if not U.isRec(x) and rawget(x, "x") ~= nil and rawget(x, "y") ~= nil then return x end
+	return Cast.LocOf(x)
+end
 L.Loc = locOf
 function L.Dist(ctx, x)
 	local p = locOf(x)
