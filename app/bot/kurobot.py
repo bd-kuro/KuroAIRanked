@@ -142,8 +142,8 @@ EXPAND_RETRY_S = 120
 # messier on top of their later drawn times). It saves at most SAVE_MAX_S, then not for SAVE_PAUSE_S, and not
 # while its bases are under attack. From the moment the builder is sent until the town hall is placed the
 # cost stays held for every base, so the worker does not arrive at the spot with nothing to place.
-SAVE_FOR_BASE = [(1500, 0.55), (2400, 0.7), (2900, 0.8), (3600, 0.92), (4600, 1.0)]
-SAVE_RELOOK_S = 20
+SAVE_FOR_BASE = [(1500, 0.85), (2400, 0.9), (2900, 0.95), (3600, 1.0), (4600, 1.0)]     # (was 0.55-1.0: a base due was often simply not thought of)
+SAVE_RELOOK_S = 8
 SAVE_MAX_S = 75
 SAVE_PAUSE_S = 45
 TOWNHALL_COST = {Race.Terran: 400, Race.Protoss: 400, Race.Zerg: 300}
@@ -776,13 +776,41 @@ def draw_upgrade_plan(mmr: float, u: float, rng=random) -> dict:
     return plan
 
 
+# The latest a third, fourth and fifth base is due, by level (game seconds). LEAGUE_BASES is measured on
+# 2017 ladder games: its Gold Terran takes a third at 7:19 in the median game and 9:03 in a slow one, and
+# one game in seven not before 10:00-13:00. People practising against these bots today open from current
+# guides (third base around 4:30 for Terran and Protoss, 2:30-3:00 for Zerg), and "the bots do not expand"
+# was the standing complaint. So the measured draw still decides who is early, but nobody is later than
+# this: a slow game at a level is tens of seconds behind a crisp one, not minutes. (E)
+BASE_LATEST = {
+    "TP": [(1350, (450, 690, 960)), (2000, (405, 630, 900)), (2520, (360, 570, 840)), (2920, (330, 525, 780)),
+           (3680, (300, 480, 720)), (4600, (285, 450, 660)), (5500, (270, 420, 600))],
+    "Z": [(1350, (300, 510, 750)), (2000, (285, 480, 720)), (2520, (255, 450, 660)), (2920, (225, 420, 600)),
+          (3680, (205, 400, 560)), (4600, (195, 380, 520)), (5500, (180, 360, 480))],
+}
+EXPAND_ARMY_CLEAR = 14       # no new base where it sees more than EXPAND_ARMY_VALUE of enemy army this close
+EXPAND_ARMY_VALUE = 200
+ARMY_BEFORE_BASE_S = 15      # short of army with idle production, units come before a due base for this long
+BASE_FLOAT = 800             # with this many minerals unspent it takes its next base whatever the clock says
+BASE_FLOAT_FROM_S = 240
+BASE_LEAD_S = 45             # it starts putting a base's money aside this long before the base is due
+ALLIN_HOLD_S = 120           # an all-in stays on two bases this long past the level's latest third, at most
+
+
+def base_latest(mmr: float, race: str) -> tuple:
+    """(third, fourth, fifth): the latest each is due at this level (BASE_LATEST, between its rows)."""
+    rows = BASE_LATEST["Z" if race == "Z" else "TP"]
+    return tuple(knob([(m, v[i]) for m, v in rows], mmr) for i in range(3))
+
+
 def draw_base_times(mmr: float, race: str, q: float, rng=random) -> tuple:
-    """(third, fourth, fifth) base start times this game (s), from LEAGUE_BASES at quantile q."""
+    """(third, fourth, fifth) base start times this game (s): LEAGUE_BASES at quantile q, never later
+    than the level's BASE_LATEST."""
     plan = LEAGUE_BASES[pick_league(mmr, rng)][race]
     out, prev = [], 0.0
-    for q4, late in zip(plan, LATE_BASE):
+    for q4, late, cap in zip(plan, LATE_BASE, base_latest(mmr, race)):
         t = quantile_time(q4, q) if rng.random() < q4[0] else rng.uniform(*late)
-        t = max(t, prev + 60)
+        t = min(max(t, prev + 60), cap)
         out.append(t)
         prev = t
     return tuple(out)
@@ -1263,7 +1291,7 @@ class KuroBot(BotAI):
             self.worker_mult = 1.07
         elif style == "allin":
             self.allin_bases = cfg["max_bases"]
-            cfg["max_bases"] = 2
+            cfg["max_bases"] = 2            # until its first attack is over or allin_over() says time is up
             cfg["max_workers"] = min(cfg["max_workers"], 40)
             cfg["attack_supply"] = max(16, int(cfg["attack_supply"] * 0.7))
             cfg["cheese_chance"] = min(0.5, cfg["cheese_chance"] * 1.5)
@@ -2784,9 +2812,19 @@ class KuroBot(BotAI):
     def townhall_type(self) -> T:
         return {Race.Terran: T.COMMANDCENTER, Race.Zerg: T.HATCHERY, Race.Protoss: T.NEXUS}[self.race]
 
+    def allin_transition(self, why: str):
+        self.cfg["max_bases"] = max(3, getattr(self, "allin_bases", 3))
+        self.cfg["max_workers"] = max(self.cfg["max_workers"], 50)
+        self.worker_mult = 1.0
+        self.log(f"{self.time_formatted} all-in over ({why}), playing a normal game from here")
+
     def max_bases_now(self) -> int:
         """Most live bases it takes: the level's (pass 4's +1 on a maxed bank put 4800 bots on 7-8 town
-        halls; real Master players have started 5.5-6 by 15:00)."""
+        halls; real Master players have started 5.5-6 by 15:00). An all-in holds on two bases only
+        until its attack is over, or ALLIN_HOLD_S past the level's latest third at the most."""
+        if (self.profile.get("style") == "allin" and self.cfg["max_bases"] <= 2 and not self.cheese
+                and self.time >= base_latest(self.cfg.get("mmr", 3000), self.race_letter())[0] + ALLIN_HOLD_S):
+            self.allin_transition("it has been on two bases long enough")
         return self.cfg["max_bases"]
 
     def hall_room(self) -> bool:
@@ -2827,15 +2865,19 @@ class KuroBot(BotAI):
         now = self.time
         if (self.cheese or self.townhalls.amount < 2 or not self.hall_room()
                 or self.already_pending(self.townhall_type) or getattr(self, "exp_order", None) is not None):
-            self.save_since = None
+            self.save_since = self.base_due_since = None
             return False
         if not self.want_next_base() or not self.expansion_candidates():
-            self.save_since = None
+            self.save_since = self.base_due_since = None
             return False
+        if getattr(self, "base_due_since", None) is None:
+            self.base_due_since = now
         if self.unit_value(self.threats_near_bases()) > 300:
             return False                    # defend first
-        if self.army_short() and self.idle_production():
-            return False                    # pass 4, 3000 PvAI: three idle gateways for 2 minutes while saving
+        if self.army_short() and self.idle_production() and now - self.base_due_since < ARMY_BEFORE_BASE_S:
+            # pass 4, 3000 PvAI: three idle gateways for 2 minutes while saving. (Only for so long: a 5600
+            # Protoss with the smaller army put its third off from 4:00 to 6:14 this way.)
+            return False
         if now < self.save_pause_until:
             return False
         if self.save_since is None:
@@ -2898,13 +2940,35 @@ class KuroBot(BotAI):
             self.exp_order = None
             self.log(f"{self.time_formatted} expansion at {spot.rounded} did not go down, trying elsewhere")
 
+    def note_lost_halls(self):
+        """A town hall that died before it was finished: its spot is left alone for EXPAND_RETRY_S, like
+        one where the building could not be placed."""
+        building = self.__dict__.setdefault("halls_building", {})
+        now = {th.tag: th for th in self.townhalls}
+        for tag, pos in list(building.items()):
+            if tag in now and not now[tag].is_ready:
+                continue
+            del building[tag]
+            if tag not in now:
+                spot = min(self.expansion_locations_list, key=lambda s: s.distance_to(pos))
+                self.__dict__.setdefault("exp_failed", {})[spot] = self.time
+                self.log(f"{self.time_formatted} lost a town hall under construction at {spot.rounded}, leaving that spot for now")
+        for tag, th in now.items():
+            if not th.is_ready and tag not in building:
+                building[tag] = th.position
+
     def expansion_candidates(self) -> list:
         """Free expansion spots: none of ours, no known enemy building near, minerals left, not failed lately."""
+        self.note_lost_halls()
         failed = getattr(self, "exp_failed", {})
+        army = self.enemy_units.filter(lambda u: u.type_id not in NON_ARMY) if self.enemy_units else None
         out = []
         for spot in self.expansion_locations_list:
             if any(th.distance_to(spot) < self.EXPANSION_GAP_THRESHOLD for th in self.townhalls):
                 continue
+            if army and self.unit_value(army.closer_than(EXPAND_ARMY_CLEAR, spot)) > EXPAND_ARMY_VALUE:
+                continue                # an enemy army is standing there (seen: three command centers in a
+                                        # row started under one and killed in seconds)
             if self.enemy_structures and self.enemy_structures.closer_than(EXPAND_ENEMY_CLEAR, spot):
                 continue
             if self.mineral_field.closer_than(10, spot).amount < 3:
@@ -2956,11 +3020,14 @@ class KuroBot(BotAI):
             return self.supply_used >= (16 if self.race == Race.Zerg else 19)
         if self.banked_big:
             return True                 # BANK_BIG x the trigger: put the money into a base
+        if self.time >= BASE_FLOAT_FROM_S and self.minerals + getattr(self, "held_minerals", 0) >= BASE_FLOAT:
+            return True                 # sitting on two town halls' worth of minerals: one goes into a base
+        # (a base's time is when its town hall should be going down: the money is put aside BASE_LEAD_S earlier)
         if b == 2:
-            return self.time >= self.third_time
+            return self.time >= self.third_time - BASE_LEAD_S
         # 4th and 5th: this game's drawn times, or earlier when its bases are saturated.
         third, fourth, fifth = self.base_plan()
-        due = fourth if b == 3 else fifth + 150 * (b - 4)
+        due = (fourth if b == 3 else fifth + 150 * (b - 4)) - BASE_LEAD_S
         # saturated: its mineral lines and gases all full (pass 4 counted gas workers as mineral workers and
         # took the fourth ~2 minutes early at 4800)
         full = self.mineral_slots() + 3 * self.gas_buildings.ready.amount
@@ -4331,12 +4398,10 @@ class KuroBot(BotAI):
                     self.attack_threshold = max(12, self.attack_threshold * 0.8)
                 else:
                     self.attack_threshold = min(150, self.attack_threshold + 10)
-                if self.profile["style"] == "allin" and self.waves_failed >= 2 and self.cfg["max_bases"] <= 2:
-                    # the all-in didn't kill: transition to a normal game, behind
-                    self.cfg["max_bases"] = getattr(self, "allin_bases", 3)
-                    self.cfg["max_workers"] = max(self.cfg["max_workers"], 50)
-                    self.worker_mult = 1.0
-                    self.log(f"{self.time_formatted} all-in failed twice, transitioning")
+                if self.profile["style"] == "allin" and self.cfg["max_bases"] <= 2:
+                    # the all-in didn't kill: transition to a normal game, behind (was: only after two
+                    # failed waves, which left all-in bots on two bases for most of every game)
+                    self.allin_transition("its attack did not end the game")
                 wave_tags = set()
                 wave = army.tags_in(set())
                 home = army

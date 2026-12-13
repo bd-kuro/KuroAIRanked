@@ -1,7 +1,7 @@
 {
- "version": "1.9.16",
- "notes": "SC2 bots: a real opening build order. Every Terran and Protoss bot, at every league, now opens the standard way: supply at 14, barracks or gateway at 16, gas, and the natural at 19 to 20 supply.\nMeasured in real bot games before and after, at Gold: supply depot 0:52 to 0:23, barracks 1:20 to 0:49, natural 2:20 to 1:35, bank at 2:00 down from 885 to under 200 minerals, workers at 3:00 up from 18 to 22. Bronze to Grandmaster now all take their natural between 1:31 and 1:45.\nWhat was wrong: the opening had no build order. It ran through the same league throttles as the rest of the game (attention lapses, skipped macro looks, a tiny supply buffer, a worker pace cap) and they stacked up.\nZerg openings were already on time and are unchanged. Cheese openers are unchanged.\nAlso fixed a crash when a Terran bot's last SCV was the one building.",
+ "version": "1.9.17",
+ "notes": "SC2 bots expand all game long now. Every league has a latest time for its third, fourth and fifth base, and a bot is never later than that unless it is being attacked.\nLatest third base for Terran and Protoss: Bronze 7:30, Silver 6:45, Gold 6:00, Platinum 5:25, Diamond 5:00, Master 4:45, Grandmaster 4:30. Zerg: 5:00 down to 3:00. Fourth bases follow about 3 minutes later.\nMeasured in real bot games before and after: Platinum thirds went from 5:24-8:18 (or never) to 4:13-5:22, Masters Terran 6:42 to 4:20, Silver Protoss 8:18 to 6:19.\nWhat was wrong: base times came from 2017 ladder games (Gold third at 7:19 on average, one game in seven after 10:00), bots below Diamond often forgot a base that was due, and all-in bots stayed on two bases until two attacks had failed.\nAll-in bots now take a third once their first attack is over, or 2 minutes after their league's latest third. A bot sitting on 800+ minerals takes a base. Bots no longer build a base under an enemy army.\nCheese openers (proxies, cannon rushes) are unchanged and still do not expand early.",
  "file": "update/KuroLadder_update.zip",
- "size": 800546,
- "sha256": "1c4cfb5e23c5a92c9cb89bde5dc0707048a2a9a86185e2e29f71d82657648c79"
+ "size": 802211,
+ "sha256": "b60379ca9de1d14c49e4888977af71003228cb1df77762b22324fc01fabd561e"
 }
