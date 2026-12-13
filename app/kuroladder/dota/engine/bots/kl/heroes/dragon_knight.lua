@@ -284,6 +284,7 @@ end
 
 -- A last hit out of reach: Breathe Fire takes it when the cone also takes another or catches their hero.
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	if not Cast.Ready(ctx, BREATHE) or ctx.me.manaPct < U.knob("dk_bf_lh_mana", 0.6) then return nil end
 	if not Cast.InRange(ctx, BREATHE, creep, 0) then return nil end
 	local p = H.BreathePlan(ctx, false)

@@ -277,6 +277,7 @@ function H.Farm(ctx, group)
 end
 
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	if not Cast.Ready(ctx, SCREAM) then return nil end
 	local p = H.ScreamPlan(ctx)
 	if U.dist(ctx.me.loc, creep:GetLocation()) > screamR(ctx) - 20 or screamDmg(ctx, creep) < hpAtHit then return nil end

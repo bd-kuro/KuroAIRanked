@@ -314,6 +314,7 @@ function H.Farm(ctx, group)
 end
 
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	if not Cast.Ready(ctx, STING) or ctx.me.manaPct < 0.4 then return nil end
 	local p = H.StingPlan(ctx)
 	if p == nil or p.kills < 1 or U.dist(p.loc, creep:GetLocation()) > stingR(ctx) then return nil end

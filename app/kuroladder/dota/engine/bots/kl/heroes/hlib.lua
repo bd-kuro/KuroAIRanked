@@ -510,6 +510,9 @@ function L.Gone(ctx, x)
 		if rawget(x, "enemy") == true and ctx.view ~= nil and x.pid ~= nil and ctx.view[x.pid] ~= nil then v = ctx.view[x.pid] end
 		return v.alive == false
 	end
+	if type(x) ~= "userdata" and type(x) ~= "table" then return true end
+	if type(x.IsNull) ~= "function" then return true end     -- not a unit handle at all (rev 4: never IsNull on one)
+	if U.seen(x) then return false end
 	local okN, null = pcall(x.IsNull, x)
 	if okN and null then return true end
 	local okS, seen = pcall(x.CanBeSeen, x)                 -- nothing else is asked of a handle out of sight

@@ -140,6 +140,7 @@ end
 
 -- a creep his hit cannot take in time: the Arc's last hit (it also bounces to the hero beside it)
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	if not Cast.Ready(ctx, ARC) or ctx.me.manaPct < 0.45 or not afford(ctx, ARC) then return nil end
 	if not Cast.InRange(ctx, ARC, creep, 0) then return nil end
 	if Cast.Damage(ctx, ARC, creep) >= (hpAtHit or creep:GetHealth()) and U.dist(ctx.me.loc, creep:GetLocation()) > ctx.me.range + 100 then

@@ -538,6 +538,7 @@ end
 -- A last hit the right-click will not get in time (out of reach, or the attack still cooling): Sleight takes it
 -- (with any other kill and the enemy hero in the circle).
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	local me = ctx.me
 	if not Cast.Ready(ctx, SOF) or not L.Knows(ctx, "soflh", 0.3) then return nil end
 	if me.manaPct < U.knob("ember_sof_lh_mana", 0.5) then return nil end
