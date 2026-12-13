@@ -18,6 +18,11 @@ local function load()
 	return Brain
 end
 M.VERSION = "kl-0.1"
+local Minion = nil
+local function minion()
+	if Minion == nil then Minion = require(GetScriptDirectory() .. "/kl/minion/init") end
+	return Minion
+end
 
 -- "kl" or "base" for this bot from the lineup (Customize.KuroEngine), else nil.
 local function listed(bot)
@@ -37,6 +42,19 @@ function M.Active(bot)
 	local a = bot.klActive
 	if a ~= nil then return a end
 	a = false
+	-- a hero-like unit of an engine bot (Spirit Bear, Tempest Double, Meepo clone): the minion layer plays it under
+	-- full takeover (kl/minion/sub.lua); never the full loop (no role, no shop, no skill points of its own)
+	local okS, kind, owner = pcall(function()
+		if U.knob("kl_takeover", 1) ~= 1 or U.knob("kl_minion", 1) ~= 1 then return nil end
+		return minion().SubOf(bot)
+	end)
+	if okS and kind ~= nil and owner ~= nil then
+		local on = M.Active(owner) == true
+		bot.klSub = on and kind or nil
+		if on then bot.klActive = true bot.klErrors = 0 return true end
+		if GameTime() > 5 then bot.klActive = false end
+		return false
+	end
 	local ok, err = pcall(function()
 		if not bot:IsHero() or bot:IsIllusion() then return end
 		local C = U.Customize
@@ -121,6 +139,7 @@ M.Fail = fail
 -- GetDesire of a wrapped mode file. kind: "laning" "attack" "retreat" "farm" "push_top" ... d0, t0: the file's own
 -- GetDesire and Think (either may be nil).
 function M.ModeDesire(kind, bot, d0, t0)
+	if bot.klSub ~= nil then return 0 end                -- a hero-like unit: only its Think (the minion layer) plays it
 	if not bot.klActive then
 		if d0 ~= nil then return d0() end
 		return 0
@@ -148,6 +167,7 @@ function M.ModeDesire(kind, bot, d0, t0)
 end
 
 function M.ModeThink(kind, bot, t0)
+	if bot.klSub ~= nil then return end
 	if not bot.klActive or U.mem(bot).failFrame == GameTime() or resting(bot) then
 		if t0 ~= nil then return t0() end
 		return
@@ -162,6 +182,7 @@ end
 -- From AbilityUsageThink, which Dota calls every frame whatever mode won: if the engine's mode did not get to
 -- think (a Valve mode without a script file took the frame), the engine acts from here.
 function M.AbilityThink(bot)
+	if bot.klSub ~= nil then return true end
 	if not bot.klActive or resting(bot) then return false end
 	local m = U.mem(bot)
 	local t = GameTime()
@@ -194,6 +215,15 @@ end
 function M.TakeoverThink(bot)
 	if not bot.klActive then return end
 	local O = own()
+	if bot.klSub ~= nil then
+		-- a hero-like unit (bear, double, clone): the minion layer, its fail-safe the native one
+		local okS, errS = xpcall(function() return minion().SubThink(bot) end, trace)
+		if not okS then
+			fail(bot, "sub", errS)
+			O.Safe.Think(bot)
+		end
+		return
+	end
 	if resting(bot) then O.Safe.Think(bot) return end
 	local ok, err = xpcall(function()
 		if not bot:IsAlive() then
@@ -216,21 +246,38 @@ function M.TakeoverThink(bot)
 		O.Safe.Think(bot)
 	end
 end
--- Illusions and summons of a takeover bot: hit what the hero is hitting, else stay with it.
+-- Illusions and summons of a takeover bot: the minion layer (kl/minion/init.lua; knob kl_minion 0 = off). If it
+-- raises, the unit hits what the hero is hitting, else stays with it (the v1 behaviour); the error is traced (KLE
+-- minion) and counted apart, so a unit's bug never rests the hero's own engine.
+local function minionBasic(bot, unit)
+	local t = GameTime()
+	if unit.klMinionAt ~= nil and t - unit.klMinionAt < 0.4 and t >= unit.klMinionAt then return end
+	unit.klMinionAt = t
+	local target = bot:GetAttackTarget()
+	if target ~= nil and not target:IsNull() and target:IsAlive() and target:CanBeSeen() then
+		unit:Action_AttackUnit(target, false)
+		return
+	end
+	local hl, ul = bot:GetLocation(), unit:GetLocation()
+	if hl ~= nil and ul ~= nil and U.dist(hl, ul) > 350 then unit:Action_MoveToLocation(hl) end
+end
 function M.MinionThink(bot, unit)
-	pcall(function()
-		if unit == nil or unit:IsNull() or not unit:IsAlive() then return end
-		local t = GameTime()
-		if unit.klMinionAt ~= nil and t - unit.klMinionAt < 0.4 and t >= unit.klMinionAt then return end
-		unit.klMinionAt = t
-		local target = bot:GetAttackTarget()
-		if target ~= nil and not target:IsNull() and target:IsAlive() and target:CanBeSeen() then
-			unit:Action_AttackUnit(target, false)
-			return
+	if unit == nil or unit:IsNull() or not unit:IsAlive() then return end
+	if U.knob("kl_minion", 1) == 1 and not resting(bot) then
+		local ok, err = xpcall(function() return minion().Think(bot, unit) end, trace)
+		if ok then return end
+		-- counted apart from the hero's own errors (a unit's bug never rests the hero's engine); traced like them
+		bot.klMinionErrors = (bot.klMinionErrors or 0) + 1
+		if bot.klMinionErrors <= 6 or bot.klMinionErrors % 100 == 0 then
+			local text = tostring(err)
+			local chain = {}
+			for file, line in text:gmatch("kl[/\\]([%w_/\\]+%.lua):(%d+)") do
+				if #chain < 4 then chain[#chain + 1] = file:gsub("[/\\]", "/") .. ":" .. line end
+			end
+			U.note(bot, "KLE minion " .. string.sub(text:match("^[^\n]*") or text, -60) .. " @ " .. table.concat(chain, " < "))
 		end
-		local hl, ul = bot:GetLocation(), unit:GetLocation()
-		if hl ~= nil and ul ~= nil and U.dist(hl, ul) > 350 then unit:Action_MoveToLocation(hl) end
-	end)
+	end
+	pcall(minionBasic, bot, unit)
 end
 -- Is the old base's purchase / level-up / courier / item code switched off for this bot?
 function M.OwnsAll(bot)

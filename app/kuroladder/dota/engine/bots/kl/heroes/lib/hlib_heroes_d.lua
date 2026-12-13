@@ -132,6 +132,8 @@ end
 --   o.lane ("follow" | "hit": stand behind the hero, or hit the wave too)
 -- A weak player does not micro: his units walk after him and hit whatever is close (an a-move on the hero's spot).
 function D.Basic(ctx, unit, o)
+	-- the engine's minion layer (kl/minion) plays the default for every unit; this baseline only runs without it
+	if D.layer then return nil end
 	o = o or {}
 	local here = uloc(unit)
 	if here == nil then return nil end
