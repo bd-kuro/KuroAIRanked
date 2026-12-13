@@ -288,9 +288,21 @@ function M.fight(ctx, intent)
 			local it = a.intent
 			if a.alive and it ~= nil and it.kind == "fight" and U.dist(a.loc, v.loc) < 700 then engaged = true end
 		end
-		if not engaged and #ctx.allies > 0 then
+		-- only with someone of ours close enough to open, only while they are not walking onto the bot, and not for long
+		local opener = false
+		for _, a in ipairs(ctx.allies) do
+			if a.alive and U.dist(a.loc, me.loc) < 1000 then opener = true end
+		end
+		local d0 = U.dist(me.loc, v.loc)
+		local m = ctx.mem
+		if not engaged and opener and d0 > (v.range or 150) + 300 then
+			if m.waitSince == nil or GameTime() - m.waitSince > 8 then m.waitSince = GameTime() end
+		else
+			m.waitSince = nil
+		end
+		if m.waitSince ~= nil and GameTime() - m.waitSince < U.knob("kl_wait_opener", 3) then
 			local hold = (v.range or 150) + (line == "back" and 550 or 350)
-			local d = U.dist(me.loc, v.loc)
+			local d = d0
 			if d < hold - 80 then return Move.To(ctx, U.away(me.loc, v.loc, hold - d)) end
 			if d > me.range + me.hull + 24 then
 				if d > hold + 150 then return Move.SafeTo(ctx, U.toward(me.loc, v.loc, d - hold)) end

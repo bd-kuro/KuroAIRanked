@@ -186,3 +186,112 @@ Sniper mid and a Sven safe lane on one side (both default to the engine), mixed 
   skill-shot or stateful heroes need hand-written `H.Think`; `generic` will play them poorly.
 - INTERFACES.md is at rev 2 with a dated changelog at the top (same file in the repo at
   `app/kuroladder/dota/engine/INTERFACES.md`).
+
+---
+
+# Addendum 1 (13 Dec, after the first real game E1)
+
+Branch `engine` now holds `roles_core`, `teambrain`, `roles_sup` and `heroes1` as well. Nothing below has been in
+a real game yet; E1 ran the older commit 3a6df25.
+
+## What E1 showed and what changed
+
+**1. The crash (`util.lua:35`, 11 errors, three bots sent to the old base).**
+- I could not reproduce it offline. The most likely path: a fight read is kept for 0.25 s and holds enemy records
+  that move on; a record whose place had become nil (a hero that respawned, or one never seen) reached a distance
+  helper from spell, item or combo code.
+- Fixes: a kept fight read is thrown away when its focus is no longer live; `U.dist`, `U.dist2`, `U.toward` and
+  `U.dir` treat a missing place as "very far" instead of raising. The first time each call site passes a nil, the
+  bot writes `KLN nil place at <file>:<line>` to chat. **If E2 shows any `KLN` line, send it to me: that is the
+  real culprit's address.**
+- `KLE` lines now carry the chain of engine files and lines the error came through.
+
+**2. The fail-safe.** Five errors inside one minute now rest the engine for that bot for 60 seconds (old base
+meanwhile); then it runs again. It no longer gives up for the whole game.
+
+**3. Sven's `left=66`.** `left` counts how often the fight read flipped from "commit" to "leave". It was flipping
+every few seconds, and each flip sent him toward his tower:
+- his own Storm Bolt going on and off cooldown moved his read across both thresholds;
+- any read under 0.38 made him retreat, and a 1v2 lane reads under 0.38 all day.
+
+Changes: a commit or a leave now stands for 2.5 s unless the read is far past the line; in lane a bad read alone
+no longer makes the bot leave (it leaves when they can reach it or are hitting it; the lane spot already keeps it
+out of their reach); a lane all-in needs kill chance 0.7, a read above 0.5 and the target under 55% health.
+
+**4. Attack orders could start late and be cut.** Found in the new two-hero lane arena, about one cancelled swing
+per 20 hero-minutes: the bot dropped a last hit it was waiting on (attack on cooldown) without taking the order
+back, the game began the swing later, and the next move cut it. An attack order is now always either taken back
+with a stop before it can begin, or seen through. The ranged `standOff` cancel that `heroes1` reported is gone
+with it (checked with standOff 40, 150 and -60: 0 cancels in 4 minutes each).
+
+**5. Denies in E1 were not a fault.** Sniper tried 16 of 18 seen last hits and had 20 at 5:00, inside his band
+(real median 21 at 5000 MMR). His 3 denies at 10:00 sit against a real median of 5 to 6; the enemy hero contests
+every deny, and real tier-1 mids only get 7. A deny also no longer costs a last hit that is due before the next
+swing would be ready.
+
+## Lane numbers (arena)
+
+**Alone in a lane, 4 minutes, 12 seeds, about 29 enemy creeps die. Base role (no rune trips), 2.5 HP/s regen.**
+
+| MMR | ranged last hits (s.e.) | ranged denies | melee last hits (s.e.) | melee denies |
+|---|---|---|---|---|
+| 8000 | 24.7 (0.9) | 11.2 | 20.2 (1.3) | 9.2 |
+| 7000 | 23.3 (1.0) | 10.2 | 18.6 (1.0) | 7.4 |
+| 6000 | 20.9 (0.6) | 8.3 | 15.2 (1.1) | 5.8 |
+| 4500 | 18.2 (0.9) | 6.7 | 12.8 (0.9) | 5.1 |
+| 3000 | 13.9 (0.8) | 4.3 | 9.6 (0.8) | 2.9 |
+| 1500 | 12.8 (0.5) | 3.2 | 11.1 (0.8) | 1.4 |
+| 300 | 11.5 (0.6) | 1.7 | 9.2 (0.6) | 1.2 |
+
+- Melee at the top went from 13.0 to 20.2 of about 29. What did it: stepping out when two or more creeps turn on
+  the bot (it used to tank the wave and walk home), not walking into a wave with none of its own creeps, and the
+  tower-margin fix that stopped a step-in / step-out loop near towers.
+- 8000 and 7000 are still inside each other's error at 12 seeds, as are 300 and 1500. Ranged separates from 6000
+  down. Tier 1 and tier 2 barely differ in the real last-hit numbers either (66 and 66 at 10:00).
+- With all noise off, ranged took 25 to 26 of 32 and melee 27 of 32 in single runs.
+- With the pos 2 role brain the same lane gives about 6 fewer last hits in 4 minutes: it leaves for the 2:00 and
+  4:00 water runes (14% of the time) and pushes the wave first. That is the role's choice, not the swing layer.
+
+**Two heroes in a mid lane from 0:00, 3 seeds x 2 heroes (before the lane-stability changes above):**
+
+| MMR | ranged lh5 | ranged lh10 | real mid lh10 | melee lh5 | melee lh10 |
+|---|---|---|---|---|---|
+| 8000 | 20.8 | 43.7 | 60 | 18.8 | 32.3 |
+| 5620 | 16.7 | 30.8 | 54 | 11.5 | 20.3 |
+
+- The arena is harder than the game in minutes 5 to 10: its heroes do not level up or gain damage, so last hits
+  get harder against a growing wave. E1's real Sniper had 20 at 5:00 where the arena gives 17 at that rating.
+- For that reason I did **not** fit the rating curves to the arena. `kl/data/bench.lua` is generated and
+  `Rating.Bench` / `Rating.Target` read it, and measured rows can go in through `--calibration`, but the rows
+  should come from two or three real games' `KLS` lines. The rating numbers are still my estimates.
+
+## Wired for the other branches
+- Executors: `rune`, `stack`, `pull`. Lane plan: `freeze`, `zone`, fractional `lastHit`, a support's partial last
+  hits, `plan.take`. `Fight.WinIfJoin`. `Team.Stance` and the role's `Stance` in the fight executor.
+- `Team.Buyback` is asked while an engine bot is dead (hook on `BuybackUsageThink`).
+- Hero hooks `H.LastHit`, `H.Farm`, `H.Dodge` are called; line skill-shots are side-stepped from rating 0.3.
+- Item saves (Glimmer, Force, Pike, Lotus) are left to a role that has its own save logic.
+- `kl/data/bench.lua` + `tools/gen_bench_lua.py`.
+- Reference hero ability names checked against herodata 7.42a: all present except `skeleton_king_vampiric_aura`
+  (an old name kept as a harmless extra line).
+
+## Not done
+- **Post-lane farming in the core** (routes, camp and wave efficiency, safe areas): not started. The role brains'
+  routes and the old base's farm mode do it.
+- **Fog guesses about where a missing hero farms:** not started.
+- **Buying:** `R.Shopping`, courier, `Team.BuybackReserve` and `Team.SmokeBuy` are not wired; the old base buys.
+- **Map objects** (shrines, lotus pools, Tormentor, outposts in the API; outpost capture by right-click): cannot
+  be checked offline. Roles read them through `pcall`; a real game with trace on has to show whether those tasks
+  ever fire.
+- **Deliberate animation cancel, last-hit contest against an enemy hero's swing:** as before.
+- The roles_core test for the pull rule now calls the role's own fallback directly, because the core's `pull`
+  executor is what `CC.Exec` reaches in games.
+
+## What to check in E2 (same lineup as E1)
+1. Any `KLE` or `KLN` chat line, with its file and line.
+2. `KLS` at 5:00 and 10:00 for Sven: `left` should be single digits, `fights` a handful, `lh` near his band
+   (47 to 61 at 10:00).
+3. Whether the three engine bots still write `KLS` lines at 20:00 and 30:00 (the engine stayed on).
+4. Sven's and Viper's deaths before 10:00: the lane no longer runs from a bad read, so check it does not now stay
+   and die. If it does, lower `kl_lane_press` (0.3) so it leaves earlier.
+5. Runes for the mid (band 1.3 to 2.8 per 10 minutes): the rune executor is new.
