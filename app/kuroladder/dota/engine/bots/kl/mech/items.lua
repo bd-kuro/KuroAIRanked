@@ -188,8 +188,13 @@ R.item_invis_sword, R.item_silver_edge = invis, invis
 
 -- consumables (the engine's own once it runs a bot alone; under the old base these names are simply taken over)
 R.item_flask = function(ctx, sit, F)
-	if ctx.me.hpPct > 0.6 or ctx.me.lastHitByHero < 3 or ctx.bot:HasModifier("modifier_flask_healing") then return nil end
-	if foesWithin(ctx, 700) > 0 then return nil end
+	-- (review 2: it waited for three quiet seconds that never come in a harassed lane.) A hero's hit ends it, so:
+	-- once nobody has hit the bot for 1.5 s and no enemy hero stands within his reach of it. Under 45% the bot also
+	-- steps back for it (brain.lua laneCareful).
+	if ctx.me.hpPct > 0.6 or ctx.me.lastHitByHero < 1.5 or ctx.bot:HasModifier("modifier_flask_healing") then return nil end
+	for _, v in ipairs(ctx.foes) do
+		if v.live and v.loc and U.dist(v.loc, ctx.me.loc) < (v.range or 150) + 150 then return nil end
+	end
 	return { on = "target", target = ctx.bot, why = "salve", prio = 0.6, instant = true }
 end
 R.item_clarity = function(ctx, sit, F)
@@ -197,7 +202,7 @@ R.item_clarity = function(ctx, sit, F)
 	return { on = "target", target = ctx.bot, why = "clarity", prio = 0.4, instant = true }
 end
 local function stick(ctx, sit, F)
-	if ctx.me.hpPct < 0.35 and ctx.me.lastHitByHero < 2 then return { on = "self", why = "wand", prio = 0.85 } end
+	if ctx.me.hpPct < U.knob("kl_wand_hp", 0.45) and ctx.me.lastHitByHero < 2 then return { on = "self", why = "wand", prio = 0.85 } end
 	return nil
 end
 R.item_magic_stick, R.item_magic_wand, R.item_holy_locket = stick, stick, stick
@@ -210,10 +215,11 @@ R.item_enchanted_mango = function(ctx, sit, F)
 	return nil
 end
 R.item_tango = function(ctx, sit, F)
-	if ctx.me.hpPct > 0.7 or sit == "fight" or ctx.bot:HasModifier("modifier_tango_heal") then return nil end
-	local okT, trees = pcall(ctx.bot.GetNearbyTrees, ctx.bot, 600)
+	-- (review 2: it needed no enemy within 600, which a lane never offers.) Harass does not end a tango: eaten
+	-- whenever the bot is under 75% and a tree is at hand.
+	if ctx.me.hpPct > 0.75 or sit == "fight" or ctx.bot:HasModifier("modifier_tango_heal") then return nil end
+	local okT, trees = pcall(ctx.bot.GetNearbyTrees, ctx.bot, 700)
 	if not okT or type(trees) ~= "table" or trees[1] == nil then return nil end
-	if foesWithin(ctx, 600) > 0 then return nil end
 	return { on = "tree", tree = trees[1], why = "tango", prio = 0.45, instant = true }
 end
 

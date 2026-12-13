@@ -452,3 +452,45 @@ Knobs: `kl_lane_only` 1, `trace` 1, `trace_ping` 0, and `kl_takeover` 1 (default
 3. `near`, `seen`, `lh` for Sven and Sniper against L3.
 4. Deaths before 10:00 for the cores: the back-off rule keeps them in lane longer; if they die more, lower
    `kl_lane_dying` (1.0) or raise `kl_lane_focus_hp` (0.35).
+
+---
+
+# Addendum 4 (13 Dec, after L4 and review 2)
+
+L4 confirmed the full takeover works in the real game (bots left the fountain, skilled, bought, took runes; 0 `KLE`,
+0 `KLN`, 0 pings). The lane is still not at rating. What changed for L5:
+
+| # | L4 / review 2 finding | cause | change |
+|---|---|---|---|
+| 1 | Crystal Maiden (pos 5) took 21 last hits in Sven's lane | A team-mate's position was read from a field on its handle that is empty in the real game, so the support never knew it had a core ("alone"); my own yield rule had the same hole and two exceptions. | Positions now come from kuro/skill's `Position` (then the field, then the seat). With a core of its team alive within 2500 a support takes **no** last hits; with none it takes a 30% share (`kl_sup_alone_share`). |
+| 2 | Heal trips (Sven 13%) | Regeneration almost never fired under harass: the salve wanted 3 quiet seconds, the tango no enemy within 600, the wand 35% health. Trips ended only at 85% health and 50% mana. | Tango whenever under 75% with a tree at hand; salve once unhit for 1.5 s and out of their reach (under 45% the bot steps back for it); wand at 45%; trips end at 70% health. |
+| 3 | Viper: 10 late hits, 16% retreat | He lost races to a faster hero by a few hundredths; and the "dying" rule sent him to his tower 3 s at a time. | A creep an enemy hero can reach is swung at 0.05 s sooner (`kl_contest_lead`); a hero already in a rhythm on the creep is counted for its next swing again. Out of the lane only under 25% health with them on him; otherwise the careful spot. A ranged hero keeps harassing from the careful spot. |
+| 4 | Sven's learned swing delay ran to +251 ms | Swings that began with a short walk or a turn were being learned from. | Only swings from a standstill well inside reach, facing, attack ready; clamped to +-0.12 s. |
+| 5 | TP scroll and salve bought twice | "Has it" did not see the stash or the courier. | No second one for 2 minutes (TP) / 2.5 minutes (salve). The takeover agent owns a proper fix. |
+
+New in the `KLS` line: `ln=<mean distance to their creeps while laning>/<% careful>/<% overrun>/<% safe by plan>/<% no creeps in sight>`.
+
+## What the arena can and cannot reproduce (your question 4)
+- **Support farming the lane (1):** not reproduced, because the arena sets the position field on every handle. It
+  is now covered by a test that removes the field (`test_team_mate_positions_do_not_depend_on_the_handle_field`)
+  and by `test_a_support_yields_the_lane_to_its_core`.
+- **Heal trips (2):** partly. The arena heroes had no regeneration, so they walked home more than real bots. The
+  2v2 arena laners now carry two salves; the tango and wand rules are not exercised there.
+- **Losing races to a faster hero (3):** not reproduced. The arena's heroes have equal attack points; a
+  Sniper-against-Viper lane is not modelled. The contest lead is a judgment from L4's numbers, not a measured fix.
+- **Retreat share (3):** reproduced (switch counts and `t=`).
+
+2v2 arena at 6000, four seeds, five minutes, after these changes: cores 9.8 and 7.2 last hits (band 18 to 25 and
+16 to 23), supports 0.2 and 0.5, retreat 1 to 2%, heal 5 to 13%. Still about half the band for the cores.
+
+## Tests
+`test_kl_engine.py`: 101 passed at the head (before the last arena-only change to the 2v2 scene; the gate, yield
+and takeover tests re-run after it). Full suite not re-run at the head.
+
+## For L5 (you add `kl_trace_intent` 1)
+1. Crystal Maiden's and Lion's `lh` at 10:00 (should be near 0 to 5) and Sven's `near` and `seen` (should rise now
+   that the wave is his).
+2. `t=` heal and retreat for Sven and Viper; `ln=` for Sven: a mean distance over about 300 for a melee core, or a
+   large careful share, says he is still standing off the wave.
+3. Viper's `try=` late count against L4's 10, and his early count (the contest lead trades late for early).
+4. Sven's `bias` (now within +-120).

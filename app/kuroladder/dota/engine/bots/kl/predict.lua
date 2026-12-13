@@ -193,7 +193,10 @@ function M.Timeline(bot, target, horizon, except)
 				local dmg = physical(target, a:GetAttackDamage())
 				-- a creep or a tower keeps swinging at its target; a hero is counted for the one swing it is in
 				-- (heroes pick their hits: assuming a second one made the bot swing early when it never came)
-				local repeats = a:IsHero() and 1 or 12
+				-- (L4: counting only one made a mid late against an opponent who really was hitting the same creep
+				-- again and again: a hero already in a rhythm on this target is counted for its next swing too)
+				local repeats = 12
+				if a:IsHero() then repeats = (rec.last > 0 and t - rec.last < spa and t - rec.since > spa * 0.9) and 2 or 1 end
 				local guard = 0
 				while fire + fly <= stop and guard < repeats do
 					ev[#ev + 1] = { fire + fly, dmg }

@@ -178,7 +178,7 @@ function M.LaneSpot(ctx, plan, focus)
 			end
 		end
 		if ec ~= nil then
-			local far = me.range + me.hull + U.knob("kl_spot_max", 380)
+			local far = me.range + me.hull + (me.melee and U.knob("kl_spot_max_melee", 260) or U.knob("kl_spot_max", 380))
 			local d = U.dist(spot, ec)
 			if d > far then spot = U.toward(ec, spot, far) end
 		end

@@ -197,6 +197,21 @@ function U.isRec(x)
 	return type(x) == "table" and (rawget(x, "enemy") == true or rawget(x, "ally") == true)
 end
 
+-- The position (1..5) a unit of our team plays: kuro/skill's Position (the lobby's role assignment), else the
+-- handle's own assignedRole, else nil. (L4: reading only assignedRole off a team-mate's handle gave nil in the real
+-- game, so supports never knew who their core was and farmed the lane.)
+function U.position(unit)
+	if unit == nil then return nil end
+	local S = skill()
+	if S and S.Position then
+		local ok, p = pcall(S.Position, unit)
+		if ok and type(p) == "number" then return p end
+	end
+	local r = tonumber(unit.assignedRole)
+	if r ~= nil and r >= 1 and r <= 5 then return math.floor(r) end
+	return nil
+end
+
 function U.short(name) return (string.gsub(name or "", "^npc_dota_hero_", "")) end
 
 return U

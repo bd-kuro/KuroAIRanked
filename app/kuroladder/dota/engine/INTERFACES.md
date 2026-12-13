@@ -6,6 +6,17 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 6 (after L4 and review 2).**
+  1. **Positions of team-mates:** use `U.position(unit)` or `ctx.W.allies[pid].pos` (always set now). Never read
+     `unit.assignedRole` off another bot's handle: it is empty in the real game.
+  2. **Support last hits:** with a core of its team alive within 2500 a pos 4 / 5 takes none (the core ignores
+     `plan.lastHit` there unless `plan.lastHitForce = true`); with no core it takes `kl_sup_alone_share` (0.3).
+     The roles' "steals last hits" roll therefore needs `lastHitForce` to have any effect.
+  3. **Careful posture** keeps a ranged hero's harass; `plan.harass` is zeroed only for melee.
+  4. **Ownership:** `kl/own/*` and `kl/mech/items.lua` are being extended on branch `takeover2` (wards, dust, smoke,
+     selling, slots, pickups, more item actives, glyph, scan). The core will not make large edits there.
+  5. `KLS` has a new field `ln=dist/careful%/overrun%/safe%/empty%`.
+
 - **13 Dec, rev 5 (full takeover v1, after L3).**
   1. **Full takeover** (knob `kl_takeover`, default 1): an engine bot is run from `bot_generic.lua`'s `Think` only
      (`kl/entry.lua TakeoverThink`). No Valve mode and no old-base code decides anything for it, so **"base" intents

@@ -836,18 +836,21 @@ def test_line_skillshots_are_sidestepped_by_rating(kind):
     assert off(600, False) < 20
 
 
-def test_a_support_takes_only_the_creep_its_core_cannot_reach(kind):
-    """plan.lastHit = 0 with plan.protect: the support leaves a creep its core is near alone (even one he would have
-    to walk to) and takes only the one he is nowhere near (kl_sup_lh_far 1100), which would otherwise be lost."""
-    a = lane(kind)
-    near, far = a.run("""
-        hero.assignedRole = 5
-        S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-60, 900}, pos = 1, script = function() end })
-        local c1 = S.creep({ team = TEAM_DIRE, loc = {200, 300}, hp = 30, still = true })     -- 650 from the core: his
-        local c2 = S.creep({ team = TEAM_DIRE, loc = {0, -400}, hp = 30, still = true })      -- 1300 from him: nobody else will get it
-        S.run(3, brain_think)
-        return c1._alive, c2._alive""")
-    assert (near, far) == (True, False)
+def test_a_support_yields_the_lane_to_its_core(kind):
+    """Review 2: with a core of its team alive within 2500 a support takes no last hit at all, even a creep the core
+    is far from; with no core about it takes only a share (kl_sup_alone_share)."""
+    def scene(core_at, share=None):
+        a = lane(kind, knobs=({"kl_sup_alone_share": share} if share is not None else None))
+        return a.run("""
+            local x, y = ...
+            hero.assignedRole = 5
+            if x then S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {x, y}, pos = 1, script = function() end }) end
+            local c = S.creep({ team = TEAM_DIRE, loc = {0, -400}, hp = 30, still = true })
+            S.run(3, brain_think)
+            return c._alive""", *(core_at or (None, None)))
+    assert scene((-60, 900)) is True              # core 1300 away: still his
+    assert scene(None, share=1) is False          # no core: the support's (share 1)
+    assert scene(None, share=0) is True           # no core, share 0: left alone
 
 
 def test_win_if_join(kind):
@@ -964,7 +967,11 @@ function lane2(o)
 	local function mk(name, team, pid, s, pos, melee, dx)
 		return S.hero({ name = "npc_dota_hero_" .. name, team = team, pid = pid, loc = { s * 1700 + dx, s * 1700 - dx }, hp = melee and 660 or 560, mana = 300,
 			dmg = melee and 58 or 50, dmgVar = 6, range = melee and 150 or 575, ap = melee and 0.4 or 0.33, spa = 1.6, projSpeed = melee and 0 or 1200,
-			pos = pos, level = 1, hpRegen = 2.5, armor = 3, lane = LANE_BOT, abilities = kit[name] })
+			pos = pos, level = 1, hpRegen = 2.5, armor = 3, lane = LANE_BOT, abilities = kit[name],
+			-- two salves each (a salve here heals 390 at once and is used up), as a laner brings regeneration
+			items = { [0] = { name = "item_flask", behavior = "target", range = 250, castPoint = 0, cd = 0, targetTeam = 1,
+				effect = function(S, u, target, loc, ab) u._hp = math.min(u._maxHp, u._hp + 390) ab._uses = (ab._uses or 0) + 1
+					if ab._uses >= 2 then for slot, it in pairs(u._items) do if it == ab then u._items[slot] = nil end end end end } } })
 	end
 	local heroes = { mk("sven", TEAM_RADIANT, 0, -1, 1, true, 0), mk("vengefulspirit", TEAM_RADIANT, 1, -1, 5, false, 120),
 		mk("skeleton_king", TEAM_DIRE, 5, 1, 3, true, 0), mk("viper", TEAM_DIRE, 6, 1, 4, false, 120) }
@@ -1022,7 +1029,9 @@ def test_gate_the_lane_comes_first(kind):
     raises no error, and with default knobs writes nothing to chat and pings nothing."""
     a, r, bots = lane2(kind)
     modes, calls = dict(r["modes"]), dict(r["calls"])
-    assert set(modes) <= {"laning", "attack", "retreat", "ward"}, modes
+    # (supports' own role tasks report "roam" or "farm": those are engine executors, not the old base's Think)
+    assert set(modes) <= {"laning", "attack", "retreat", "ward", "roam", "farm"}, modes
+    assert set(dict(r["thinks"])) <= {"ward"}, dict(r["thinks"])
     assert set(calls) <= {"ward", "laning", "attack", "retreat"}, calls            # (owned modes are asked only while dead)
     assert (r["errors"], r["violations"], r["chat"], r["pings"]) == (0, 0, 0, 0)
     for b in bots:
@@ -1193,3 +1202,22 @@ def test_the_build_wires_the_takeover():
     assert "KLE.OwnsAll(GetBot())" in open(os.path.join(dest, "item_purchase_generic.lua"), encoding="utf-8").read()
     text = open(os.path.join(dest, "ability_item_usage_generic.lua"), encoding="utf-8").read()
     assert "function AbilityLevelUpThink() if KLE.OwnsAll(GetBot())" in text and "function CourierUsageThink() if KLE.OwnsAll(GetBot())" in text
+
+
+def test_team_mate_positions_do_not_depend_on_the_handle_field(kind):
+    """L4: a support did not know who its core was (assignedRole is not on a team-mate's handle in the real game) and
+    farmed the safe lane. Positions now come from kuro/skill's Position, then the field, then the seat order; with
+    the field missing on the core, the support beside him still leaves him the last hits."""
+    a = lane(kind)
+    alive, pos = a.run("""
+        hero.assignedRole = 5
+        local core = S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-200, -300}, script = function() end })
+        core.assignedRole = nil
+        local KS = U.skill()
+        local real = KS.Position
+        KS.Position = function(u) if u == core then return 1 end return real(u) end
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 30, still = true })
+        S.run(3, brain_think)
+        KS.Position = real
+        return c._alive, hero.klMem.ctx.W.allies[1].pos""")
+    assert alive is True and pos == 1

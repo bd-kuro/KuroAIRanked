@@ -112,12 +112,12 @@ function M.Think(ctx)
 	local keep = reserve(ctx)
 	local t = ctx.t
 	-- always: a Town Portal Scroll from 2:00; a salve when hurt in lane with none
-	if t > U.knob("kl_tp_from", 120) and not has(bot, "item_tpscroll") and gold >= cost("item_tpscroll") + keep and (m.tpBuyAt == nil or t - m.tpBuyAt > 20) then
+	if t > U.knob("kl_tp_from", 120) and not has(bot, "item_tpscroll") and gold >= cost("item_tpscroll") + keep and (m.tpBuyAt == nil or t - m.tpBuyAt > U.knob("kl_tp_rebuy", 120)) then      -- (it may be in the stash or on the courier: no second one for two minutes)
 		m.tpBuyAt = t
 		if buy(ctx, bot, "item_tpscroll") then return end
 	end
 	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.5 and bot:IsAlive() and not has(bot, "item_flask") and not has(bot, "item_tango")
-		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > 75) then
+		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > U.knob("kl_flask_rebuy", 150)) then
 		m.flaskAt = t
 		if buy(ctx, bot, "item_flask") then return end
 	end

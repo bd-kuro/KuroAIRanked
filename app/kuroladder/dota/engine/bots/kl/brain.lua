@@ -53,13 +53,8 @@ local CTX_MT = { __index = function(ctx, k)
 end }
 
 local function position(bot)
-	local S = U.skill()
-	if S and S.Position then
-		local ok, p = pcall(S.Position, bot)
-		if ok and p ~= nil then return p end
-	end
-	local r = tonumber(bot.assignedRole)
-	if r ~= nil and r >= 1 and r <= 5 then return math.floor(r) end
+	local p = U.position(bot)
+	if p ~= nil then return p end
 	for i = 1, 5 do if GetTeamMember(i) == bot then return i end end
 	return 1
 end
@@ -184,17 +179,28 @@ local function coreIntents(ctx, out)
 		local onMe = me.lastHitByHero < 2
 		local focused = onMe and me.hpPct < U.knob("kl_lane_focus_hp", 0.35) and F.shouldLeave
 		if inLane then
+			-- (L4: Viper ran from Sniper 3 s at a time for 16% of the lane.) Out of the lane only when it is nearly
+			-- dead and they are on it; everything short of that is the careful spot and its regeneration.
 			dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 1.0) and onMe and not F.shouldFight
-			if (onMe and me.hpPct < 0.6) or F.odds < 0.35 then m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 4) end
+				and me.hpPct < U.knob("kl_lane_dying_hp", 0.25)
+			if (onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45)) or (F.odds < 0.3 and me.hpPct < 0.6) then
+				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
+			end
 		end
-		if dying or (inLane and focused) or (not inLane and F.shouldLeave) then
+		-- focused in lane = stand well back for a while (the lane executor's careful spot), not a walk to the tower
+		if inLane and focused then
+			m.laneCareful = GameTime() + U.knob("kl_lane_focus_s", 6)
+			focused = false
+		end
+		if dying or (not inLane and F.shouldLeave) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = U.knob("kl_retreat_hold", 3),
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
 		end
 	end
 	local healFrom = U.knob("kl_heal_hp", 0.28) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
 	if m.healing then
-		if me.hpPct > U.knob("kl_heal_done", 0.85) and me.manaPct > 0.5 then m.healing = false end
+		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
+		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false end
 	elseif me.hpPct < healFrom and not F.shouldFight then
 		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
