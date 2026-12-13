@@ -287,6 +287,37 @@ function Sup.Desire(bot, base)
 	bot.kuroStackTries = (bot.kuroStackTries or 0) + 1
 	return knob("stack_desire", 0.62)
 end
+-- Wards ahead of the objective (hook on FunLib/aba_ward_utility.lua): among the base script's free spots within
+-- obj_ward_reach of the support, the one that minimises its walk + obj_ward_w (0 at the bottom .. 1.5 at the top) x the
+-- spot's distance to the objective's approach (the objective pulled obj_ward_back toward our side). nil = the base
+-- script's own nearest spot.
+function Sup.WardSpot(bot, spots)
+	if knob("obj_wards", 1) ~= 1 or type(spots) ~= "table" or not (okS and S and S.Objective) then return nil end
+	local s = skillOf(bot)
+	if s == nil then return nil end
+	local okO, o = pcall(S.Objective, bot)
+	if not okO or o == nil or o.loc == nil then return nil end
+	local w = knob("obj_ward_w_lo", 0) + (knob("obj_ward_w_hi", 1.5) - knob("obj_ward_w_lo", 0)) * s
+	if w <= 0 then return nil end
+	local home = GetAncient(bot:GetTeam()):GetLocation()
+	local dx, dy = home.x - o.loc.x, home.y - o.loc.y
+	local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+	local back = math.min(knob("obj_ward_back", 1500), len)
+	local ax, ay = o.loc.x + dx / len * back, o.loc.y + dy / len * back
+	local best, bestV = nil, 1e12
+	for _, spot in pairs(spots) do
+		local loc = type(spot) == "table" and spot.location or nil
+		if loc ~= nil then
+			local d = GetUnitToLocationDistance(bot, loc)
+			if d <= knob("obj_ward_reach", 3200) then
+				local v = d + w * math.sqrt((loc.x - ax) ^ 2 + (loc.y - ay) ^ 2)
+				if v < bestV then best, bestV = spot, v end
+			end
+		end
+	end
+	return best
+end
+
 function Sup.Active(bot)
 	return bot.kuroStack ~= nil
 end

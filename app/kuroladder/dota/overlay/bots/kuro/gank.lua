@@ -150,11 +150,26 @@ local function scan(bot, r, s)
 	-- how likely this player is to have looked for the ones who are missing before going
 	local looks = math.min(1, (knob("gank_look_lo", 0.15) + (knob("gank_look_hi", 0.95) - knob("gank_look_lo", 0.15)) * s) * (0.6 + 0.8 * p.aware))
 	local careful = mis ~= "over" and RandomFloat(0, 1) < looks
-	local best, bestD, bestOthers = nil, reach, 0
+	-- Aimed at the objective: among the heroes alone enough, the one nearest the team's objective, and (the more the
+	-- caller weighs the objective) none far from it. A kill-chaser takes whoever is nearest.
+	local objLoc, focus = nil, 0
+	if S.Objective and S.ObjFocus then
+		local okO, o = pcall(S.Objective, bot)
+		if okO and o ~= nil and o.loc ~= nil then
+			objLoc = o.loc
+			local okF, f = pcall(S.ObjFocus, bot, s)
+			if okF and type(f) == "number" then focus = f end
+		end
+	end
+	local skipFar = objLoc ~= nil and RandomFloat(0, 1) < focus
+	local best, bestD, bestOthers = nil, 1e9, 0
 	for _, f in ipairs(foes) do
 		local loc = f:GetLocation()
 		local d = GetUnitToLocationDistance(lead, loc)
-		if d < bestD and not nearTheirTower(loc, towerR) then
+		local fromObj = objLoc ~= nil and GetUnitToLocationDistance(f, objLoc) or 0
+		local ok = d < reach and not (skipFar and fromObj > knob("obj_gank_far", 5000))
+		d = d + knob("obj_gank_w", 1.0) * focus * fromObj
+		if ok and d < bestD and not nearTheirTower(loc, towerR) then
 			local others = othersNear(loc, foes, knob("gank_alone", 1500), f)
 			if careful then others = others + missingNear(loc, foes, knob("gank_missing_range", 2200), knob("gank_missing_s", 12), f:GetPlayerID()) end
 			if others == 0 or (mis == "over" and others <= 1) then best, bestD, bestOthers = f, d, others end

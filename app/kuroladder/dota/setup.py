@@ -218,6 +218,25 @@ do
 	end
 end
 """
+_WARD_HOOK = """
+-- KuroLadder: wards ahead of the team's objective, at its approach (kuro/support.lua WardSpot)
+do
+	local okKW, KSupW = pcall(require, GetScriptDirectory()..'/kuro/support')
+	if okKW and type(KSupW) == 'table' and KSupW.WardSpot then
+		for _, name in ipairs({ 'GetClosestObserverWardSpot', 'GetClosestSentryWardSpot' }) do
+			local kuroBase = X[name]
+			if type(kuroBase) == 'function' then
+				X[name] = function(bot, spots)
+					local ok, spot = pcall(KSupW.WardSpot, bot, spots)
+					if ok and spot ~= nil then return spot end
+					return kuroBase(bot, spots)
+				end
+			end
+		end
+	end
+end
+
+"""
 _SMOKE_HOOK = """
 -- KuroLadder: Smoke of Deceit by rank: how many a game, when the first one comes, and for a called gank (kuro/support.lua)
 do
@@ -333,6 +352,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("mode_farm_generic.lua", None, _SUPPORT_HOOK),
     ("mode_roam_generic.lua", None, _GANK_HOOK),
     (os.path.join("FunLib", "aba_push.lua"), "return ____exports", _END_HOOK),
+    (os.path.join("FunLib", "aba_ward_utility.lua"), "\nreturn X", _WARD_HOOK),
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),
