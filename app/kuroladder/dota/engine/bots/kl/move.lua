@@ -1,0 +1,171 @@
+-- KuroLadder engine: movement and safety. Where to stand in lane, how to walk somewhere without crossing an enemy
+-- tower, where to run, stepping out of tower aggro. Every move goes through Attack.Move, so a swing or a cast is
+-- never cut short by a step.
+local U = require(GetScriptDirectory() .. "/kl/util")
+local Rating = require(GetScriptDirectory() .. "/kl/rating")
+local Attack = require(GetScriptDirectory() .. "/kl/mech/attack")
+local Threat = require(GetScriptDirectory() .. "/kl/threat")
+local M = {}
+local max, min = math.max, math.min
+
+-- Push a point out of the enemy tower's range (unless our wave is under it).
+function M.OutOfTower(ctx, loc, margin)
+	local tw = ctx.towers.enemy
+	if tw == nil or not U.valid(tw) then return loc end
+	local tl = tw:GetLocation()
+	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + (margin or 60)
+	if U.dist(loc, tl) >= range then return loc end
+	if Threat.Tower(ctx, tw, loc) <= 0.15 and not ctx.avoidTower then return loc end
+	local from = ctx.base or ctx.me.loc
+	-- out on the side of our own base
+	local out = U.toward(tl, from, range)
+	return out
+end
+
+function M.To(ctx, loc) return Attack.Move(ctx, loc) end
+
+-- Walk somewhere without passing under an enemy tower: the next leg of the walk is bent around the tower's range.
+function M.SafeTo(ctx, loc)
+	local me = ctx.me.loc
+	local tw = ctx.towers.enemy
+	if tw ~= nil and U.valid(tw) then
+		local tl = tw:GetLocation()
+		local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + 80
+		local d = U.dist(me, loc)
+		local step = U.toward(me, loc, min(d, 500))
+		if U.dist(step, tl) < range and Threat.Tower(ctx, tw, step) > 0.15 then
+			-- go round: the tangent side that is closer to the goal
+			local dx, dy = U.dir(tl, me)
+			local a = Vector(tl.x + (dx * 0.5 - dy * 0.87) * (range + 60), tl.y + (dy * 0.5 + dx * 0.87) * (range + 60), 0)
+			local b = Vector(tl.x + (dx * 0.5 + dy * 0.87) * (range + 60), tl.y + (dy * 0.5 - dx * 0.87) * (range + 60), 0)
+			loc = U.dist2(a, loc) < U.dist2(b, loc) and a or b
+		end
+	end
+	return Attack.Move(ctx, loc)
+end
+
+-- Where safety is: our nearest standing tower that is closer to our base than the bot is, else the fountain.
+function M.SafeSpot(ctx)
+	local base = ctx.fountain or ctx.base
+	local me = ctx.me.loc
+	local tw = ctx.towers.ally
+	if tw ~= nil and U.valid(tw) and base ~= nil then
+		local tl = tw:GetLocation()
+		if U.dist(tl, base) < U.dist(me, base) - 200 then
+			return U.toward(tl, base, 250), tw
+		end
+	end
+	return base, nil
+end
+
+-- Run: toward safety, bending away from enemies that stand in the way.
+function M.Retreat(ctx, to)
+	local me = ctx.me.loc
+	local goal = to or M.SafeSpot(ctx)
+	if goal == nil then return false end
+	local dx, dy, l = U.dir(me, goal)
+	if l < 120 then return Attack.Move(ctx, goal) end
+	-- an enemy between the bot and safety: lean away from it
+	local px, py = 0, 0
+	for _, v in ipairs(ctx.foes) do
+		if v.live and v.loc then
+			local ex, ey, el = U.dir(me, v.loc)
+			if el < 900 and ex * dx + ey * dy > 0.3 then
+				local w = (900 - el) / 900
+				px, py = px - ex * w, py - ey * w
+			end
+		end
+	end
+	local gx, gy = dx + px * 0.9, dy + py * 0.9
+	local gl = math.sqrt(gx * gx + gy * gy)
+	if gl < 0.01 then gx, gy, gl = dx, dy, 1 end
+	local step = Vector(me.x + gx / gl * 500, me.y + gy / gl * 500, 0)
+	step = M.OutOfTower(ctx, step)
+	return Attack.Move(ctx, step)
+end
+
+-- The enemy tower is on the bot and it is not there to dive: step out. Returns true when it issued the step.
+function M.LeaveTower(ctx)
+	local tw = ctx.towers.enemy
+	if tw == nil or not U.valid(tw) then return false end
+	local hit = tw:GetAttackTarget() == ctx.bot or ctx.bot:WasRecentlyDamagedByTower(0.6)
+	if not hit and Threat.Tower(ctx, tw, ctx.me.loc) < 0.4 then return false end
+	local tl = tw:GetLocation()
+	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + 120
+	if U.dist(ctx.me.loc, tl) > range then return false end
+	local out = U.toward(tl, ctx.base or ctx.me.loc, range + 40)
+	-- the shortest way out if the base side is far
+	local direct = U.away(ctx.me.loc, tl, range + 40 - U.dist(ctx.me.loc, tl))
+	if U.dist(ctx.me.loc, direct) < U.dist(ctx.me.loc, out) * 0.6 then out = direct end
+	return Attack.Move(ctx, out)
+end
+
+local function centroid(list)
+	local x, y, n = 0, 0, 0
+	for i = 1, #list do
+		if U.valid(list[i]) then
+			local p = list[i]:GetLocation()
+			x, y, n = x + p.x, y + p.y, n + 1
+		end
+	end
+	if n == 0 then return nil, 0 end
+	return Vector(x / n, y / n, 0), n
+end
+M.Centroid = centroid
+
+-- Where to stand in lane between hits. plan: the role's lane plan. focus: a creep the bot is about to take (stand
+-- in reach of it). A ranged hero stands at its range from the enemy creeps on our side of the wave; a melee hero
+-- beside our front creeps; both further back the more the enemy heroes threaten.
+function M.LaneSpot(ctx, plan, focus)
+	local me, bot = ctx.me, ctx.bot
+	local ec, en = centroid(ctx.creeps.enemy)
+	local ac, an = centroid(ctx.creeps.ally)
+	local base = ctx.base
+	local spot
+	if focus ~= nil and U.valid(focus) then
+		-- in reach of the creep, on the side away from the enemy heroes / toward our base
+		local fl = focus:GetLocation()
+		local reach = U.reach(bot, focus) - (me.melee and 25 or 60)
+		local from = ac or base or me.loc
+		if U.dist(me.loc, fl) <= reach then return nil end          -- already there: hold still (no needless steps)
+		spot = U.toward(fl, me.loc, reach)
+		if U.dist(spot, from) > U.dist(fl, from) + 80 then spot = U.toward(fl, from, reach) end
+		return M.OutOfTower(ctx, spot)
+	end
+	if ec ~= nil then
+		local from = ac or base or me.loc
+		local back = me.melee and 230 or max(300, me.range - 60)
+		if an == 0 or (plan and plan.overrun) then back = max(back, 650) end      -- no wave of ours: out of the creeps' reach
+		back = back + ((plan and plan.standOff) or 0)
+		spot = U.toward(ec, from, back)
+		-- a little to the side so the wave does not body-block (stable per bot)
+		local dx, dy = U.dir(ec, from)
+		local side = ((ctx.pid % 2) * 2 - 1) * (me.melee and 90 or 140)
+		spot = Vector(spot.x - dy * side, spot.y + dx * side, 0)
+	elseif ac ~= nil then
+		spot = U.toward(ac, base or me.loc, 150)
+	else
+		local front = GetLaneFrontLocation(ctx.team, ctx.lane, -250)
+		spot = front
+	end
+	if spot == nil then return nil end
+	-- stay out of the reach of an enemy hero that wins the trade
+	local F = ctx.fight
+	for _, v in ipairs(ctx.foes) do
+		if v.live and v.loc then
+			local keep = (v.range or 150) + 180
+			local lose = F ~= nil and F.odds < 0.45
+			if (plan and plan.posture == "safe") or lose then keep = keep + 250 end
+			local d = U.dist(spot, v.loc)
+			if d < keep then spot = U.away(spot, v.loc, keep - d) end
+		end
+	end
+	-- nobody stands exactly where they mean to
+	local pe = ctx.P.posErr
+	if pe > 0 then
+		spot = Vector(spot.x + Rating.Noise(bot, "posx", 5) * pe * 0.35, spot.y + Rating.Noise(bot, "posy", 5) * pe * 0.35, 0)
+	end
+	return M.OutOfTower(ctx, spot)
+end
+
+return M
