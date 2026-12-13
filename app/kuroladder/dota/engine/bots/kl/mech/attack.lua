@@ -190,12 +190,35 @@ function M.LastHit(ctx, plan)
 	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
 	local noLastHits = plan ~= nil and plan.lastHit ~= nil and plan.lastHit <= 0      -- a support leaves them to its core
+	-- ... except the creeps its core cannot get: the core is dead or away, or the creep is out of the core's reach
+	local core = nil
+	if noLastHits and plan.protect ~= nil then
+		local a = ctx.W.allies[plan.protect]
+		if a ~= nil and a.alive and a.unit ~= nil then core = a.unit end
+	end
+	-- lastHit between 0 and 1: only the safe ones (no walking toward a hero that wins the trade)
+	local safeOnly = plan ~= nil and plan.lastHit ~= nil and plan.lastHit > 0 and plan.lastHit < 1
+	local take = plan ~= nil and plan.take or nil
 	for pass = 1, 2 do
 		local enemy = pass == 1
 		local list = enemy and ctx.creeps.enemy or ctx.creeps.ally
 		for i = 1, #list do
 			local c = list[i]
-			if U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5) and not (enemy and noLastHits) then
+			local allowed = U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5)
+			if allowed and enemy and noLastHits then
+				allowed = core == nil or U.dist(core:GetLocation(), c:GetLocation()) > U.reach(core, c) + (core:GetAttackRange() > 300 and 100 or 300)
+			end
+			if allowed and enemy and safeOnly then
+				for _, v in ipairs(ctx.foes) do
+					if v.live and v.loc and U.dist(v.loc, c:GetLocation()) < (v.range or 150) + 250 and ctx.fight.odds < 0.5 then allowed = false end
+				end
+				if allowed and U.dist(me.loc, c:GetLocation()) > U.reach(bot, c) + 350 * plan.lastHit then allowed = false end
+			end
+			if allowed and take ~= nil then
+				local okT, v = pcall(take, ctx, c, enemy)
+				if okT and v == false then allowed = false end
+			end
+			if allowed then
 				local d = U.dist(me.loc, c:GetLocation())
 				if d <= U.reach(bot, c) + reachWalk then
 					local id = idOf(c)

@@ -39,7 +39,19 @@ M.PERFECT = { react = 0, think = 0.05, lhErr = 0, lhLapse = 0, denyRate = 1, aaC
 local function perfect() return U.knob("kl_perfect", 0) == 1 end
 M.IsPerfect = perfect
 
+M.ROWS = {}
 function M.Curve(name, s)
+	local rows = M.ROWS[name]
+	if rows ~= nil and U.knob("kl_bench_rating", 1) == 1 then
+		local mmr = s * U.knob("kl_mmr_top", M.TOP)
+		local a, b = rows[1], rows[#rows]
+		for i = 1, #rows - 1 do
+			if mmr >= rows[i][1] and mmr <= rows[i + 1][1] then a, b = rows[i], rows[i + 1] break end
+		end
+		if mmr <= rows[1][1] then return rows[1][2] end
+		if mmr >= rows[#rows][1] then return rows[#rows][2] end
+		return U.lerp(a[2], b[2], (mmr - a[1]) / max(1, b[1] - a[1]))
+	end
 	local row = M.TABLE[name]
 	local lo, hi = U.knob("r_" .. name .. "_lo", row[1]), U.knob("r_" .. name .. "_hi", row[2])
 	local f = U.clamp(s, 0, 1)
@@ -183,18 +195,50 @@ function M.FromBench(bench)
 	local n = 0
 	for name, rows in pairs(bench.rating) do
 		if M.TABLE[name] ~= nil and type(rows) == "table" and #rows >= 2 then
-			local first, last = rows[1], rows[#rows]
-			if tonumber(first[2]) and tonumber(last[2]) then
-				M.TABLE[name] = { tonumber(first[2]), tonumber(last[2]), M.TABLE[name][3] }
-				n = n + 1
-			end
+			-- measured rows { mmr, value }: the curve becomes piecewise linear through them (M.Curve)
+			M.ROWS[name] = rows
+			n = n + 1
 		end
 	end
 	return n
 end
 do
 	local ok, b = pcall(require, GetScriptDirectory() .. "/kl/data/bench")
-	if ok then pcall(M.FromBench, b) end
+	if ok and type(b) == "table" then
+		M.BenchTable = b
+		pcall(M.FromBench, b)
+	end
+end
+
+-- What real players of a rating do (kl/data/bench.lua, generated from bench/benchmarks.json):
+-- Rating.Bench("lh10", pos, mmr) -> median, p25, p75, interpolated between the bands' MMR floors. nil = no data.
+function M.Bench(metric, pos, mmr)
+	local b = M.BenchTable
+	local rows = b and b.metrics and b.metrics[metric] and b.metrics[metric][pos]
+	if rows == nil then return nil end
+	local bands = b.bands
+	local lo, hi
+	for i = 1, #bands do
+		if rows[i] then
+			if bands[i] <= mmr then lo = i elseif hi == nil then hi = i end
+		end
+	end
+	if lo == nil then lo = hi end
+	if lo == nil then return nil end
+	if hi == nil or hi == lo then return rows[lo][2], rows[lo][1], rows[lo][3] end
+	local f = U.clamp((mmr - bands[lo]) / max(1, bands[hi] - bands[lo]), 0, 1)
+	return U.lerp(rows[lo][2], rows[hi][2], f), U.lerp(rows[lo][1], rows[hi][1], f), U.lerp(rows[lo][3], rows[hi][3], f)
+end
+-- The bot's own band target: Rating.Target(bot, "lh10", pos) (its lobby MMR, not form or tilt).
+function M.Target(bot, metric, pos)
+	local S = U.skill()
+	local mmr = nil
+	if S and S.MMR then
+		local ok, v = pcall(S.MMR, bot)
+		if ok then mmr = v end
+	end
+	if mmr == nil then return nil end
+	return M.Bench(metric, pos, mmr)
 end
 
 return M

@@ -163,6 +163,23 @@ function M.AbilityThink(bot)
 	end
 	return true
 end
+-- From BuybackUsageThink: the team brain decides buybacks for an engine bot. Returns true when the engine has
+-- answered (bought back or decided not to); false = let the old base's rule run.
+function M.Buyback(bot)
+	if not bot.klActive or resting(bot) then return false end
+	if bot:IsAlive() then return true end
+	local ok, res = pcall(function()
+		local Team = require(GetScriptDirectory() .. "/kl/team/init")
+		if type(Team.Buyback) ~= "function" then return nil end
+		local want = Team.Buyback(bot)
+		if want == true and bot:HasBuyback() then
+			bot:ActionImmediate_Buyback()
+			U.note(bot, "KLB buyback")
+		end
+		return true
+	end)
+	return ok and res == true
+end
 -- May the old base use items this frame? Not while the bot is inside a swing, a cast or a combo.
 function M.ItemsFree(bot)
 	if not bot.klActive or resting(bot) then return true end
