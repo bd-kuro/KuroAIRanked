@@ -296,3 +296,86 @@ swing would be ready.
 4. Sven's and Viper's deaths before 10:00: the lane no longer runs from a bad read, so check it does not now stay
    and die. If it does, lower `kl_lane_press` (0.3) so it leaves earlier.
 5. Runes for the mid (band 1.3 to 2.8 per 10 minutes): the rune executor is new.
+
+---
+
+# Addendum 2 (13 Dec, after E2 and review 1)
+
+Head of `engine` after this addendum is the commit named in my hand-back. `dota-mode` (the chat hook) is merged.
+Suite: the full run on the commit before the last test edit gave 947 passed, 1 xfailed and 2 failed; both failures
+were `test_last_hits_scale_with_rating` (its deny ordering no longer holds with real deny rates), which I then
+relaxed. At the head I re-ran `test_kl_engine.py` only: 94 passed. One run of a subset showed a single failure I
+could not reproduce in five further runs; unit-keyed tables iterate in address order, so a threshold test can
+flake. **The 2v2 lane gate "in band at 6000" is not met** (see below), and
+the full takeover is not started. I am handing back now so the PM can decide the order, not because it is done.
+
+## Review 1, item by item
+| # | finding | state |
+|---|---|---|
+| P1 | old-base modes out-bid the lane | Fixed. Until its lane ends an engine bot is offered only ward and shop modes, capped at 0.44, and the other desire functions are not called. Team calls are capped under the lane for everyone; role ideas are capped for cores (runes for the mid excepted). Knob `kl_lane_only` 1 = no team, no role ideas, no old-base modes at all. |
+| P2 | level-1 fight read too gloomy | Fixed. An enemy's skill points are spread over its three basic spells (a spell with under one expected point counts by that share). A level-1 2v2 at full health now reads 0.46 to 0.62 from the four seats (was 0.17 to 0.26). |
+| P3 | lane / retreat oscillation | Fixed. In lane a bot leaves only when dying or focused (hit by a hero, under 50% health, read says leave). A retreat holds 3 s, any other intent 1.5 s unless the new one is urgent or clearly better. "Leave" has the same time hold as "commit". 2v2 arena: 10 to 24 switches in five minutes per bot (limit 30). |
+| P4 | lane spot out of last-hit reach | Fixed. The keep-out from enemy heroes applies only when the lane is really lost, the bot is hurt, or the plan says safe, and never further than walk-in distance from the creeps. The single-creep-hit step-back is gone (two or more creeps on the bot still make it step out). The scan reach is 450 melee / 350 ranged. |
+| P5 | ping spam | Fixed. The per-intent ping and the per-error ping are removed. The only pings left are the seven counters at 5/10/20/30 minutes, and only with `trace_ping` 1. Chat: trace lines only with `trace` 1; the team brain's replies to the person's orders are the one other source. |
+| P6 | crashes | Fixed. A unit is "there" only if it is a real handle, alive, in sight and has a place; every unit list is cleaned once when the frame's context is built. A non-unit table or a nil place is skipped and written down once per call site (`KLN`). The error chain is now built from the call stack by hand. |
+| P7 | `tried` counted orders | Fixed. One count per try; every try ends as got / early / late / lost / dropped, in `KLS` as `try=` and `dtry=`, with `err` (ms the creep died before the expected landing), `sw` (intent switches), `near` (enemy creeps that died within 900), and time shares `t=lane/fight/retreat/heal/base/other/dead`. |
+| - | supports take cores' last hits | Tightened: only a creep the core is more than 1100 from. Still too many in the arena (see below). |
+| - | attack point / attack speed | Kept, with a check: each clean swing's real delay is measured against the expected one and the difference is learned (`bias=` in `KLS`); late or early outcomes also shift the lead (`lead=`). |
+
+## What I found while reproducing E2 offline
+- **The old base's own last-hit code reads the creeps' attack animation** (activity 1503, cycle 0..1) and the
+  game's list of attack projectiles on the creep. I had been using last-attack times and noting launches myself,
+  which nothing in the old base confirms for creeps. Prediction now uses the animation cycle and the game's
+  projectile list first, and falls back to my method. The arena shows either pair alone is enough; with neither,
+  last hits collapse (4 in five minutes).
+- **A `KLA` line at 1:30 and 5:00 says which of those signals the real game gives**:
+  `KLA looks= tgt= last= anim= cyc= act= shots= noted=`. `anim=0` or `shots=0` there is the answer to risk 2.
+- **Timing is brittle.** A 54 ms error in the expected landing time halved the last hits in the arena. That is why
+  the swing delay is now measured and learned.
+- **The bot's own animation decides commitment** when the game reports it, so an order is never taken back inside
+  a swing the bookkeeping missed.
+- **Denies were set far too high.** Real cores deny 3 (Herald) to 9 (tier 1) in ten minutes and supports 1 to 2;
+  the engine was playing 90% of chances and paying for it in last hits. `denyRate` is now 0.06 to 0.30 and
+  supports take a fifth of that.
+
+## Gates
+| gate | result |
+|---|---|
+| suite green, both runtimes | not re-run in full at the head (see the top of this addendum); `test_kl_engine.py` 94 passed |
+| hostile mock (handles with no place, plain tables and nils in unit lists, nil lane front), 2 minutes of 2v2 | 0 errors (`test_gate_a_hostile_api_does_not_break_the_engine`) |
+| 0 pings and 0 chat lines with default knobs, 5 minutes of 2v2 | yes |
+| at most 6 switches a minute | yes (2 to 5) |
+| lane-only knob | `kl_lane_only` 1 |
+| old-base desires at 0.9 never win in lane, are never asked | yes |
+| **2v2 levelling lane at 6000 in band** | **No.** Four seeds, five minutes: the two cores average 9.8 last hits each (band 18 to 25 for pos 1, 16 to 23 for pos 3). One seed gave 14 and 18. Supports take 4.5 and 7.2 where real supports take about 3. At 2000 the cores get 8.0 and 5.5. |
+
+Where the missing last hits go in the arena: early hits when a hero's expected hit on the same creep does not
+come; creeps that die within reach with no try; the supports' share; one or two trips home.
+
+## Full takeover (Will's decision): not started; what it needs
+What the engine already owns: lane, fights, retreats, spells for every hero (generic layer), about 43 item
+actives, TP, runes, stacks, pulls, buyback through the team brain, team plans, role brains.
+
+Still the old base's, to be written:
+1. Skill-up (builds.lua has the orders; needs `ActionImmediate_LevelAbility` from our loop).
+2. Purchases and courier (roles' shopping lists + builds_data; `ActionImmediate_PurchaseItem`, courier actions,
+   secret shop walks, selling, backpack swaps).
+3. Consumables and the items with no engine rule (tango, salve, clarity, wand, bottle, wards, dust, smoke, armlet,
+   Midas, neutral items).
+4. Farming after the lane, pushing, defending, Roshan as engine executors (roles and team propose most of these
+   already; the executors are thin).
+5. Glyph, the scan, picking up dropped items and the Aegis.
+6. A native fail-safe (hold the lane spot, or walk to the tower) in place of the old base.
+7. Minions (illusions, summons): `MinionThink`.
+
+What Valve's API forces us to keep as file names (our own content): `hero_selection.lua` (picks, lanes, names),
+`team_desires.lua`, and `bot_generic.lua` for the takeover `Think` and `MinionThink`. I have not verified in a
+game whether `AbilityLevelUpThink`, `ItemPurchaseThink` and `CourierUsageThink` are still called under a full
+takeover; the safe design is to do all three from our own `Think`.
+
+## For the next lane test
+Lineup knobs: `kl_lane_only` 1, `trace` 1, `trace_ping` 0. Stop at 10:30. Read per engine bot:
+1. `KLA` at 1:30: are `anim` and `shots` above zero?
+2. `KLS 10`: `near` against `lh` (is the bot where creeps die), `try=got/early/late/lost/dropped`, `err`, `bias`,
+   `lead`, `sw` (should be under 60), `t=` (lane share should be above 80).
+3. Any `KLE` or `KLN` line.
