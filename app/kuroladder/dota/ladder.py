@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEROES = json.load(open(os.path.join(HERE, "heroes.json"), encoding="utf-8"))
 GSI_PORT = 47816
 PLACEMENTS = 5
-ROSTER_SIZE = 5000
+ROSTER_SIZE = 10000
 
 # Dota's medals. The first seven have 5 stars each; Immortal has none.
 MEDALS = [("herald", "Herald", 0), ("guardian", "Guardian", 770), ("crusader", "Crusader", 1540), ("archon", "Archon", 2310),
@@ -134,9 +134,36 @@ def lobby_difficulty(mmr):
     return "Easy" if mmr < 300 else "Medium" if mmr < 1540 else "Hard"
 
 
+# A hard reset: raise this and every Dota save starts over on next launch (all MMR back to placement, a fresh
+# roster). The old save is kept beside it as dota_before_reset_<n>.db. 1 = 12 Dec 2026, with the roster at 10,000.
+RESET_EPOCH = 1
+
+
+def _hard_reset(db_path):
+    marker = os.path.join(os.path.dirname(db_path), "dota_reset.txt")
+    try:
+        done = int(open(marker, encoding="utf-8").read().strip() or 0)
+    except (OSError, ValueError):
+        done = 0
+    if done >= RESET_EPOCH:
+        return
+    if os.path.exists(db_path):
+        keep = os.path.join(os.path.dirname(db_path), "dota_before_reset_%d.db" % RESET_EPOCH)
+        if os.path.exists(keep):
+            os.remove(keep)
+        os.replace(db_path, keep)
+        for ext in ("-wal", "-shm", "-journal"):
+            if os.path.exists(db_path + ext):
+                os.replace(db_path + ext, keep + ext)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write(str(RESET_EPOCH))
+
+
 class DotaLadder:
     def __init__(self, path=None):
         self.path = path or os.path.join(data_dir(), "dota.db")
+        if path is None:
+            _hard_reset(self.path)
         self.lock = threading.RLock()
         self.db = _DB(self.path, self.lock)
         self.db.executescript("""

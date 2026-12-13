@@ -1,7 +1,7 @@
 {
- "version": "1.9.5",
- "notes": "Fixes from a long stress test: joining the shared ladder with the name box empty no longer registers you as \"Player\"; opening the app twice while it is starting no longer runs two ladders on one save; a clock set back across a month end no longer starts a new act; the Play page fits with the friends bar open; bad input gets a readable message instead of an error.\nBot conversations in general chat are now written with real game knowledge (units, heroes, items, ranks).\nLearn has a new Attack timings tab: five standard timing attacks for each race, with the minute they hit, what you leave with, how to get there and what to do if it fails. Filter by matchup.\nGrandmaster on the shared ladder now has members. The list is drawn once a day from the top 50 players who have reached the Masters line, and nobody enters or leaves in between.\nTo stay a Grandmaster you play 15 ranked games every three weeks. The count only starts once you are in; fall short and you are left out until you have played them.\nAlso in 1.9: StarCraft II chat and bot friends, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
+ "version": "1.9.6",
+ "notes": "Clans: start a clan with a name and tag, invite friends, and climb the clan ladder. Bots found, join and leave clans over the season too, so the list fills up on its own. A clan needs 3 rated members for a place on the clan ladder.\nAlso in 1.9: StarCraft II chat and bot friends with conversations written from real game knowledge, Attack timings in Learn, Grandmaster members, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
  "file": "update/KuroLadder_update.zip",
- "size": 596409,
- "sha256": "e2e8ef7e11930fc4ff98a1a4bca56a21600e8b81c079b522dbef94a5ea6fe5d6"
+ "size": 673887,
+ "sha256": "030f0d66463f838cbf9c57070da5b5be07927295a38823ac9b907cddfd5e41b7"
 }

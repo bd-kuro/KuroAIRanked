@@ -225,3 +225,14 @@ def test_reference_has_every_medal_and_feeds_learn_and_tune():
     # the rank signal is in it: a pos 1 at Immortal last hits more at 10:00 than one at Herald
     assert tune._target(6, 1, "lh10") > tune._target(0, 1, "lh10") + 10
 
+
+
+def test_hard_reset_once(tmp_path):
+    from kuroladder.dota import ladder as L
+    db = tmp_path / "dota.db"
+    db.write_text("old")
+    L._hard_reset(str(db))
+    assert not db.exists() and (tmp_path / ("dota_before_reset_%d.db" % L.RESET_EPOCH)).read_text() == "old"
+    db.write_text("new")
+    L._hard_reset(str(db))          # already done: the new save stays
+    assert db.read_text() == "new"
