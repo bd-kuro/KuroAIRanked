@@ -464,6 +464,20 @@ class OnlineLadder(Ladder):
                         pass
                 except NetError:
                     pass
+            if force or now - getattr(self, "last_scene", 0) > 120:
+                self.last_scene = now
+                try:                                    # the scene: upsets, streaks, cups and clans from the service
+                    from . import scene
+                    clans = force or now - getattr(self, "last_scene_clans", 0) > 1800
+                    if clans:
+                        self.last_scene_clans = now
+                    data = self.net.call("/scene?limit=60&after=%d%s" % (int(self.store.get("scene_after") or 0), "&clans=1" if clans else ""), timeout=12)
+                    with self.lock:
+                        self.store.set("scene_after", scene.take_remote(self, data or {}))
+                except NetError:
+                    pass
+                except Exception:                       # the scene must never stop the ladder's own sync
+                    pass
             self.retry_pending()
         finally:
             self.sync_lock.release()

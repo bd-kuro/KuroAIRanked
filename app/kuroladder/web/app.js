@@ -62,7 +62,7 @@ const pname = (r) => `${r.clan ? `<span class="clan">&lt;${esc(r.clan)}&gt;</spa
 // one section per game, then the things that belong to the app as a whole
 const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["chat", "Chat"], ["friends", "Friends"], ["matches", "Matches"], ["stats", "Stats"], ["learn", "Learn"], ["events", "Tournaments"], ["orgs", "Orgs"], ["clans", "Clans"], ["profile/0", "Profile"],
   ["", "Dota 2"], ["dota", "Play"], ["dladder", "Ladder"], ["dchat", "Chat"], ["dfriends", "Friends"], ["dteams", "Teams"], ["dmatches", "Matches"], ["dstats", "Stats"], ["dlearn", "Learn"], ["dcups", "Tournaments"], ["dprofile", "Profile"],
-  ["", "KuroLadder"], ["inbox", "Inbox"], ["settings", "Settings"], ["dev", "Dev tools"]];
+  ["", "KuroLadder"], ["scene", "Scene"], ["inbox", "Inbox"], ["settings", "Settings"], ["dev", "Dev tools"]];
 const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams", clan: "clans" };      // pages that light up another entry
 // each game's section of the menu can be folded away; the choice is remembered on this PC
 function navShut() { if (S.navShut) return S.navShut; try { return JSON.parse(localStorage.getItem("kl_nav_shut") || "{}") || {}; } catch (e) { return {}; } }
@@ -113,7 +113,7 @@ async function render() {
     if (!S.state) await refreshState();
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
-    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
+    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, scene: pageScene, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
     // a page that takes long to answer (the ladder is working out the days the app was closed) says so instead of sitting silent
     const slow = setTimeout(() => toast("Catching up on what happened while the app was closed. One moment."), 1800);
     try { await fn(arg); } finally { clearTimeout(slow); }
@@ -605,7 +605,8 @@ async function pageMatch(id, chkOverride) {
 
 /* ---------------------------------------------------------------- living world: news, inbox, rivals, stories, recap */
 const isRival = (id) => !!(S.state && (S.state.rivals || []).some((r) => r.id === id));
-const newsLine = (n) => `<div class="it">${n.ids && n.ids[0] != null ? `<span class="link" onclick="go('profile/${n.ids[0]}')">${esc(n.text)}</span>` : `<span>${esc(n.text)}</span>`}<span class="t">${ago(n.ts)}</span></div>`;
+// a line opens what it is about: its page (an offer opens the Orgs or Teams page), else the first player it names
+const newsLine = (n) => `<div class="it">${n.link ? `<span class="link" onclick="go('${esc(n.link)}')">${esc(n.text)}</span>` : n.ids && n.ids[0] != null ? `<span class="link" onclick="go('profile/${n.ids[0]}')">${esc(n.text)}</span>` : `<span>${esc(n.text)}</span>`}<span class="t">${ago(n.ts)}</span></div>`;
 function newsPanel(news) {
   if (!news || !news.length) return "";
   return `<div class="panel feed"><h2>Ladder news</h2>${news.slice(0, 6).map(newsLine).join("")}</div>`;
@@ -1495,7 +1496,8 @@ async function pageDotaTeams() {
       ${step("Team Ranked", `${v.ranked.teams} teams`, `Open to anyone. A ranked ladder for five-player teams: team MMR, ${v.placements} placement games, medals. Join a team near your level or found your own.`, true)}
       ${step("Challengers", `${v.sizes.chal} teams`, chalOn ? `Formed. Two league matches a week for points. When the act ends the top ${mv} move up to the Pro League${proOn ? "" : " (or the top " + v.sizes.pro + " form it)"} and the bottom ${mv} drop back to Team Ranked.` : esc(v.chal_note), chalOn)}
       ${step("Pro League", `${v.sizes.pro} teams`, proOn ? `Formed. Two league matches a week for points. When the act ends the bottom ${mv} drop to Challengers and Challengers' top ${mv} come up.` : esc(v.pro_note), proOn)}</div>`;
-  const news = v.news.filter((n) => n.mine).slice(0, 2).map((n) => `<div class="banner violet"><span>${esc(n.text)}</span><span class="small muted">${ago(n.ts)}</span></div>`).join("");
+  const offer = v.offer ? `<div class="banner violet"><span><b>Tryout:</b> ${esc(v.offer.text)} <span class="small muted">Open until ${dateStr(v.offer.until)}.</span></span><button class="btn red" id="tyes">Accept</button><button class="btn ghost" id="tno">Decline</button></div>` : "";
+  const news = offer + v.news.filter((n) => n.mine && !(v.offer && n.kind === "tryout" && n.text === v.offer.text)).slice(0, 2).map((n) => `<div class="banner violet"><span>${esc(n.text)}</span><span class="small muted">${ago(n.ts)}</span></div>`).join("");
   // standings
   const leagueTable = (rows, tier, size) => rows.length ? `<table><thead><tr><th>#</th><th>Team</th><th class="r">Played</th><th class="r">W–L</th><th class="r">Points</th></tr></thead><tbody>${rows.map((r, i) => {
       const zone = tier === "pro" ? (i >= rows.length - mv ? "dropzone" : "") : (proOn && i < mv) || (!proOn && i < v.sizes.pro) ? "upzone" : proOn && i >= rows.length - mv ? "dropzone" : "";
@@ -1513,6 +1515,7 @@ async function pageDotaTeams() {
     mine = `<div class="grid g2"><div class="panel red cut"><div class="small muted">${esc(m.tier_name)}${m.org ? " · signed by " + esc(m.org) : ""}</div><h1 style="margin:2px 0 6px">${esc(m.name)} <span class="small muted">${esc(m.tag)}</span></h1>
         ${teamTiles(m)}
         <p class="small mt8" style="margin-bottom:0">${where}</p>
+        ${m.trial ? `<p class="small mt8" style="margin-bottom:0"><b>Tryout</b> until ${dateStr(m.trial.until)}: ${m.trial.games} of ${v.tryout.games} team games played, ${m.trial.wins} won. Win half to keep the seat.</p>` : ""}
         <table class="mt"><tbody>${teamRoster(m)}</tbody></table>
         <div class="row mt">${league ? "" : `<button class="btn red big" id="tplay">Team queue</button>`}<button class="btn ghost" id="tleave">${m.founded && !league ? "Disband the team" : "Leave the team"}</button></div>
         ${m.seat_ok ? "" : `<div class="small loss mt8">Your role on the Play page doesn't match your seat here. Change it back to play team games.</div>`}
@@ -1526,13 +1529,15 @@ async function pageDotaTeams() {
   const champs = v.champions.length ? v.champions.slice().reverse().map((c) => `<p class="small" style="margin:0 0 6px"><b>${esc(c.name)}</b>: ${c.pro ? "Pro League " + esc(c.pro) : ""}${c.pro && c.chal ? ", " : ""}${c.chal ? "Challengers " + esc(c.chal) : ""}.</p>`).join("") : "";
   const mvs = v.moves ? `<p class="small" style="margin:0 0 6px"><b>${esc(v.moves.name)}</b>: ${[["up_pro", "up to the Pro League"], ["down_pro", "down to Challengers"], ["up_chal", "up to Challengers"], ["down_chal", "back to Team Ranked"]].filter(([k]) => v.moves[k].length).map(([k, t]) => `${t}: ${v.moves[k].map(esc).join(", ")}`).join("; ") || "nobody moved"}.</p>` : "";
   $("#page").innerHTML = `<h1>Dota 2 teams</h1><p class="sub">${esc(v.act.name)}: ${v.act.days_left} days left, ends ${esc(until)}. Team Ranked → Challengers → Pro League. Teams move between them at the end of each act. Team games never move your solo MMR.</p>
-    ${news}${path}${mine}
+    ${news}${path}${v.signals && v.signals.length && !v.offer ? `<div class="small muted mb">What teams see in your results: ${v.signals.map((x) => esc(x.text)).join("; ")}.${v.signals.length < 2 ? " One more and a top-32 Team Ranked team will ask you to try out." : ""}</div>` : ""}${mine}
     <div class="grid g2 mt"><div class="panel"><h2>Pro League</h2>${leagueTable(v.pro, "pro")}${proOn ? `<p class="small muted" style="margin:8px 0 0">The bottom ${mv} drop to Challengers when the act ends.</p>` : ""}</div>
       <div class="panel"><h2>Challengers</h2>${leagueTable(v.chal, "chal")}${chalOn ? `<p class="small muted" style="margin:8px 0 0">${proOn ? `The top ${mv} move up to the Pro League and the bottom ${mv} drop to Team Ranked when the act ends.` : `The top ${v.sizes.pro} form the Pro League when this act ends.`}</p>` : ""}</div></div>
     <div class="grid g2 mt">${ranked}<div class="panel"><h2>Moves and champions</h2>${mvs || champs ? mvs + champs : `<div class="empty">No act has ended since teams started. ${esc(v.chal_note || "")}</div>`}${v.news.length ? `<h3 class="mt8">News</h3>${v.news.map((n) => `<p class="small ${n.mine ? "" : "muted"}" style="margin:0 0 6px">${esc(n.text)} <span class="dim">${ago(n.ts)}</span></p>`).join("")}` : ""}</div></div>`;
   $("#page").onclick = (e) => { const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.join) { if (!m || confirm(`Leave ${m.name} and join this team?`)) act("join", { id: +b.dataset.join })(); } else if (b.dataset.fx) act("play", { fixture: +b.dataset.fx }, "dota")(); };
   if ($("#tplay")) $("#tplay").onclick = (e) => { e.stopPropagation(); act("play", {}, "dota")(); };
+  if ($("#tyes")) $("#tyes").onclick = (e) => { e.stopPropagation(); if (!m || confirm(m.founded && m.tier === "ranked" ? `Accepting disbands ${m.name}. Go?` : `Leave ${m.name} for the tryout?`)) act("tryout_accept")(); };
+  if ($("#tno")) $("#tno").onclick = (e) => { e.stopPropagation(); act("tryout_decline")(); };
   if ($("#tfound")) $("#tfound").onclick = (e) => { e.stopPropagation(); act("found", { name: $("#tname").value })(); };
   if ($("#tleave")) $("#tleave").onclick = (e) => { e.stopPropagation(); if (confirm(m.founded && m.tier === "ranked" ? `Disband ${m.name}? It leaves Team Ranked for good.` : `Leave ${m.name}?`)) act("leave")(); };
 }
@@ -1543,19 +1548,59 @@ async function pageDotaTeam(id) {
       <table class="mt"><tbody>${teamRoster(t)}</tbody></table></div><div class="panel"><h2>Recent matches</h2>${teamRecent(t)}</div></div>`;
 }
 
+/* ---------------------------------------------------------------- the Scene: one feed for both games */
+const SCENE_KIND = { org_sign: "Signing", org_trial: "Trial", org_trial_pass: "Signing", org_trial_fail: "Trial", org_release: "Release", org_transfer: "Transfer",
+  org_promote: "Promotion", org_move: "Roster", org_window: "Window", org_new: "New org", org_fold: "Org folds", org_scout: "Scouting", org_leave: "Roster",
+  upset: "Upset", streak: "Streak", streak_end: "Streak", cup: "GM Cup", clan: "Clan", result: "Result", top1: "Number one", gm: "Grandmaster",
+  masters: "Masters", circuit: "Circuit", team_league: "League", team_roster: "Roster", team_disband: "Disband", team_new: "New team",
+  team_transfer: "Transfer", team_window: "Window", team_act: "Act", team_tryout: "Tryout", team_news: "Teams" };
+const SCENE_HOT = new Set(["upset", "org_transfer", "cup", "result", "team_transfer", "org_fold", "org_new", "top1"]);
+async function pageScene(arg) {
+  const tab = ["sc2", "dota", "mine"].includes(arg) ? arg : "all";
+  const v = await api("scene?game=" + tab + "&limit=150");
+  const tabs = [["all", "Everything"], ["sc2", "StarCraft II"], ...(v.dota || tab === "dota" ? [["dota", "Dota 2"]] : []), ["mine", "About you"]]
+    .map(([k, n]) => `<button class="${tab === k ? "on" : ""}" data-t="${k}">${n}</button>`).join("");
+  const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  let last = "", rows = "";
+  for (const x of v.items) {
+    const d = day(x.ts);
+    if (d !== last) { rows += `<h3 class="mt8" style="margin-bottom:4px">${esc(d)}</h3>`; last = d; }
+    const open = x.link ? `go('${esc(x.link)}')` : x.ids && x.ids[0] != null ? (x.game === "dota" ? `go('dteams')` : `go('profile/${x.ids[0]}')`) : "";
+    const label = SCENE_KIND[x.kind] || "News";
+    rows += `<div class="it"${x.mine ? ' style="border-left:2px solid var(--red2);padding-left:8px"' : ""}><span><span class="badge${SCENE_HOT.has(x.kind) ? " red" : ""}" style="min-width:74px;text-align:center">${esc(label)}</span>
+      ${tab === "all" ? `<span class="small muted">${x.game === "dota" ? "Dota 2" : "SC2"}</span> ` : ""}${open ? `<span class="link" onclick="${open}">${esc(x.text)}</span>` : `<span>${esc(x.text)}</span>`}</span><span class="t">${ago(x.ts)}</span></div>`;
+  }
+  $("#page").innerHTML = `<h1>Scene</h1><p class="sub">What is happening around the ladders: signings, trials and releases, transfers, upsets, streaks, league and cup results${v.dota ? ", and the Dota teams' moves" : ""}. Every line comes from games that were played${v.shared ? " (upsets, streaks and Grandmaster Cups come from the shared ladder)" : ""}.</p>
+    <div class="tabs mb" id="stabs">${tabs}</div>
+    <div class="panel feed">${rows || `<div class="empty">${tab === "mine" ? "Nothing about you yet. Climb, win against players above you or make the Legend League's top 32 and the orgs will notice." : "Quiet so far. Give the ladder a little while."}</div>`}</div>`;
+  $("#stabs").onclick = (e) => { const b = e.target.closest("button"); if (b) go("scene" + (b.dataset.t === "all" ? "" : "/" + b.dataset.t)); };
+}
+
 /* ---------------------------------------------------------------- StarCraft II organizations */
 async function pageSc2Orgs() {
   const v = await api("sc2_orgs");
   const act = (what) => async () => { try { await api("sc2_orgs", { what }); pageSc2Orgs(); } catch (e) { toast(e.message); } };
-  const who = (w) => (w.me ? `<b style="color:var(--red2)">${esc(w.name)}</b> <span class="badge red">you</span>` : `<a href="#/profile/${w.id}"><b>${esc(w.name)}</b></a> <span class="small muted">${esc(w.league)}</span>`);
-  const offer = v.offer ? `<div class="banner violet"><span><b>${v.offer.tier === "t1" ? "Call-up" : "Trial offer"}:</b> ${esc(v.offer.text)}</span><button class="btn red" id="oyes">Accept</button><button class="btn ghost" id="ono">Decline</button></div>` : "";
+  const form = (w) => (w.form == null ? "" : ` <span class="small ${w.form >= 0 ? "win" : "loss"}" title="MMR over the last week">${signed(w.form)}</span>`);
+  const who = (w) => (w.me ? `<b style="color:var(--red2)">${esc(w.name)}</b> <span class="badge red">you</span>${w.kind === "trial" && w.end ? ` <span class="small muted">trial to ${dateStr(w.end)}</span>` : ""}`
+    : `<a href="#/profile/${w.id}"><b>${esc(w.name)}</b></a> <span class="small muted">${esc(w.league)}</span>${form(w)}${w.kind === "trial" && w.end ? ` <span class="small muted">trial to ${dateStr(w.end)}</span>` : ""}`);
+  const kindName = { trial: "Trial offer", academy: "Academy offer", main: "Call-up" };
+  const offer = v.offer ? `<div class="banner violet"><span><b>${kindName[v.offer.kind] || "Offer"}:</b> ${esc(v.offer.text)} <span class="small muted">Open until ${dateStr(v.offer.until)}.</span></span><button class="btn red" id="oyes">Accept</button><button class="btn ghost" id="ono">Decline</button></div>` : "";
+  const r = v.rules;
+  const sig = v.signals && v.signals.length ? `<ul class="small" style="margin:6px 0 0 18px;padding:0">${v.signals.map((x) => `<li>${esc(x.text)}</li>`).join("")}</ul>` : "";
   const mine = v.me ? `<div class="panel red cut mb"><div class="small muted">Your contract</div><h1 style="margin:2px 0 6px">${esc(v.me.org)} <span class="small muted">${esc(v.me.tag)}</span></h1>
-      <div class="muted">${v.me.tier === "t1" ? "Main roster, Pro League" : "Academy"} since ${dateStr(v.me.since)}.</div><div class="row mt"><button class="btn ghost" id="oleave">Leave the org</button></div></div>`
-    : `<div class="panel mb"><h2>No contract</h2><p class="muted" style="margin:0">${v.tier === "t2" ? "You earned a place in Challengers, so the academies are watching. An offer comes to your inbox and shows up here." : v.tier === "t1" ? "You're a pro. A main roster will call." : "Orgs scout Challengers. Finish an act in the Legend League's top 32 to earn a place there, and an academy will get in touch."}</p></div>`;
-  $("#page").innerHTML = `<h1>Organizations</h1><p class="sub">Eight orgs sign the circuit's players: two pros on the main roster, two Challengers in the academy. ${v.circuit_started ? "" : "The Pro League is not formed yet, so for now their main rosters hold the top of the ladder. "}A contract is a tag and a team; it never changes a rating.</p>
-    ${offer}${mine}<div class="grid g2">${v.orgs.map((o) => `<div class="panel"><h2>${esc(o.name)} <span class="small muted">${esc(o.tag)}</span></h2>
+      <div class="muted">${v.me.kind === "main" ? "Main roster" : v.me.kind === "trial" ? `On trial with the academy until ${dateStr(v.me.end)}: play ${r.trial_games} games (ranked or Legend League) and hold your MMR or win half of them` : "Academy"} · since ${dateStr(v.me.since)}${v.me.kind !== "trial" ? ` · contract runs through ${esc(v.me.until)}` : ""}.</div>
+      <div class="small muted mt8">A contract is a tag, a roster place and news. Your tier in the circuit is still yours to earn: Legend League, then Challengers, then the Pro League.</div>
+      <div class="row mt"><button class="btn ghost" id="oleave">Leave the org</button></div></div>`
+    : `<div class="panel mb"><h2>No contract</h2><p class="muted" style="margin:0">${v.scout ? `Scouts from <b>${esc(v.scout.org)}</b> are watching your games. ` : ""}${v.tier === "t2" ? "You earned a place in Challengers, so the academies are watching." : v.tier === "t1" ? "You're a pro. A main roster will call." : `Orgs scout results: a climb of ${r.rise}+ MMR in a week, reaching Diamond or Masters, a top-32 place in the Legend League, and wins over players ${r.giant_gap}+ MMR above you. Two of those and an org offers a ${r.trial_days}-day trial.`}</p>
+      ${sig ? `<div class="small muted mt8">What a scout sees in your results right now:</div>${sig}` : ""}</div>`;
+  const win = v.window && v.window.open ? `<div class="banner violet"><span><b>Transfer window open</b> until ${dateStr(v.window.until)}: orgs can sign players under contract elsewhere.</span></div>` : "";
+  const log = v.log.length ? v.log.slice(0, 25).map((x) => `<div class="it"><span>${x.ids && x.ids[0] != null ? `<span class="link" onclick="go('profile/${x.ids[0]}')">${esc(x.text)}</span>` : esc(x.text)}</span><span class="t">${ago(x.ts)}</span></div>`).join("") : `<div class="empty">No moves yet.</div>`;
+  $("#page").innerHTML = `<h1>Organizations</h1><p class="sub">${v.orgs.length} orgs. Each has a main roster (${r.main} seats: Pro League players${v.circuit_started ? "" : "; until the Pro League forms, the top of the ladder"}), an academy (${r.academy}: Challengers members, then the Legend League's best) and room for a trialist. Contracts run to the end of an act; the first ${r.transfer_days} days of an act are the transfer window. A contract never changes a rating or a tier.</p>
+    ${offer}${win}${mine}<div class="grid g2"><div><div class="grid g2">${v.orgs.map((o) => `<div class="panel"><h2>${esc(o.name)} <span class="small muted">${esc(o.tag)}</span></h2>
       <div class="small muted">Main roster</div><div class="mb">${o.main.map(who).join("<br>") || `<span class="muted">open seats</span>`}</div>
-      <div class="small muted">Academy</div><div>${o.academy.map(who).join("<br>") || `<span class="muted">open seats</span>`}</div></div>`).join("")}</div>`;
+      <div class="small muted">Academy</div><div>${o.academy.map(who).join("<br>") || `<span class="muted">open seats</span>`}</div>
+      ${o.trial.length ? `<div class="small muted mt8">On trial</div><div>${o.trial.map(who).join("<br>")}</div>` : ""}</div>`).join("")}</div></div>
+      <div class="panel feed"><h2>Recent moves</h2>${log}<div class="mt8"><a href="#/scene/sc2" class="small">The whole scene</a></div></div></div>`;
   if ($("#oyes")) $("#oyes").onclick = act("accept"); if ($("#ono")) $("#ono").onclick = act("decline");
   if ($("#oleave")) $("#oleave").onclick = () => { if (confirm("Leave " + v.me.org + "?")) act("leave")(); };
 }

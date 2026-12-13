@@ -13,6 +13,7 @@ import SEED3 from "./seed3.js";
 import SEED4 from "./seed4.js";
 import { convoTick, convosView } from "./convos.js";
 import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
+import { SCENE_SCHEMA, PER_TICK as SCENE_PER_TICK, PER_DAY as SCENE_PER_DAY, KEEP as SCENE_KEEP, botGameItems, humanGameItems, cupItems, sceneInsertSql, sceneRows, sceneRoom, sceneView } from "./scene.js";
 
 const VERSION = 1;
 const STEP = 60, SLOT = 900, SLOTS_PER_DAY = 96, MAX_CATCHUP = 45 * 86400;
@@ -309,8 +310,10 @@ const SCHEMA = [
     losses INTEGER DEFAULT 0, s_wins INTEGER DEFAULT 0, s_losses INTEGER DEFAULT 0, streak INTEGER DEFAULT 0,
     best_streak INTEGER DEFAULT 0, placements_left INTEGER DEFAULT 5, ranked INTEGER DEFAULT 0, last_played REAL DEFAULT 0,
     PRIMARY KEY (player_id, race))`,
+  // the scene (schema 12): short news items written from real games and cups (server/src/scene.js)
+  ...SCENE_SCHEMA,
 ];
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const SEED3_FIRST = JSON.parse(SEED3.chunks[0])[0][0];      // the first id of the December 12 batch
 const SEED4_FIRST = JSON.parse(SEED4.chunks[0])[0][0];      // the first id of the December 13 batch
 
@@ -693,6 +696,8 @@ async function tick(env, now, maxSteps = 10) {
   const holds = new Set((await all(env, "SELECT bot_id FROM holds WHERE until > ?", now)).map((r) => r.bot_id));
   const cache = new Map(), dirty = new Set();
   let games = [], finished = 0, started = 0, steps = 0;
+  let scene = [], sceneTick = 0;
+  sceneRoom(st, now);
   const busy = new Set();
   for (const g of live) { busy.add(g.a); busy.add(g.b); }
 
@@ -713,13 +718,15 @@ async function tick(env, now, maxSteps = 10) {
       dirty.clear();
     }
     if (games.length) { stmts.push(gameInsert(env, games)); games = []; }
+    if (scene.length) { stmts.push(run(env, sceneInsertSql, sceneRows(scene))); st.scene.n += scene.length; scene = []; }
     stmts.push(setMeta(env, "sim_time", t));
-    stmts.push(setMeta(env, "state", JSON.stringify({ sessions, ready, live, hist, pro_week: st.pro_week || null, lines_at: st.lines_at || 0 })));
+    stmts.push(setMeta(env, "state", JSON.stringify({ sessions, ready, live, hist, pro_week: st.pro_week || null, lines_at: st.lines_at || 0, scene: st.scene })));
     stmts.push(...extra);
     await batch(env, stmts);
   };
   const apply = (w, l, wRace, lRace, ts, map, dur, note) => {
     const wBefore = w.mmr, lBefore = l.mmr;
+    const wRanked = isRanked(w), lRanked = isRanked(l), lStreakBefore = l.streak;
     const dw = botDelta(w, lBefore, true, seasonNo), dl = botDelta(l, wBefore, false, seasonNo);
     w.mmr = Math.min(BOT_MMR_MAX, w.mmr + dw);
     l.mmr = Math.max(600, l.mmr + dl);
@@ -732,11 +739,18 @@ async function tick(env, now, maxSteps = 10) {
     }
     games.push([ts, w.id, l.id, w.id, map, dur, r1(wBefore), r1(lBefore), r1(w.mmr - wBefore), note, wRace, lRace,
       r1(w.mmr), r1(l.mmr), w.name, l.name, null]);
+    // the scene: a few items a minute at most, a few hundred a day (server/src/scene.js)
+    if (sceneTick < SCENE_PER_TICK && st.scene.n + scene.length < SCENE_PER_DAY) {
+      const items = botGameItems({ w: w.id, l: l.id, wName: w.name, lName: l.name, wBefore, lBefore, wAfter: w.mmr, lStreakBefore,
+        wStreak: w.streak, wRanked, lRanked }, LINES[4], ts).slice(0, SCENE_PER_TICK - sceneTick);
+      sceneTick += items.length; scene.push(...items);
+    }
   };
 
   let day = Math.floor((t + 4 * 3600) / 86400), slot = Math.floor(t / SLOT);
   while (t + STEP <= now && steps < maxSteps) {
     t += STEP; steps += 1; CLOCK = t;
+    sceneTick = 0;                // the scene's allowance is per simulated minute
     // 1. games that have ended
     const done = live.filter((g) => g.end <= t).sort((x, y) => x.end - y.end);
     if (done.length) {
@@ -882,6 +896,7 @@ function newDay(env, t) {
     run(env, `UPDATE bots SET pot=max(900.0, pot - 250 - (abs(random()) % 450)), activity=round(max(0.3, activity*0.6), 2), arc='falling'
         WHERE state=0 AND ${PCT} < 180`),
     run(env, "DELETE FROM games WHERE id < (SELECT MAX(id) FROM games) - ?1", KEEP_GAMES),
+    run(env, "DELETE FROM scene WHERE id <= (SELECT MAX(id) FROM scene) - ?1", SCENE_KEEP),
     run(env, "DELETE FROM holds WHERE until < ?1", t),
     run(env, "DELETE FROM friend_games WHERE created < ?1", t - 30 * 86400),
   ];
@@ -962,7 +977,11 @@ async function runProCup(env, t, key, week) {
   }
   const n = (await first(env, "SELECT COUNT(*) AS n FROM pro_events WHERE season=?", key)).n + 1;
   const state = { kind: "pro", size: 16, bo: PRO_BO, rounds: ["Round of 16", "Quarterfinals", "Semifinals", "Final"], entrants, bracket, champion, out };
-  await run(env, "INSERT OR IGNORE INTO pro_events (season, week, name, ts, state) VALUES (?,?,?,?,?)", key, week, `Grandmaster Cup Week ${n}`, t, JSON.stringify(state)).run();
+  const res = await go(run(env, "INSERT OR IGNORE INTO pro_events (season, week, name, ts, state) VALUES (?,?,?,?,?)", key, week, `Grandmaster Cup Week ${n}`, t, JSON.stringify(state)));
+  if (res.meta && res.meta.changes) {
+    const items = cupItems(`Grandmaster Cup Week ${n}`, state, t);
+    if (items.length) await go(run(env, sceneInsertSql, sceneRows(items)));
+  }
   return true;
 }
 async function proView(env, now) {
@@ -1491,6 +1510,12 @@ async function result(env, p, body, now, ctx) {
     release,
     run(env, "DELETE FROM meta WHERE key IN ('ladder','roster')"),
   ]);
+  // the scene: a win over a much higher-rated bot, a win streak milestone. Written after the game is saved and never in
+  // the same batch, so a database the cron has not upgraded yet (no scene table) cannot cost anyone a game.
+  try {
+    const items = humanGameItems({ who: -p.id, name: p.name, b: b.id, bName: b.name, before, bBefore, after: e.mmr, won, placement, streak: e.streak }, now);
+    if (items.length) await go(run(env, sceneInsertSql, sceneRows(items)));
+  } catch (err) { /* the scene is a nicety */ }
   return json({ counted: true, race, before, after: e.mmr, delta, placement, placements_left: e.placements_left, ranked: !!e.ranked,
     bot: { before: bBefore, after: b.mmr }, progress: earned, me: mine(p) });
 }
@@ -1655,6 +1680,7 @@ export default {
         if (path === "/ladder") return await ladder(env, now);
         if (path === "/roster") return await roster(env, now);
         if (path === "/pro") return await proView(env, now);
+        if (path === "/scene") return json(await sceneView(convoDb(env), url));
         if (path === "/profile") return await profile(env, Number(url.searchParams.get("id")) || 0);
         if (path === "/catalog") return json({ achievements: ACHIEVEMENTS, level_max: LEVEL_MAX, level_base: 400, level_step: 100 });
         if (path === "/avatar") return await avatarGet(env, Number(url.searchParams.get("id")) || 0);
