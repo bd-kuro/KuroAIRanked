@@ -34,6 +34,7 @@ local function fileOf(name)
 	local rest = name:match("^bots/kl/(.+)$")
 	if rest then return R.klRoot .. "/" .. rest .. ".lua", "bots/kl/" .. rest .. ".lua" end
 	rest = name:match("^bots/kuro/(.+)$")
+	if rest and R.noSkill and rest == "skill" then return nil end
 	if rest then return R.kuroRoot .. "/" .. rest .. ".lua", "bots/kuro/" .. rest .. ".lua" end
 	return nil
 end

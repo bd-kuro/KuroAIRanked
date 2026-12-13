@@ -177,7 +177,7 @@ function M.MaybeCall(S, plan)
 	local pit = M.Pit(S)
 	if mis ~= "over" then
 		for _, v in ipairs(S.seen) do
-			if v.live and v.loc ~= nil and U.dist(v.loc, pit) < knob("rosh_seen_range", 2200) then return wait("they are at the pit") end
+			if (v.live or v.visible) and v.loc ~= nil and U.dist(v.loc, pit) < knob("rosh_seen_range", 2200) then return wait("they are at the pit") end
 		end
 	end
 	-- the call lasts long enough for the team to get there: the third-nearest healthy ally's walk, plus a little

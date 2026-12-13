@@ -29,7 +29,9 @@ class Rig:
         self.lua = mod.LuaRuntime(unpack_returned_tuples=True)
         self.mock = self.lua.eval("dofile(...)", os.path.join(HERE, "mock_api.lua"))
         self.rig = self.lua.eval("dofile(...)", os.path.join(HERE, "kl_rig.lua"))
-        self.rig.init(self.mock, KL, KURO if kuro else os.path.join(HERE, "no_such_dir"))
+        self.rig.init(self.mock, KL, KURO)
+        if not kuro:
+            self.rig.noSkill = True             # kuro/skill.lua not installed (report.lua still is)
         self._fns = {}
 
     def table(self, d):

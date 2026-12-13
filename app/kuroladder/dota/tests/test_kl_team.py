@@ -517,3 +517,445 @@ def test_free_tower_and_not_with_an_enemy_seen(rig):
     """, at=60 * 12)
     lane, lane2 = v
     assert lane == 1 and lane2 is None
+
+
+# ------------------------------------------------------------------------------------------------ Roshan
+ROSH_HIT = """
+    -- three of ours hitting him at the pit
+    local R = g.W.roshan
+    local pit = R._loc
+    for _, pid in ipairs({ %s }) do
+        local h = rig.pin(g, pid, pit.x + 100, pit.y + 100, 9999)
+        h._attackTarget = R
+    end
+"""
+
+
+def test_roshan_latch_starts_with_three_hitting_and_stops_outnumbered(rig):
+    v = rig.run(ROSH_HIT % "0, 1, 2" + """
+        local Rosh = rig.req(g, RAD, "bots/kl/team/roshan")
+        rig.step(g, 1)
+        local S = rig.teamTick(g, RAD)
+        local r = Rosh.Rec(RAD)
+        local latched = r.latch ~= nil
+        -- four of theirs turn up at the pit
+        for pid = 5, 8 do rig.pin(g, pid, pit.x + 300, pit.y, 9999) end
+        rig.step(g, 1)
+        S = rig.teamTick(g, RAD)
+        return latched, r.latch == nil, r.restAt ~= nil and r.restAt - S.t
+    """, at=60 * 30)
+    latched, stopped, rest = v
+    assert latched and stopped and rest == pytest.approx(300, abs=1)
+
+
+def test_roshan_latch_wins_over_everything_and_the_tank_steps_out(rig):
+    v = rig.run(ROSH_HIT % "0, 1, 2" + """
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local out, ctx = rig.assign(g, 1)
+        local best = rig.best(out)
+        local mult, cap = T.Weigh(ctx, { kind = "farm", score = 0.8 })
+        local m2, cap2 = T.Weigh(ctx, { kind = "base", data = { kind = "push_mid" }, score = 0.8 })
+        -- a support he is hitting, at half health, steps out
+        local sup = rig.pin(g, 4, pit.x + 50, pit.y, 9999, 0.5)
+        R._attackTarget = sup
+        rig.step(g, 0.5)
+        rig.teamTick(g, RAD)
+        local out4 = rig.assign(g, 4)
+        local b4 = rig.best(out4)
+        return best.why, best.score, cap, b4.why
+    """, at=60 * 30)
+    why, score, cap, why4 = v
+    assert why == "roshan: kill him" and score >= 0.95 and cap == pytest.approx(0.3)
+    assert why4 == "roshan: step out"
+
+
+def test_roshan_call_waits_for_the_ranks_minute_and_numbers(rig):
+    body = """
+        local Rosh = rig.req(g, RAD, "bots/kl/team/roshan")
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        %s
+        rig.step(g, 1)
+        local S = rig.teamTick(g, RAD)
+        local r = Rosh.Rec(RAD)
+        return r.call ~= nil, tostring(r.why)
+    """
+    # Immortal (8000): from minute 26; Herald (300): from 31. A kill up calls; level waits for roshan_level_from.
+    kill1 = "rig.kill(g, 5) g.W.byPid[5]._levelFix = 20"
+    assert rig.run(body % kill1, at=60 * 27, mmrAll=8000, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0})[0]
+    assert not rig.run(body % kill1, at=60 * 27, mmrAll=300, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0})[0]
+    assert rig.run(body % kill1, at=60 * 32, mmrAll=300, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0, "persona": 0})[0]
+
+
+def test_roshan_not_called_with_them_at_the_pit_or_resting_and_lapses_back_off_L1(rig):
+    v = rig.run("""
+        local Rosh = rig.req(g, RAD, "bots/kl/team/roshan")
+        local pit = rig.req(g, RAD, "bots/kl/team/state").Pit(g.W.time)
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.pin(g, 7, pit.x, pit.y, 30)
+        rig.kill(g, 5)
+        g.W.byPid[5]._levelFix = 25
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local r = Rosh.Rec(RAD)
+        local first = r.call == nil and r.why
+        rig.pin(g, 7, 6000, 6000, 9999)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local called = r.call ~= nil
+        -- nobody goes (the mock heroes stand still): the call lapses, again and again
+        local rests = {}
+        for i = 1, 3 do
+            g.W.time = r.call + 1
+            rig.step(g, 0)
+            rig.kill(g, 5)
+            rig.teamTick(g, RAD)
+            rests[#rests + 1] = math.floor(r.restAt - g.W.time + 0.5)
+            g.W.time = r.restAt + 1
+            rig.step(g, 0)
+            rig.kill(g, 5)
+            rig.teamTick(g, RAD)
+        end
+        return first, called, rests[1], rests[2], rests[3]
+    """, at=60 * 30, mmrAll=6000, knobs={"kl_perfect": 1})
+    first, called, r1, r2, r3 = v
+    assert first == "they are at the pit" and called
+    assert (r1, r2, r3) == (90, 150, 480)
+
+
+def test_roshan_never_roll_not_on_a_team_with_the_person(rig):
+    body = """
+        local Rosh = rig.req(g, RAD, "bots/kl/team/roshan")
+        rig.kill(g, 5)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        return Rosh.Rec(RAD).never
+    """
+    nevers = sum(1 for seed in range(30) if rig.run(body, at=60 * 33 + seed * 7, mmrAll=300, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1}))
+    assert nevers == 30
+    assert not rig.run(body, at=60 * 33, mmrAll=300, humans=[4], knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
+
+
+def test_roshan_call_brings_followers_and_caps_their_farm(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.kill(g, 5)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        rig.step(g, 3)
+        rig.teamTick(g, RAD)
+        local n, whys = 0, {}
+        for pid = 0, 4 do
+            local out, ctx = rig.assign(g, pid)
+            local b = rig.best(out)
+            if b and b.why == "roshan: called" then n = n + 1 end
+        end
+        local p = T.Plan()
+        return n, p and p.kind
+    """, at=60 * 30, mmrAll=8000, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0, "persona": 0})
+    n, kind = v
+    assert kind == "roshan" and n >= 4
+
+
+# ------------------------------------------------------------------------------------------------ plans
+def test_base_defence_beats_a_roshan_call_W1(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        local Rosh = rig.req(g, RAD, "bots/kl/team/roshan")
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.kill(g, 5)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local first = T.Plan() and T.Plan().kind
+        -- three of theirs at our mid T3
+        local tw = g.W.towers[RAD][K.TOWER_MID_3]
+        for pid = 6, 8 do rig.pin(g, pid, tw._loc.x + 100, tw._loc.y, 9999) end
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local p = T.Plan()
+        local out = rig.assign(g, 2)
+        local b = rig.best(out)
+        return first, p.goal, Rosh.Rec(RAD).call == nil, b.kind, b.score
+    """, at=60 * 30, mmrAll=6000, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0, "persona": 0})
+    first, goal, callOff, kind, score = v
+    assert first == "roshan" and goal == "base" and callOff and kind == "defend" and score >= 0.9
+
+
+def test_defence_plan_before_a_push_plan(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.kill(g, 5) rig.kill(g, 6)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local first = T.Plan() and T.Plan().goal
+        local tw = g.W.towers[RAD][K.TOWER_TOP_1]
+        rig.pin(g, 7, tw._loc.x, tw._loc.y, 9999) rig.pin(g, 8, tw._loc.x + 60, tw._loc.y, 9999)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        return first, T.Plan().goal
+    """, at=60 * 14, mmrAll=8000, knobs={"persona": 0, "obj_team_lo": 1, "obj_team_hi": 1, "closing": 0})
+    assert v == ("push", "defend")
+
+
+def test_push_plan_is_followed_through_S2_and_dropped_later_by_a_weaker_caller(rig):
+    body = """
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.kill(g, 5) rig.kill(g, 6)
+        for i = 5, 6 do g.W.byPid[i]._levelFix = 2 end
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local p = T.Plan()
+        local id = p and p.id
+        -- they are back: the plan is held for plan_push_min (45 s), then dropped after the caller's reaction
+        local still, gone = nil, nil
+        for i = 1, 90 do
+            rig.step(g, 1)
+            rig.teamTick(g, RAD)
+            local q = T.Plan()
+            if i == 30 then still = q ~= nil and q.id == id end
+            if (q == nil or q.id ~= id) and gone == nil then gone = i end
+        end
+        return still, gone
+    """
+    still, gone_top = rig.run(body, at=60 * 14, mmrAll=8000, knobs={"persona": 0, "obj_team_lo": 1, "obj_team_hi": 1, "closing": 0, "tempo": 0})
+    still2, gone_low = rig.run(body, at=60 * 14, mmrAll=300, knobs={"persona": 0, "obj_team_lo": 1, "obj_team_hi": 1, "closing": 0, "tempo": 0})
+    assert still and still2
+    assert gone_top is not None and gone_low is not None and gone_low > gone_top
+
+
+def test_siege_with_the_aegis_groups_the_team_and_caps_other_lanes(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.aegis(g, 0)
+        for pid = 0, 4 do rig.pin(g, pid, 0, 0, 9999) end
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        rig.step(g, 2)
+        rig.teamTick(g, RAD)
+        local p = T.Plan()
+        local n = 0
+        for pid = 0, 4 do
+            local out = rig.assign(g, pid)
+            for _, it in ipairs(out) do if it.why and it.why:find("^group") then n = n + 1 end end
+        end
+        local _, ctx = rig.assign(g, 1)
+        local other = p.lane == 1 and "push_bot" or "push_top"
+        local m, cap = T.Weigh(ctx, { kind = "base", data = { kind = other }, score = 0.8 })
+        return p.goal, n, cap
+    """, at=60 * 31, mmrAll=8000, knobs={"persona": 0, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1})
+    goal, n, cap = v
+    assert goal == "siege" and n == 5 and cap is not None and cap <= 0.4
+
+
+# ------------------------------------------------------------------------------------------------ the person's orders
+ORDER_BODY = """
+    local T = rig.req(g, RAD, "bots/kl/team/init")
+    local Rep = rig.req(g, RAD, "bots/kuro/report")
+    g.W.current = rig.hero(g, 0)
+    Rep.Think()                                      -- installs the chat callback (the person is on the team)
+    rig.step(g, 1)
+    rig.teamTick(g, RAD)
+    rig.chat(g, 4, "%s")
+    rig.step(g, 0.2)
+    rig.teamTick(g, RAD)
+    local res = {}
+    for pid = 0, 3 do
+        local out, ctx = rig.assign(g, pid)
+        local b = rig.best(out)
+        local m, cap = T.Weigh(ctx, { kind = "farm", score = 0.8 })
+        res[#res + 1] = (b and (b.why .. "@" .. string.format("%%.2f", b.score)) or "none") .. "|" .. tostring(cap)
+    end
+    return table.concat(res, ";")
+"""
+
+
+@pytest.mark.parametrize("mmr", [300, 8000])
+def test_chat_order_push_mid_is_obeyed_by_every_bot_at_every_rating(rig, mmr):
+    v = rig.run(ORDER_BODY % "push mid", at=60 * 20, mmrAll=mmr, humans=[4])
+    rows = v.split(";")
+    assert len(rows) == 4
+    for r in rows:
+        assert r.startswith("order: push mid@0.92") and r.endswith("|0.2"), v
+    said = [c for c in rig.chat() if "ok, mid" in c]
+    assert len(said) == 1                           # one bot answers, once
+
+
+def test_chat_order_back_and_roshan(rig):
+    v = rig.run("""
+        for pid = 0, 3 do rig.pin(g, pid, 3000, 3000, 9999) end
+    """ + ORDER_BODY % "back", at=60 * 20, mmrAll=3000, humans=[4])
+    assert all(r.startswith("order: back@0.92") for r in v.split(";")), v
+    v2 = rig.run(ORDER_BODY % "rosh", at=60 * 20, mmrAll=300, humans=[4])
+    assert all(r.startswith("order: roshan@0.92") for r in v2.split(";")), v2
+
+
+def test_a_nearly_dead_bot_does_not_obey(rig):
+    v = rig.run("""
+        rig.pin(g, 1, 0, 0, 9999, 0.2)
+    """ + ORDER_BODY % "top", at=60 * 20, mmrAll=3000, humans=[4])
+    rows = v.split(";")
+    assert rows[1].split("|")[0] != "order: push top@0.92" and rows[0].startswith("order: push top@0.92")
+
+
+def test_ping_orders_pit_base_and_lane(rig):
+    body = """
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        local St = rig.req(g, RAD, "bots/kl/team/state")
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        rig.assign(g, 0)                              -- the first look at the person's pings
+        local pit = St.Pit(g.W.time)
+        local x, y, normal = %s
+        rig.ping(g, 4, x, y, normal)
+        rig.step(g, 0.5)
+        rig.teamTick(g, RAD)
+        local out = rig.assign(g, 1)
+        return rig.best(out).why
+    """
+    assert rig.run(body % "pit.x, pit.y, true", at=60 * 20, humans=[4]) == "order: roshan"
+    assert rig.run(body % "-6200, 3000, true", at=60 * 20, humans=[4]) == "order: push top"
+    # in our base, or a caution ping anywhere: back (the bots near the base have nothing to walk to: a gate only)
+    for ping in ("-4500, -4000, true", "0, 0, false"):
+        v = rig.run(body.replace("local out = rig.assign(g, 1)", "rig.pin(g, 1, 5000, 4000, 9999) rig.step(g, 0.1) local out = rig.assign(g, 1)") % ping,
+                    at=60 * 20, humans=[4])
+        assert v == "order: back", ping
+
+
+def test_orders_without_kuro_skill_the_team_brain_parses_and_answers(rig_own):
+    v = rig_own.run(ORDER_BODY % "go bot", at=60 * 20, mmrAll=1500, humans=[4])
+    assert all(r.startswith("order: push bot@0.92") for r in v.split(";")), v
+    assert len([c for c in rig_own.chat() if "ok, bot" in c]) == 1
+
+
+# ------------------------------------------------------------------------------------------------ pick-offs and smokes
+GANK_SCENE = """
+    local T = rig.req(g, RAD, "bots/kl/team/init")
+    local Gank = rig.req(g, RAD, "bots/kl/team/gank")
+    -- our mid, offlaner and soft support together in the middle of the map; one of theirs alone nearby
+    rig.pin(g, 1, -600, -300, 9999) rig.pin(g, 2, -500, -500, 9999) rig.pin(g, 3, -700, -600, 9999)
+    rig.pin(g, 0, -6000, -6000, 9999) rig.pin(g, 4, -6000, -5800, 9999)
+    for pid = 6, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+    rig.pin(g, 5, %s, 9999)
+    rig.step(g, 1)
+    rig.teamTick(g, RAD)
+    for i = 1, 4 do
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        for _, pid in ipairs({ 1, 2, 3 }) do rig.assign(g, pid) end
+    end
+    local gk = Gank.Rec(RAD).gank
+    local n = 0
+    if gk then for _ in pairs(gk.members) do n = n + 1 end end
+"""
+
+
+def test_a_hero_alone_is_ganked_by_two_or_three(rig):
+    v = rig.run(GANK_SCENE % "-1500, 1200" + """
+        rig.step(g, 3)
+        rig.teamTick(g, RAD)
+        local out = rig.assign(g, 2)
+        local b = rig.best(out, "gank")
+        return gk ~= nil and gk.pid, n, b and b.kind
+    """, at=60 * 15, mmrAll=8000, knobs={"persona": 0, "kl_perfect": 1})
+    pid, n, kind = v
+    assert pid == 5 and 2 <= n <= 3 and kind == "gank"
+
+
+def test_no_gank_under_their_tower_unless_misread(rig):
+    v = rig.run(GANK_SCENE % "g.W.towers[DIRE][K.TOWER_MID_1]._loc.x, g.W.towers[DIRE][K.TOWER_MID_1]._loc.y" + """
+        return gk ~= nil
+    """, at=60 * 15, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v is False
+
+
+def test_gank_called_off_when_more_of_them_turn_up(rig):
+    v = rig.run(GANK_SCENE % "-1500, 1200" + """
+        if gk == nil then return "none" end
+        rig.pin(g, 6, -1400, 1300, 9999) rig.pin(g, 7, -1450, 1250, 9999)
+        for i = 1, 6 do rig.step(g, 1) rig.teamTick(g, RAD) end
+        local r = Gank.Rec(RAD)
+        return r.gank == nil and r.last and r.last.why
+    """, at=60 * 15, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v == "called off"
+
+
+def test_smokes_per_game_and_first_minute_follow_the_medal_tables(rig):
+    v = rig.run("""
+        local Gank = rig.req(g, RAD, "bots/kl/team/gank")
+        return Gank.Curve(Gank.SMOKES, 0.064), Gank.Curve(Gank.SMOKES, 0.95), Gank.Curve(Gank.SMOKE_FIRST, 0.064), Gank.Curve(Gank.SMOKE_FIRST, 0.95)
+    """)
+    assert v == (0.4, 6.0, 18.6, 7.4)
+    due = rig.run("""
+        local Gank = rig.req(g, RAD, "bots/kl/team/gank")
+        local S = rig.teamTick(g, RAD)
+        local p = Gank.SmokePlan(S)
+        return p.n, p.first
+    """, at=600, mmrAll=8000)
+    n, first = due
+    assert n >= 4 and first < 60 * 10
+
+
+# ------------------------------------------------------------------------------------------------ fight calls
+FIGHT_SCENE = """
+    local T = rig.req(g, RAD, "bots/kl/team/init")
+    local F = rig.req(g, RAD, "bots/kl/team/fights")
+    for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+    -- our offlaner is in a fight with one of theirs at the river; two team-mates are near, one far
+    rig.pin(g, 2, 0, 0, 9999)
+    rig.pin(g, 5, 250, 0, 9999)
+    g.W.byPid[2]._hitByHero = g.W.time
+    rig.pin(g, 1, -1800, -900, 9999) rig.pin(g, 3, -1500, 1200, 9999) rig.pin(g, 0, -6500, -6000, 9999) rig.pin(g, 4, -6400, -6000, 9999)
+    rig.step(g, 0.2)
+"""
+
+
+def test_a_fight_call_brings_the_near_ones_who_read_it_as_won(rig):
+    v = rig.run(FIGHT_SCENE + """
+        local res = {}
+        for i = 1, 6 do
+            rig.step(g, 0.5)
+            g.W.byPid[2]._hitByHero = g.W.time
+            rig.teamTick(g, RAD)
+            rig.assign(g, 2)
+            for _, pid in ipairs({ 1, 3, 0 }) do
+                local out = rig.assign(g, pid)
+                local b = rig.best(out, "fight")
+                if b then res[pid] = b.why end
+            end
+        end
+        local c = F.Rec(RAD).call
+        return c ~= nil, res[1] ~= nil, res[3] ~= nil, res[0] == nil
+    """, at=60 * 15, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v == (True, True, True, True)
+
+
+def test_a_fight_read_as_lost_is_not_fed(rig):
+    v = rig.run(FIGHT_SCENE + """
+        -- four more of theirs are there
+        for pid = 6, 9 do rig.pin(g, pid, 300, 100 * pid - 700, 9999) end
+        for i = 1, 4 do
+            rig.step(g, 0.5)
+            g.W.byPid[2]._hitByHero = g.W.time
+            rig.teamTick(g, RAD)
+            rig.assign(g, 2)
+        end
+        local out = rig.assign(g, 1)
+        return rig.best(out, "fight") == nil
+    """, at=60 * 15, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v is True
+
+
+def test_the_person_being_hit_calls_for_help(rig):
+    v = rig.run(FIGHT_SCENE + """
+        rig.pin(g, 4, 0, 0, 9999)
+        rig.pin(g, 2, -6400, -6000, 9999)
+        g.W.byPid[4]._hitByHero = g.W.time
+        rig.step(g, 0.5)
+        g.W.byPid[4]._hitByHero = g.W.time
+        rig.teamTick(g, RAD)
+        local c = F.Rec(RAD).call
+        return c and c.help, c and c.why
+    """, at=60 * 15, mmrAll=3000, humans=[4])
+    assert v == (True, "help the person")
