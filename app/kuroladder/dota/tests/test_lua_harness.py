@@ -3882,3 +3882,38 @@ def test_ember_travels_with_fire_remnant_between_camps(rt):
     em._abilities.byName["ember_spirit_fire_remnant"]._charges = 1          # the last charge is for getting out
     assert cast(g, em, X)[1] != "ember_spirit_fire_remnant"
     clean(rt, "ember remnant")
+
+
+def test_dragon_knight_farms_in_dragon_form(rt):
+    """S6/SM2: a 6200 DK took 25-31 creeps in minutes 10-20. From level 2 of Elder Dragon Form a good DK farms a big
+    wave or camp in it with nobody of theirs in sight; a low-rank one does not, and nobody does with an enemy there."""
+    def edf(mmr, foe=False):
+        rad = list(hz.RADIANT)
+        rad[1] = "npc_dota_hero_dragon_knight"
+        sk = dict((h, mmr) for h in rad + hz.DIRE)
+        sk["radiant"], sk["dire"] = mmr, mmr
+        g = rt.game(seed=4, light=True, no_selection=True, set_assigned_role=True, radiant=rad, skill=sk,
+                    knobs={"persona": 0, "form_spread": 0, "tilt": 0, "ganks": 0}, start_at=60 * 20)
+        for c in list(g.W.creeps.values()):
+            c._alive, c._gone = False, True
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=99999)
+        g.event("place", pid=1, x=0, y=0, seconds=99999)
+        if foe:
+            g.event("place", pid=6, x=700, y=0, seconds=99999)
+        quiet(g, 0)
+        dk = g.bot(1)
+        dk._level, dk._mana, dk._maxMana = 13, 600, 600
+        g.W.castable = True
+        dk._mode = g.env(R)["BOT_MODE_FARM"]
+        cs = [spawn(g, "neutral", 200 + 60 * i, 40 * i, 600) for i in range(5)]
+        quiet(g, 0)
+        dk._attackTarget = cs[0]
+        g.with_bot(1)
+        X = g.env(R).dofile("bots/BotLib/hero_dragon_knight")
+        dk._lastActionArg = None
+        X.SkillsComplement()
+        a = dk._lastActionArg
+        return a is not None and hasattr(a, "GetName") and a.GetName(a) == "dragon_knight_elder_dragon_form"
+    assert edf(6000) and not edf(1000) and not edf(6000, foe=True)
+    clean(rt, "dk dragon form")
