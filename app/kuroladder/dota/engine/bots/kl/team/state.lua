@@ -22,7 +22,7 @@ function M.Tables()
 	end
 	return TW, RX
 end
-local function standing(u) return u ~= nil and not u:IsNull() and u:IsAlive() end
+local function standing(u) return u ~= nil and type(u.IsNull) == "function" and not u:IsNull() and u:IsAlive() end
 M.Standing = standing
 
 -- Roshan's pits as every player knows them (7.41+: by day the Dire-side pit, at night the Radiant-side one)

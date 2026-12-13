@@ -20,20 +20,35 @@ function U.knob(name, default)
 	return default
 end
 
+U.nilSites, U.nilCount = {}, 0
 function U.clamp(v, a, b) if v < a then return a end if v > b then return b end return v end
 function U.lerp(a, b, f) return a + (b - a) * f end
 function U.sigmoid(x) return 1 / (1 + exp(-x)) end
 
 -- ---------------------------------------------------------------------------------------- units and geometry
-function U.valid(u)
-	return u ~= nil and not u:IsNull() and u:IsAlive()
-end
+-- A unit the bot may use: there, alive, in sight, and with a place. (E2: a creep handle that was alive and not null
+-- answered GetLocation() with nil on some frames; such a handle is treated as gone.)
 function U.seen(u)
-	return u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen()
+	if u == nil then return false end
+	-- something that is not a unit handle at all (E2: a record table reached here): written down once per call
+	-- site for the trace, and "not there"
+	if type(u) == "table" and (rawget(u, "enemy") == true or rawget(u, "ally") == true) then U.oddUnit(u) return false end
+	local isNull = u.IsNull
+	if type(isNull) ~= "function" then U.oddUnit(u) return false end
+	return not isNull(u) and u:IsAlive() and u:CanBeSeen() and u:GetLocation() ~= nil
 end
+function U.oddUnit(u)
+	U.nilCount = U.nilCount + 1
+	local i = debug and debug.getinfo and debug.getinfo(3, "Sl")
+	if i ~= nil then
+		local key = "notunit " .. tostring(i.short_src):gsub("^.*[/\\]", "") .. ":" .. tostring(i.currentline)
+		if U.nilSites[key] == nil then U.nilSites[key] = 0 U.nilNew = key end
+		U.nilSites[key] = U.nilSites[key] + 1
+	end
+end
+U.valid = U.seen
 -- A missing place is "very far", never an error (E1: a nil reached here from a cached record and took three bots
 -- off the engine). The first time each call site passes a nil it is written down for the trace (U.nilSites).
-U.nilSites, U.nilCount = {}, 0
 local function nilDist()
 	U.nilCount = U.nilCount + 1
 	local i = debug and debug.getinfo and debug.getinfo(3, "Sl")

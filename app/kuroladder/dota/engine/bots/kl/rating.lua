@@ -15,7 +15,8 @@ M.TABLE = {
 	think      = { 0.35, 0.10, 1 },      -- s between decision ticks
 	lhErr      = { 0.16, 0.022, 1.3 },   -- s, sd of last-hit timing error
 	lhLapse    = { 0.30, 0.015, 1 },     -- chance a killable creep is not contested
-	denyRate   = { 0.08, 0.90, 1 },      -- share of deny chances played
+	denyRate   = { 0.06, 0.30, 1 },      -- share of deny chances played. From the benchmarks: real cores deny 3 (Herald)
+	                                     -- to 9 (tier 1) creeps in ten minutes; at 0.9 the arena denied 30+ and paid for it in last hits
 	aaCancel   = { 0.0, 0.95, 1 },       -- share of the backswing cut by moving
 	aimErr     = { 220, 25, 1 },         -- units of sd per 1000 range
 	leadQ      = { 0.2, 0.97, 0.8 },     -- share of the target's movement that is led

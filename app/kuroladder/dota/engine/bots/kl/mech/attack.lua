@@ -42,6 +42,16 @@ function M.Committed(ctx)
 	if last >= s.startedAt - 0.001 and last > s.firedAt then
 		s.firedAt = last                                   -- the attack went off
 		s.fired = true
+		-- how long this swing really took against what was expected, when it started from a standstill in reach:
+		-- the bot learns its own delay (order lag, turn, the real attack point) and leads its next hits by it
+		if s.expectFire ~= nil and s.clean then
+			-- (two frames of that are the order reaching the game and the bot seeing the hit go out: the timing
+			-- rules already live with those)
+			local e = U.clamp(last - s.expectFire - U.knob("kl_swing_frames", 0.06), -0.3, 0.6)
+			local m = ctx.mem
+			m.swingBias = (m.swingBias or 0) * 0.8 + e * 0.2
+			m.swingN = (m.swingN or 0) + 1
+		end
 		s.nextStart = last - ctx.me.ap + ctx.me.aps        -- swings begin one attack time apart
 	end
 	if s.fired then return false end
@@ -108,7 +118,11 @@ function M.LandDelay(ctx, target)
 	local walk = max(0, d - U.reach(ctx.bot, target)) / max(100, me.ms)
 	local fly = 0
 	if me.projSpeed > 0 then fly = max(0, min(d, U.reach(ctx.bot, target)) - U.hull(target)) / me.projSpeed end
-	return M.Cooldown(ctx) + walk + U.turnTime(ctx.bot, tl, ctx.turnRate) + me.ap + fly, walk
+	-- + what its swings have been taking beyond that (learned, see Committed), + a fixed lead (knob kl_lh_lead)
+	local lag = ctx.mem.swingBias or 0
+	if math.abs(lag) < U.knob("kl_swing_dead", 0.03) or (ctx.mem.swingN or 0) < 4 then lag = 0 end
+	lag = max(-0.15, lag) + U.knob("kl_lh_lead", 0) + (ctx.mem.lhLead or 0)
+	return M.Cooldown(ctx) + walk + U.turnTime(ctx.bot, tl, ctx.turnRate) + me.ap + fly + lag, walk
 end
 
 -- Start a swing. Returns false when the bot is committed to another one.
@@ -118,6 +132,9 @@ function M.Start(ctx, target, kind)
 	local t = GameTime()
 	if s.target == target and not s.fired and U.seen(target) and t - s.startedAt < 3 then return true end     -- already ordered
 	local ready = max(t, s.nextStart)
+	local tl0 = target:GetLocation()
+	s.clean = U.dist(ctx.me.loc, tl0) <= U.reach(ctx.bot, target)
+	s.expectFire = ready + U.turnTime(ctx.bot, tl0, ctx.turnRate) + ctx.me.ap
 	ctx.bot:Action_AttackUnit(target, true)
 	s.target, s.kind = target, kind
 	s.startedAt = t
@@ -125,8 +142,86 @@ function M.Start(ctx, target, kind)
 	s.animAt = nil
 	s.fired = false
 	ctx.acted = "attack"
+	if kind == "lh" or kind == "deny" then M.TryOpen(ctx, target, kind) end
 	M.Committed(ctx)
 	return true
+end
+
+-- ------------------------------------------------------------------------------------------- what became of each try
+-- Every last-hit or deny swing ordered is followed to its end and counted once:
+--   got      the bot's last-hit / deny count went up
+--   early    the hit landed and the creep lived (swung too soon)
+--   late     the swing went out but the creep was dead before the hit landed (someone else took it)
+--   lost     the creep died before the swing went out
+--   dropped  the bot took the order back (the picture changed) or was stopped
+-- For late and lost, `err` gathers how long before the bot's expected landing time the creep died.
+local OUT = { "got", "early", "late", "lost", "dropped" }
+M.OUTCOMES = OUT
+function M.TryOpen(ctx, target, kind)
+	local m = ctx.mem
+	if m.try ~= nil then
+		if m.try.target == target and m.try.kind == kind then return end      -- the same try, ordered again
+		M.TryClose(ctx, "dropped")
+	end
+	if kind == "lh" then ctx.stats.lhTried = ctx.stats.lhTried + 1 else ctx.stats.denyTried = ctx.stats.denyTried + 1 end
+	local fly = ctx.me.projSpeed > 0 and U.dist(ctx.me.loc, target:GetLocation()) / ctx.me.projSpeed or 0
+	m.try = { target = target, kind = kind, at = GameTime(), land = GameTime() + (M.LandDelay(ctx, target)), fly = fly,
+		lh = ctx.bot:GetLastHits(), dn = ctx.bot:GetDenies() }
+end
+function M.TryClose(ctx, outcome, diedAt)
+	local m = ctx.mem
+	local tr = m.try
+	if tr == nil then return end
+	m.try = nil
+	local st = ctx.stats
+	local key = (tr.kind == "deny" and "dn_" or "lh_") .. outcome
+	st[key] = (st[key] or 0) + 1
+	if (outcome == "late" or outcome == "lost") and diedAt ~= nil then
+		st.tryErrN = (st.tryErrN or 0) + 1
+		st.tryErrSum = (st.tryErrSum or 0) + (tr.land - diedAt)
+	end
+	-- hitting late again and again, the bot starts its swings a little sooner; hitting early, a little later
+	-- (what a player does by feel). Bounded, and only from swings that went out.
+	if tr.kind == "lh" or tr.kind == "deny" then
+		local step = U.knob("kl_lh_adapt", 0.012)
+		if outcome == "late" then m.lhLead = math.min(U.knob("kl_lh_adapt_max", 0.2), (m.lhLead or 0) + step)
+		elseif outcome == "early" then m.lhLead = math.max(-0.1, (m.lhLead or 0) - step * 1.5) end
+	end
+	m.lastTry = { kind = tr.kind, outcome = outcome, err = diedAt and (tr.land - diedAt) or nil, at = GameTime() }
+end
+-- once a frame
+function M.TryStep(ctx)
+	local m = ctx.mem
+	local tr = m.try
+	if tr == nil then return end
+	local t = GameTime()
+	local s = sw(ctx)
+	local bot = ctx.bot
+	local credited = (tr.kind == "deny" and bot:GetDenies() > tr.dn) or (tr.kind == "lh" and bot:GetLastHits() > tr.lh)
+	local gone = not U.seen(tr.target)
+	if gone and tr.diedAt == nil then tr.diedAt = t end
+	local mine = s.target == tr.target or tr.firedAt ~= nil
+	if tr.firedAt == nil and s.target == tr.target and s.fired then tr.firedAt = s.firedAt end
+	if credited then return M.TryClose(ctx, "got") end
+	if tr.firedAt ~= nil then
+		local landed = tr.firedAt + tr.fly
+		if gone then
+			-- give the scoreboard a moment to credit the kill before calling it someone else's
+			if t - tr.diedAt > 0.25 then
+				-- dead before the hit arrived = late; alive when it arrived and killed by someone after = early
+				if tr.diedAt <= landed + 0.07 then return M.TryClose(ctx, "late", tr.diedAt) end
+				return M.TryClose(ctx, "early")
+			end
+		elseif t > landed + 0.2 then
+			return M.TryClose(ctx, "early")
+		end
+		return
+	end
+	if gone then
+		if t - tr.diedAt > 0.25 then return M.TryClose(ctx, "lost", tr.diedAt) end
+		return
+	end
+	if not mine or t - tr.at > 4 then return M.TryClose(ctx, "dropped") end
 end
 -- A swing ordered by something else (an attack-modifier spell cast on the target): take it as ours.
 function M.Note(ctx, target, kind)
@@ -186,9 +281,11 @@ function M.LastHit(ctx, plan)
 	local best, bestScore, bestKind
 	local prep, prepWait
 	local prepEnemy, prepEnemyWait
-	local reachWalk = (me.melee and 350 or 250)
+	local reachWalk = (me.melee and U.knob("kl_lh_walk_melee", 450) or U.knob("kl_lh_walk_ranged", 350))
 	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
+	-- supports deny one or two creeps in ten minutes in real games at every rank (benchmarks dn10, pos 4 and 5)
+	if ctx.pos ~= nil and ctx.pos >= 4 then denyShare = denyShare * U.knob("kl_sup_deny", 0.2) end
 	local noLastHits = plan ~= nil and plan.lastHit ~= nil and plan.lastHit <= 0      -- a support leaves them to its core
 	-- ... except the creeps its core cannot get: the core is dead or away, or the creep is out of the core's reach
 	local core = nil
@@ -206,7 +303,8 @@ function M.LastHit(ctx, plan)
 			local c = list[i]
 			local allowed = U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5)
 			if allowed and enemy and noLastHits then
-				allowed = core == nil or U.dist(core:GetLocation(), c:GetLocation()) > U.reach(core, c) + (core:GetAttackRange() > 300 and 100 or 300)
+				-- (review 1: supports took their cores' last hits 17 times) only when the core is nowhere near it
+				allowed = core == nil or U.dist(core:GetLocation(), c:GetLocation()) > U.knob("kl_sup_lh_far", 1100)
 			end
 			if allowed and enemy and safeOnly then
 				for _, v in ipairs(ctx.foes) do
@@ -238,6 +336,12 @@ function M.LastHit(ctx, plan)
 						if enemy then stats.lhSeen = stats.lhSeen + 1 else stats.denySeen = stats.denySeen + 1 end
 					end
 					if not skip then
+						-- a hit that needs a long walk first is a guess (the creep moves, the path bends): not from afar
+						local _, walkT = M.LandDelay(ctx, c)
+						if w.go and walkT > U.knob("kl_lh_max_walk", 0.45) then
+							w.go = false
+							w.wait = 0
+						end
 						if w.go then
 							-- the creep worth most first; a last hit before a deny
 							local score = (enemy and 100 or 40) + (c:GetAttackRange() > 300 and 20 or 0) - w.hp * 0.01 - d * 0.005
@@ -263,7 +367,7 @@ function M.LastHit(ctx, plan)
 		if s.target == best and not s.fired then return "swing" end       -- already on its way to this one
 		M.Start(ctx, best, bestKind)
 		s.fly = me.projSpeed > 0 and U.dist(me.loc, best:GetLocation()) / me.projSpeed or 0
-		if bestKind == "lh" then stats.lhTried = stats.lhTried + 1 elseif bestKind == "deny" then stats.denyTried = stats.denyTried + 1 end
+
 		return "swing"
 	end
 	-- walking up to a creep that is no longer there to take: drop it (the caller's next move replaces the order)

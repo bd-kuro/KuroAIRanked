@@ -33,6 +33,10 @@ local SIT = { lane = "lane", fight = "fight", gank = "fight", retreat = "retreat
 	push = "push", defend = "defend" }
 -- the old base's modes the engine plays itself (never offered as "base" intents)
 local OWNED = { laning = true, attack = true, retreat = true }
+-- the only old-base modes an engine bot may be offered while it lanes
+local LANE_BASE = { ward = true, secret_shop = true, side_shop = true }
+-- what a core may leave its lane for before the lane ends, whoever proposes it (the rest is capped under the lane)
+local LANE_FREE = { lane = true, fight = true, retreat = true, heal = true, rune = true }
 
 local lazy = {
 	fight = function(ctx) return Fight.Read(ctx) end,
@@ -58,6 +62,16 @@ local function position(bot)
 	if r ~= nil and r >= 1 and r <= 5 then return math.floor(r) end
 	for i = 1, 5 do if GetTeamMember(i) == bot then return i end end
 	return 1
+end
+
+local function clean(list)
+	local out, n = {}, 0
+	if type(list) ~= "table" then return out end
+	for i = 1, #list do
+		local u = list[i]
+		if U.seen(u) then n = n + 1 out[n] = u end
+	end
+	return out
 end
 
 function M.Context(bot)
@@ -108,7 +122,10 @@ function M.Context(bot)
 	me.hull = U.hull(bot)
 	me.dmg = bot:GetAttackDamage()
 	me.aps = max(0.2, bot:GetSecondsPerAttack())
+	-- the attack point in seconds: the listed point is for 100 attack speed (the old base divides the same way)
 	me.ap = bot:GetAttackPoint()
+	local okAS, as = pcall(bot.GetAttackSpeed, bot)
+	if okAS and type(as) == "number" and as > 0.2 and as < 10 then me.ap = me.ap / as end
 	me.projSpeed = me.melee and 0 or (bot:GetAttackProjectileSpeed() or 0)
 	me.ms = bot:GetCurrentMovementSpeed()
 	me.stunned, me.silenced, me.rooted = bot:IsStunned(), bot:IsSilenced(), bot:IsRooted()
@@ -127,11 +144,13 @@ function M.Context(bot)
 		if a.alive and a.unit ~= bot and U.dist(a.loc, me.loc) <= World.SCREEN then allies[#allies + 1] = a end
 	end
 	ctx.foes, ctx.allies = foes, allies
-	ctx.creeps.enemy = bot:GetNearbyLaneCreeps(1200, true)
-	ctx.creeps.ally = bot:GetNearbyLaneCreeps(1200, false)
-	ctx.creeps.neutral = bot:GetNearbyNeutralCreeps(900)
-	ctx.towers.enemy = bot:GetNearbyTowers(1600, true)[1]
-	ctx.towers.ally = bot:GetNearbyTowers(1600, false)[1]
+	-- every unit list is cleaned once here (alive, in sight, with a place, a real handle), so nothing further down
+	-- meets a handle the game has half taken away
+	ctx.creeps.enemy = clean(bot:GetNearbyLaneCreeps(1200, true))
+	ctx.creeps.ally = clean(bot:GetNearbyLaneCreeps(1200, false))
+	ctx.creeps.neutral = clean(bot:GetNearbyNeutralCreeps(900))
+	ctx.towers.enemy = clean(bot:GetNearbyTowers(1600, true))[1]
+	ctx.towers.ally = clean(bot:GetNearbyTowers(1600, false))[1]
 	ctx.swingCommitted = Attack.Committed(ctx)
 	return ctx
 end
@@ -156,9 +175,12 @@ local function coreIntents(ctx, out)
 		local dying = F.threatToMe * 3 > me.hp * 0.9 and not F.shouldFight
 		-- a bad read alone is not a reason to walk off: in lane (a 1v2 lane is a bad read all day) the bot leaves
 		-- only when they can actually reach it or are hitting it; the lane spot keeps it out of their reach otherwise
-		local pressed = F.threatToMe * 3 > me.hp * U.knob("kl_lane_press", 0.3) or me.lastHitByHero < 1.5
-		if dying or (F.shouldLeave and (pressed or not inLane)) then
-			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = 1.2,
+		-- (review 1: one harass hit used to count as "pressed": 380 intent switches in ten minutes. In lane the bot
+		-- now leaves only when it is dying, or focused: hit by a hero, under kl_lane_focus_hp, and the read says leave.)
+		local focused = me.lastHitByHero < 1.5 and me.hpPct < U.knob("kl_lane_focus_hp", 0.5) and F.shouldLeave
+		if inLane then dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 0.7) and not F.shouldFight end
+		if dying or (inLane and focused) or (not inLane and F.shouldLeave) then
+			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = U.knob("kl_retreat_hold", 3),
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
 		end
 	end
@@ -188,7 +210,9 @@ local function coreIntents(ctx, out)
 				out[#out + 1] = { kind = "fight", score = 0.62, src = "core", ttl = 1.2, target = F.target, why = "answer" }
 			end
 		elseif F.shouldFight or kc > 0.7 then
-			out[#out + 1] = { kind = "fight", score = U.clamp(0.55 + 0.7 * (F.odds - 0.5), 0.55, 0.9), src = "core", ttl = 1.5, target = F.target,
+			local score = U.clamp(0.55 + 0.7 * (F.odds - 0.5), 0.55, 0.9)
+			if kc > 0.7 and me.hpPct > 0.5 then score = math.max(score, 0.62 + 0.3 * kc) end      -- a kill that is there
+			out[#out + 1] = { kind = "fight", score = score, src = "core", ttl = 1.5, target = F.target,
 				why = string.format("odds %.2f %s", F.odds, F.targetWhy or "") }
 		end
 	end
@@ -198,20 +222,24 @@ local function coreIntents(ctx, out)
 	elseif t < laneEnd(ctx) + 300 then
 		out[#out + 1] = { kind = "lane", score = 0.2, src = "core", ttl = 1, lane = ctx.lane, why = "lane late" }
 	end
-	-- the old base's modes, by their own desires
+	-- the old base's modes, by their own desires. Not during the lane (review 1: at desire x 0.75 they beat the lane
+	-- intent 55 to 148 times per bot before 10:00, and their desire functions have side effects): until the lane
+	-- ends only wards and shop walks are asked, capped under the lane's score. kl_lane_only = 1: never.
 	local base = m.base
-	if base ~= nil then
+	if base ~= nil and U.knob("kl_lane_only", 0) ~= 1 then
 		local gain = U.knob("kl_base_gain", 0.75)
 		local best, bestD
 		for kind, rec in pairs(base) do
 			-- (the team brain answers for the team's modes: pushes, defences, Roshan; kl/team/init.lua T.Owns)
-			if not OWNED[kind] and rec.desire ~= nil and not (Team.Owns and Team.Owns[kind]) then
+			if not OWNED[kind] and rec.desire ~= nil and not (Team.Owns and Team.Owns[kind]) and (not inLane or LANE_BASE[kind]) then
 				local ok, d = pcall(rec.desire)
 				if ok and type(d) == "number" and d > 0.01 and (bestD == nil or d > bestD) then best, bestD = kind, d end
 			end
 		end
 		if best ~= nil then
-			out[#out + 1] = { kind = "base", score = min(0.9, bestD) * gain, src = "base", ttl = 0.5, data = { kind = best }, why = "base " .. best }
+			local score = min(0.9, bestD) * gain
+			if inLane then score = min(score, U.knob("kl_lane_base_cap", 0.44)) end
+			out[#out + 1] = { kind = "base", score = score, src = "base", ttl = 0.5, data = { kind = best }, why = "base " .. best }
 		end
 	end
 end
@@ -268,8 +296,12 @@ function M.Decide(bot)
 	m.decAt = t
 	if not bot:IsAlive() then
 		m.modeKind, m.intent, m.combo, m.healing = nil, nil, nil, false
+		if m.try ~= nil and m.ctx ~= nil then pcall(Attack.TryClose, m.ctx, "dropped") end
+		Stats.Clock(bot, nil, "dead", m.deadAt and (t - m.deadAt) or 0)
+		m.deadAt = t
 		return nil
 	end
+	m.deadAt = nil
 	local ctx = M.Context(bot)
 	local cur = m.intent
 	-- commitments carry on
@@ -295,15 +327,54 @@ function M.Decide(bot)
 	end
 	local out = {}
 	coreIntents(ctx, out)
-	local okA, errA = pcall(Team.Assign, ctx, out)
-	if not okA then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errA) end
-	local okR, errR = pcall(ctx.role.Propose, ctx, out)
-	if not okR then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errR) end
-	if ctx.hero.Propose then
-		local okH, errH = pcall(ctx.hero.Propose, ctx, out)
-		if not okH then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errH) end
+	local nCore = #out
+	local laneOnly = U.knob("kl_lane_only", 0) == 1
+	if not laneOnly then
+		local okA, errA = pcall(Team.Assign, ctx, out)
+		if not okA then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errA) end
+		local okR, errR = pcall(ctx.role.Propose, ctx, out)
+		if not okR then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errR) end
+		if ctx.hero.Propose then
+			local okH, errH = pcall(ctx.hero.Propose, ctx, out)
+			if not okH then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errH) end
+		end
+	end
+	-- Lane first: until its lane ends a core (pos 1 to 3) is not pulled off it by a role or team idea (a gank, a
+	-- teleport to a fight, a camp): those are capped under the lane's score. Runes for the mid, and anything urgent,
+	-- are let through.
+	-- The team's calls (fights, "back", pushes) are capped for everyone while the lanes last: in lane each bot's own
+	-- read decides when to fight and when to leave.
+	if ctx.t < laneEnd(ctx) and U.knob("kl_lane_first", 1) == 1 then
+		local cap = U.knob("kl_lane_cap", 0.45)
+		for i = nCore + 1, #out do
+			local it = out[i]
+			local free = it.urgent or (it.kind == "rune" and ctx.pos == 2) or (ctx.pos >= 4 and it.src ~= "team")
+			if not free and (it.score or 0) > cap then
+				it.capped = it.score
+				it.score = cap
+			end
+		end
 	end
 	local intent = choose(ctx, out)
+	-- a change of mind needs a reason: what the bot is doing stands for kl_dwell seconds (a retreat for
+	-- kl_retreat_hold) unless the new thing is urgent or clearly better
+	if intent ~= nil and cur ~= nil and cur.since ~= nil and not intent.urgent
+		and (cur.kind ~= intent.kind or (intent.kind == "base" and cur.data.kind ~= intent.data.kind)) then
+		local dwell = cur.kind == "retreat" and U.knob("kl_retreat_hold", 3) or U.knob("kl_dwell", 1.5)
+		if t - cur.since < dwell and (intent.final or 0) < (cur.finalAt or cur.final or 0) + U.knob("kl_dwell_gain", 0.2) then
+			local same = nil
+			for i = 1, #out do
+				local it = out[i]
+				if it.kind == cur.kind and (it.kind ~= "base" or it.data.kind == cur.data.kind) then same = it break end
+			end
+			if same == nil then
+				-- nobody proposes it any more: it still stands until its dwell is over
+				cur.till = t + ctx.P.think
+				return m.modeKind
+			end
+			intent = same
+		end
+	end
 	if intent == nil then
 		intent = { kind = "lane", score = 0.1, src = "core", lane = ctx.lane, why = "nothing else" }
 	end
@@ -314,11 +385,14 @@ function M.Decide(bot)
 	if changed then
 		intent.since = t
 		if intent.kind == "fight" then ctx.stats.fightsJoined = ctx.stats.fightsJoined + 1 end
+		intent.finalAt = intent.final
+		ctx.stats.switches = (ctx.stats.switches or 0) + 1
 		if U.knob("kl_trace_intent", 0) == 1 then
-			U.note(bot, string.format("KLI %d %s %.2f %s", ctx.pid, intent.kind, intent.final or intent.score or 0, intent.why or ""), U.PING.intent, 0)
+			U.note(bot, string.format("KLI %d %s %.2f %s", ctx.pid, intent.kind, intent.final or intent.score or 0, intent.why or ""))
 		end
 	else
 		intent.since = cur.since
+		intent.finalAt = cur.finalAt
 	end
 	m.intent = intent
 	m.modeKind = modeOf(intent)
@@ -342,6 +416,8 @@ function M.Act(bot)
 		or (intent.data.kind:sub(1, 6) == "defend" and "defend") or "travel")) or "idle"
 	if ctx.sit == "defend" then ctx.sit = (#ctx.foes > 0 and ctx.fight.shouldFight) and "fight" or "push" end
 	Stats.Tick(ctx)
+	Stats.Clock(bot, ctx, intent.kind, ctx.dt)
+	Attack.TryStep(ctx)
 	if ctx.me.stunned or ctx.me.hexed then return end
 	if Cast.Channeling(ctx) then
 		if intent.kind == "retreat" and intent.urgent then
