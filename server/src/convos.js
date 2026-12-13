@@ -270,7 +270,7 @@ export function readScript(out, game, plan) {
     if (!item || typeof item !== "object") return { why: "a line is not an object" };
     const label = String(item.who ?? item.speaker ?? item.name ?? item.role ?? "").trim().toUpperCase().replace(/^(PLAYER|SPEAKER|USER)\s*/, "");
     const rawText = item.text ?? item.line ?? item.message ?? item.content;
-    if (typeof rawText !== "string" || label.length !== 1 || !labels.includes(label)) return { why: "a speaker is not " + labels.split("").join(", ") };
+    if (typeof rawText !== "string" || label.length !== 1 || !labels.includes(label)) return { why: "a speaker is not " + labels.split("").join(", "), quality: !!plan && /^[ABC]$/.test(label) };   // C in a two-person cast is worth a second try
     if (blocked(rawText)) return { why: "a line tripped the content filter" };
     const text = cleanLine(rawText);
     if (blocked(text)) return { why: "a line tripped the content filter" };
