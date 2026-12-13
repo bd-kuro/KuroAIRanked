@@ -1,0 +1,160 @@
+-- TEST FALLBACK ONLY: a snapshot of core's kl/util.lua (branch engine, 13 Dec 2026), used by the roles_core tests
+-- until the core's own file is on this branch. The loader prefers engine/bots/kl/util.lua whenever it exists.
+-- KuroLadder engine: shared helpers (knobs, maths, geometry, timers, trace). No game decisions live here.
+local U = {}
+
+local C = nil
+do
+	local ok, c = pcall(require, "game/Customize/general")
+	if ok and type(c) == "table" then C = c end
+end
+U.Customize = C
+
+local floor, sqrt, max, min, abs, log, cos, sin, exp = math.floor, math.sqrt, math.max, math.min, math.abs, math.log, math.cos, math.sin, math.exp
+local PI = 3.14159265358979
+
+function U.knob(name, default)
+	local k = C and C.KuroKnobs
+	if type(k) == "table" then
+		local v = tonumber(k[name])
+		if v ~= nil then return v end
+	end
+	return default
+end
+
+function U.clamp(v, a, b) if v < a then return a end if v > b then return b end return v end
+function U.lerp(a, b, f) return a + (b - a) * f end
+function U.sigmoid(x) return 1 / (1 + exp(-x)) end
+
+-- ---------------------------------------------------------------------------------------- units and geometry
+function U.valid(u)
+	return u ~= nil and not u:IsNull() and u:IsAlive()
+end
+function U.seen(u)
+	return u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen()
+end
+function U.dist(a, b)
+	local dx, dy = a.x - b.x, a.y - b.y
+	return sqrt(dx * dx + dy * dy)
+end
+function U.dist2(a, b)
+	local dx, dy = a.x - b.x, a.y - b.y
+	return dx * dx + dy * dy
+end
+function U.vec(x, y) return Vector(x, y, 0) end
+-- the point `d` units from a toward b (past b when d is larger than the gap)
+function U.toward(a, b, d)
+	local dx, dy = b.x - a.x, b.y - a.y
+	local l = sqrt(dx * dx + dy * dy)
+	if l < 0.001 then return Vector(a.x, a.y, 0) end
+	return Vector(a.x + dx / l * d, a.y + dy / l * d, 0)
+end
+function U.away(a, from, d) return U.toward(a, from, -d) end
+function U.dir(a, b)
+	local dx, dy = b.x - a.x, b.y - a.y
+	local l = sqrt(dx * dx + dy * dy)
+	if l < 0.001 then return 0, 0, 0 end
+	return dx / l, dy / l, l
+end
+-- degrees between the unit's facing and the direction to loc (0 = facing it)
+function U.angleTo(unit, loc)
+	local p = unit:GetLocation()
+	local dx, dy = loc.x - p.x, loc.y - p.y
+	if dx * dx + dy * dy < 1 then return 0 end
+	local want = math.atan2(dy, dx) * 180 / PI
+	local d = abs((want - unit:GetFacing()) % 360)
+	if d > 180 then d = 360 - d end
+	return d
+end
+-- seconds to turn to face loc (Dota: 0.03 s per `turn rate` radians)
+function U.turnTime(unit, loc, turnRate)
+	local deg = U.angleTo(unit, loc)
+	if deg <= 11.5 then return 0 end                -- the game lets an order start within 11.5 degrees
+	return 0.03 * ((deg - 11.5) * PI / 180) / (turnRate or 0.6)
+end
+function U.hull(u)
+	local ok, r = pcall(u.GetBoundingRadius, u)
+	if ok and type(r) == "number" and r > 0 then return r end
+	return 24
+end
+-- edge to edge: how far apart the two hulls are (what the game compares with attack and cast range)
+function U.gap(a, b)
+	return U.dist(a:GetLocation(), b:GetLocation()) - U.hull(a) - U.hull(b)
+end
+-- attack reach from centre to centre
+function U.reach(a, b)
+	return a:GetAttackRange() + U.hull(a) + U.hull(b)
+end
+function U.inReach(a, b, pad)
+	return U.dist(a:GetLocation(), b:GetLocation()) <= U.reach(a, b) + (pad or 0)
+end
+
+-- ---------------------------------------------------------------------------------------- per-bot memory and timers
+function U.mem(bot)
+	local m = bot.klMem
+	if m == nil then m = { every = {} } bot.klMem = m end
+	return m
+end
+-- true at most once per `seconds` for this key (first call is true)
+function U.every(mem, key, seconds)
+	local t = GameTime()
+	local e = mem.every
+	local last = e[key]
+	if last ~= nil and t - last < seconds and t >= last then return false end
+	e[key] = t
+	return true
+end
+
+-- ---------------------------------------------------------------------------------------- deterministic randomness
+-- One generator per bot, seeded from the lineup id, player id and hero: the same game replays the same way, and
+-- nothing here touches Dota's own RandomFloat stream (which the old base uses).
+local function hash(str)
+	local h = 5381
+	for i = 1, #str do h = (h * 33 + str:byte(i)) % 2147483647 end
+	return h
+end
+U.hash = hash
+function U.rng(bot)
+	local r = bot.klRng
+	if r == nil then
+		local id = (C and tostring(C.KuroLineupId)) or "kl"
+		r = { s = hash(id .. ":" .. tostring(bot:GetPlayerID()) .. ":" .. bot:GetUnitName()) % 2147483646 + 1 }
+		bot.klRng = r
+	end
+	return r
+end
+function U.rand(bot)                               -- 0..1 (Park-Miller, exact in doubles)
+	local r = U.rng(bot)
+	r.s = (r.s * 16807) % 2147483647
+	return (r.s - 1) / 2147483646
+end
+function U.gauss(bot)                              -- N(0,1), Box-Muller
+	local a, b = U.rand(bot), U.rand(bot)
+	if a < 1e-9 then a = 1e-9 end
+	return sqrt(-2 * log(a)) * cos(2 * PI * b)
+end
+
+-- ---------------------------------------------------------------------------------------- trace (kuro/skill.lua style)
+local KS = nil
+local function skill()
+	if KS == nil then
+		local ok, m = pcall(require, GetScriptDirectory() .. "/kuro/skill")
+		KS = (ok and type(m) == "table") and m or false
+	end
+	return KS
+end
+U.skill = skill
+U.PING = { lh_seen = 16, lh_tried = 17, lh_miss = 18, deny_chances = 19, denies = 20, fights_joined = 21, fights_won = 22, intent = 23, engine_error = 24 }
+function U.note(bot, text, kind, value)
+	local S = skill()
+	if S and S.Note then
+		S.PING = S.PING or {}
+		pcall(S.Note, bot, text, kind, value)
+		return
+	end
+	if U.knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
+end
+
+function U.short(name) return (string.gsub(name or "", "^npc_dota_hero_", "")) end
+
+return U
