@@ -113,6 +113,7 @@ function M.Context(bot)
 	me.stunned, me.silenced, me.rooted = bot:IsStunned(), bot:IsSilenced(), bot:IsRooted()
 	me.disarmed, me.hexed, me.immune = bot:IsDisarmed(), bot:IsHexed(), bot:IsMagicImmune()
 	me.channeling = bot:IsChanneling()
+	me.casting = bot:IsCastingAbility()
 	me.lastHitByHero = bot:TimeSinceDamagedByAnyHero()
 	-- who is around
 	local foes, allies = {}, {}
@@ -240,7 +241,7 @@ local function publish(ctx, intent)
 	pub.kind = intent.kind
 	pub.loc = intent.loc
 	local tg = intent.target
-	pub.target = (type(tg) == "table" and tg.pid) or ctx.mem.focus
+	pub.target = (U.isRec(tg) and tg.pid) or ctx.mem.focus
 end
 
 -- What the bot is doing this frame: returns the mode kind to report ("laning", "attack", "push_mid" ...), or nil

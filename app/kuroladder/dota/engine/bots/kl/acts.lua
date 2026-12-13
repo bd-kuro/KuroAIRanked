@@ -65,9 +65,24 @@ function M.lane(ctx, intent)
 	end
 	if Move.LeaveTower(ctx) then return true end
 	if M.Spells(ctx) then return true end
+	-- overrun: their wave with little or none of ours left. A melee hero does not walk into it for a last hit.
+	local nE, nA = 0, 0
+	for _, c in ipairs(ctx.creeps.enemy) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nE = nE + 1 end end
+	for _, c in ipairs(ctx.creeps.ally) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nA = nA + 1 end end
+	plan.overrun = (nA == 0 and nE >= 3) or (nA <= 1 and nE >= 5)
+	plan.noWalk = plan.overrun and me.melee and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
 	local soon = res == "prep" and wait ~= nil and wait < me.aps + 0.25
+	if plan.noWalk then soon = false end
+	-- the wave is on the bot (its own creeps are gone or it drew them): walk them back toward its own side
+	if not soon and bot:WasRecentlyDamagedByCreep(0.8) and not Attack.Busy(ctx) then
+		local ec = Move.Centroid(ctx.creeps.enemy)
+		if ec ~= nil then
+			ctx.mem.dragAt = GameTime()
+			return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 350)))
+		end
+	end
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
 	if not soon and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
@@ -108,7 +123,7 @@ function M.fight(ctx, intent)
 	local me = ctx.me
 	local F = ctx.fight
 	local v = F.target
-	if intent.target ~= nil and type(intent.target) == "table" and intent.target.enemy and intent.target.live then v = intent.target end
+	if U.isRec(intent.target) and intent.target.enemy and intent.target.live then v = intent.target end
 	if M.Spells(ctx) then return true end
 	if v == nil or v.unit == nil or not U.seen(v.unit) then
 		-- nobody to hit in sight: close on where the fight is
@@ -130,7 +145,11 @@ function M.fight(ctx, intent)
 				if nd == nil or d < nd then near, nd = e, d end
 			end
 		end
-		if near ~= nil then opts.kite, opts.from = (near.range or 150) + 220, near end
+		-- as far back as still leaves the target in reach when the next swing is ready
+		if near ~= nil then
+			local theirs = (near.range or 150) + 48
+			opts.kite, opts.from = max(theirs + 220, min(me.range + me.hull - 40, theirs + 450)), near
+		end
 	else
 		opts.chase = true
 	end
@@ -216,7 +235,8 @@ end
 M.group = M.hold
 function M.follow(ctx, intent)
 	local a = intent.target
-	local u = a and (a.unit or a)
+	local u = a
+	if U.isRec(a) then u = a.unit end
 	if u == nil or not U.valid(u) then return false end
 	if M.Spells(ctx) then return true end
 	local loc = u:GetLocation()
@@ -225,8 +245,8 @@ function M.follow(ctx, intent)
 end
 function M.gank(ctx, intent)
 	local v = intent.target
-	if v ~= nil and v.live and v.unit ~= nil then return M.fight(ctx, intent) end
-	local loc = intent.loc or (v and v.loc)
+	if U.isRec(v) and v.live and v.unit ~= nil then return M.fight(ctx, intent) end
+	local loc = intent.loc or (U.isRec(v) and v.loc) or nil
 	if loc ~= nil then return Move.SafeTo(ctx, loc) end
 	return false
 end
