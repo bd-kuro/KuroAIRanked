@@ -21,7 +21,12 @@ STRUCTS = {"CommandCenter", "SupplyDepot", "Refinery", "Barracks", "EngineeringB
 ACTION_EVENTS = {"NNet.Game.SCmdEvent", "NNet.Game.SSelectionDeltaEvent", "NNet.Game.SControlGroupUpdateEvent",
                  "NNet.Game.SCmdUpdateTargetPointEvent", "NNet.Game.SCmdUpdateTargetUnitEvent",
                  "NNet.Game.STriggerMouseClickedEvent", "NNet.Game.SSelectionSyncCheckEvent"}
-APM_EVENTS = {"NNet.Game.SCmdEvent", "NNet.Game.SSelectionDeltaEvent", "NNet.Game.SControlGroupUpdateEvent"}
+# What SC2 counts as an action: orders, including the re-targets you give while an order is already running (every
+# right-click or attack-move after the first one in a burst is an "update target" event, not a new command), plus
+# selection and control-group changes. Camera moves do not count. (13 Dec 2026: the update events were missing,
+# which under-counted APM by a third or more for anyone who spams clicks.)
+APM_EVENTS = {"NNet.Game.SCmdEvent", "NNet.Game.SCmdUpdateTargetPointEvent", "NNet.Game.SCmdUpdateTargetUnitEvent",
+              "NNet.Game.SSelectionDeltaEvent", "NNet.Game.SControlGroupUpdateEvent"}
 
 
 def _dec(v):
