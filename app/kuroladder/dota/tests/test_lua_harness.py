@@ -2053,6 +2053,49 @@ def test_high_rank_mid_game_follows_through(rt):
     clean(rt, "mid-game follow-through")
 
 
+def test_with_both_base_towers_down_the_ancient_is_the_objective(rt):
+    """Q6 (2700 on 2.6): both Dire T4s fell at 48 and the Ancient at 68; in between Radiant took side barracks, and
+    its entries were refused for "no creeps at it" or left after 20-24 s "nothing taken" (an Ancient does not fall in
+    20 s). Now with both base towers down: the objective is the Ancient (by mid), the team groups mid without needing
+    to be "ahead" and without siege spacing, the wave rule and the 20-second rule do not apply there (only being
+    outnumbered sends the team out), and a bot inside hits the Ancient without three of theirs dead."""
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "trace": 1,
+          "plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1}
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(2700), knobs=kn)
+    g.set_time(50 * 60)
+    for tid in (0, 1, 2, 3, 4, 5, 9, 10):
+        g.event("tower", team=D, id=tid, gone=True)
+    for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+        g.event("front", lane=lane, amount=0.85)
+    quiet(g, 0)
+    S = g.S(R)
+    o = S.Objective(g.with_bot(0))
+    assert o.kind == "highground" and o.lane == hz.LANE_MID and "Ancient" in o.why
+    assert S.GroupLane(g.with_bot(0)) == hz.LANE_MID
+    ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)[:2]
+    assert ok, why
+    # inside, 35 s with nothing fallen and nobody dead: still allowed
+    anc = g.W.ancient[D]._loc
+    for pid in range(5):
+        g.event("place", pid=pid, x=anc.x - 900 - 60 * pid, y=anc.y - 900, seconds=999)
+    quiet(g, 0)
+    S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)
+    for step in range(35):
+        g.W.time = g.W.time + 1
+        quiet(g, 0)
+        ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_MID, 0.45)[:2]
+    assert ok, why
+    u = S.EndTarget(g.with_bot(0))
+    assert u is not None and rt.same(u, g.W.ancient[D])
+    # outnumbered (two of ours dead, nobody of theirs): out
+    for pid in (3, 4):
+        g.event("dead_for", pid=pid, seconds=60)
+    g.W.time = g.W.time + 1.5
+    quiet(g, 0)
+    assert S.EndTarget(g.with_bot(0)) is None
+    clean(rt, "the Ancient")
+
+
 def test_plans_are_events_not_states(rt):
     """O2 (6000 on 1.8): the leading team was four together 44% of 30-40 and 57% after 40 (real 22-23%); the
     trailing team's push plans had a median of one hero and lasted 12 s. Now a siege lasts 75 s and the next waits

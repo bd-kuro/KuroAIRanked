@@ -396,8 +396,17 @@ M.OuterTower, M.RaxOpen = outerTower, raxOpen
 -- Our lane creeps at the building of theirs this lane's entry would hit (its T3, else a barracks, else a base tower
 -- or the Ancient): without them a tower takes little damage (backdoor protection) and an entry takes nothing (O1:
 -- 2132 damage to a T3 with no wave, nothing fell).
+-- Both of their base towers are down: the Ancient is open (Q6, 2700: 20 minutes from the T4s to the Ancient).
+local function t4sDown()
+	for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+		if id ~= nil and standing(GetTower(GetOpposingTeam(), id)) then return false end
+	end
+	return true
+end
+M.T4sDown = t4sDown
 local creepSeen = {}
 local function creepsAtTarget(team, lane)
+	if knob("end_open", 1) == 1 and t4sDown() then return true end           -- the Ancient is open: heroes take it
 	local tw, rx = laneTables()
 	local other = (team == TEAM_RADIANT) and TEAM_DIRE or TEAM_RADIANT
 	local target = GetTower(other, (tw[lane] or {})[3])
@@ -500,7 +509,8 @@ function M.MayGoUp(bot, lane, s)
 		local behind = aliveCount(team) < aliveCount(GetOpposingTeam())
 		-- (an entry with the Aegis is not timed: it lasts until the Aegis is used or something falls; N1 37:34 walked out
 		-- after 3 s with it)
-		local aegisIn = knob("hg_aegis_stay", 1) == 1 and M.TeamHasAegis(bot)
+		-- (the Ancient does not fall in 20 s: with their T4s down only being outnumbered sends the team out)
+		local aegisIn = (knob("hg_aegis_stay", 1) == 1 and M.TeamHasAegis(bot)) or (knob("end_open", 1) == 1 and t4sDown())
 		if (behind or (tried > limit and not died and standingNow >= (st.standing or standingNow) and not aegisIn)) and not finishing(bot) then
 			upLatch[team], st.since = nil, nil
 			st.outUntil = t + (anyRaxOpen() and knob("hg_reentry", 90) or knob("hg_out", 60))
@@ -702,6 +712,12 @@ function M.GroupLane(bot)
 	local aegis = M.TeamHasAegis(bot) and knob("group_aegis", 1) == 1
 	if t < 60 * knob("group_from", 30) and not aegis and t < 60 * knob("group_ahead_from", 24) then return off() end
 	if aliveCount(team) < math.max(knob("group_min", 4), aliveCount(GetOpposingTeam())) then return off() end
+	-- their Ancient open (both base towers down): everyone on it, by mid, whoever is "ahead"
+	if knob("end_open", 1) == 1 and t4sDown() and standing(GetAncient(GetOpposingTeam())) then
+		if lastGroup[team] ~= LANE_MID then note(bot, "KLG group mid: the Ancient", M.PING.group, LANE_MID) end
+		lastGroup[team], groupLane[team] = LANE_MID, LANE_MID
+		return LANE_MID
+	end
 	if not (aegis or M.Ahead(bot)) then return off() end
 	local wayIn = aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down() and t >= 60 * knob("group_from", 30))
 	local early = not wayIn and knob("group_ahead", 1) == 1
@@ -746,7 +762,8 @@ function M.EndTarget(bot)
 	if t < 60 * knob("end_from", 30) then return nil end
 	local anc = GetAncient(GetOpposingTeam())
 	if not standing(anc) or GetUnitToUnitDistance(bot, anc) > knob("end_range", 3600) then return nil end
-	if missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
+	local open = knob("end_open", 1) == 1 and t4sDown() and aliveCount(bot:GetTeam()) >= aliveCount(GetOpposingTeam())
+	if not open and missingFor(GetOpposingTeam(), knob("end_min_dead", 12)) < knob("end_dead", 3) then return nil end
 	if aliveCount(bot:GetTeam()) < 2 then return nil end
 	-- The game's own rules, which every player knows: the base towers can be hit once a tier-3 tower of theirs is
 	-- down, the Ancient once both base towers are. (M1 37:47: "end: ancient" with every T3 and T4 standing; the
@@ -1230,6 +1247,8 @@ function M.Objective(bot)
 	local behind = M.Behind(bot)
 	if dl ~= nil and knob("defend", 1) == 1 then
 		kind, lane, loc, why = "defend", dl, dloc, "they are at our building"
+	elseif knob("end_open", 1) == 1 and t4sDown() and mine >= theirs - 1 and standing(GetAncient(GetOpposingTeam())) then
+		kind, lane, loc, why = "highground", LANE_MID, GetAncient(GetOpposingTeam()):GetLocation(), "the Ancient: both base towers are down"
 	elseif aegis or (anyRaxOpen() and not behind and mine >= theirs) then
 		local okP, pl = pcall(M.PickLane, bot, s)
 		lane = (okP and pl) or M.TeamLane(bot)
@@ -1340,7 +1359,7 @@ function M.PlanThink(bot)
 	-- A siege is an event, not a state: it lasts plan_siege_time (with the Aegis, while the Aegis is held), and the
 	-- next one waits plan_siege_gap (150 s at the bottom to 105 at the top).
 	if glane ~= nil then
-		local aegis = M.TeamHasAegis(bot)
+		local aegis = M.TeamHasAegis(bot) or (knob("end_open", 1) == 1 and t4sDown())   -- (no spacing at the Ancient either)
 		if p ~= nil and p.goal == "siege" then
 			p.lane, p.badSince = glane, nil
 			return
