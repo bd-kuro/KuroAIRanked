@@ -396,6 +396,7 @@ M.OuterTower, M.RaxOpen = outerTower, raxOpen
 -- Our lane creeps at the building of theirs this lane's entry would hit (its T3, else a barracks, else a base tower
 -- or the Ancient): without them a tower takes little damage (backdoor protection) and an entry takes nothing (O1:
 -- 2132 damage to a T3 with no wave, nothing fell).
+local creepSeen = {}
 local function creepsAtTarget(team, lane)
 	local tw, rx = laneTables()
 	local other = (team == TEAM_RADIANT) and TEAM_DIRE or TEAM_RADIANT
@@ -415,7 +416,21 @@ local function creepsAtTarget(team, lane)
 	end
 	if target == nil then target = GetAncient(other) end
 	if not standing(target) then return true end
-	return M.CreepsNear(target)
+	-- a wave there in the last hg_creep_mem seconds counts (P2, 4600: waves come and die every 30 s, and the answer
+	-- flipped every few seconds, which broke entries and sieges that were under way)
+	local key, t = team * 10 + lane, DotaTime()
+	if M.CreepsNear(target) then creepSeen[key] = t return true end
+	return creepSeen[key] ~= nil and t - creepSeen[key] <= knob("hg_creep_mem", 25) and t >= creepSeen[key]
+end
+-- Any barracks of theirs still standing
+local function anyRaxStanding()
+	local _, rx = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		for _, id in pairs(rx[l] or {}) do
+			if standing(GetBarracks(GetOpposingTeam(), id)) then return true end
+		end
+	end
+	return false
 end
 -- Our creeps at this building (within hg_creep_range)
 function M.CreepsNear(u)
@@ -527,7 +542,8 @@ function M.MayGoUp(bot, lane, s)
 		end
 	end
 	-- no entry without our creeps at the building (not for one already up and finishing it)
-	if ok and why ~= "still up" and why ~= "finishing" and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
+	-- (only to start an entry: one under way is ended by the 20-second rule, not by a wave that died)
+	if ok and not latched and why ~= "still up" and why ~= "finishing" and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
 	and not creepsAtTarget(team, lane) then ok, why = false, "no creeps at it" end
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
 	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
@@ -697,8 +713,9 @@ function M.GroupLane(bot)
 	if lane == nil then return off() end
 	if early and GetLaneFrontAmount(team, lane, false) < knob("group_wave", 0.5) then return off() end   -- with our wave there
 	if outerTower(lane) == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
-		local okU, may = pcall(M.MayGoUp, bot, lane, sk)
-		if not (okU and may) then return off() end
+		local okU, may, why = pcall(M.MayGoUp, bot, lane, sk)
+		-- (the team gathers for the siege while its wave is on the way: "no creeps at it" does not call it off)
+		if not (okU and (may or why == "no creeps at it")) then return off() end
 	end
 	if lastGroup[team] ~= lane then note(bot, "KLG group " .. (LANE_NAME[lane] or "?"), M.PING.group, lane) end
 	lastGroup[team] = lane
@@ -748,7 +765,9 @@ function M.EndTarget(bot)
 	end
 	-- (O2: a T4 fell to heroes alone at 40:48 while the barracks stood until 43.) A base tower is the target only with
 	-- our creeps at it, or once the other one is down; otherwise the base script's order (barracks first) stands.
-	if best ~= nil and best ~= anc and knob("end_t4_creeps", 1) == 1 and t4up >= 2 and not M.CreepsNear(best) then best = nil end
+	-- (only while a barracks of theirs still stands: with all six down, megacreeps die at the T4s and the condition
+	-- held almost never; P2 took 18 minutes from the last T4 to the Ancient)
+	if best ~= nil and best ~= anc and knob("end_t4_creeps", 1) == 1 and t4up >= 2 and anyRaxStanding() and not M.CreepsNear(best) then best = nil end
 	if best == nil and (t4up == 0 or knob("end_rules", 1) ~= 1) and not anc:IsInvulnerable() then best = anc end
 	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
 		endNoted[bot:GetTeam()] = t
@@ -1222,6 +1241,17 @@ function M.Objective(bot)
 		o.at = t
 		return o
 	end
+	-- the lane is kept too: the nearest lane to the team's centre changes as the heroes move (P2: the objective's lane
+	-- went top / mid / bot every few seconds, and plans, ganks and wards followed it). A tower objective keeps its
+	-- lane while that lane's outer tower stands, a high-ground one while obj_lane_hold has not run out.
+	if o ~= nil and o.kind == kind and o.lane ~= nil and lane ~= nil and o.lane ~= lane and kind ~= "defend" then
+		local keep = (kind == "tower" and outerTower(o.lane) ~= nil) or (kind == "highground" and t - o.since < knob("obj_lane_hold", 90))
+		if keep then
+			lane = o.lane
+			local tw = outerTower(lane)
+			loc = (kind == "tower" and tw) and tw:GetLocation() or GetLaneFrontLocation(team, lane, 0)
+		end
+	end
 	local changed = o == nil or o.kind ~= kind or o.lane ~= lane
 	o = { kind = kind, lane = lane, loc = loc, why = why, at = t, since = (changed or o == nil) and t or o.since }
 	objs[team] = o
@@ -1294,7 +1324,7 @@ function M.PlanThink(bot)
 	if glane ~= nil then
 		local aegis = M.TeamHasAegis(bot)
 		if p ~= nil and p.goal == "siege" then
-			p.lane = glane
+			p.lane, p.badSince = glane, nil
 			return
 		end
 		local nextAt = planLook[team .. "siege"]
@@ -1304,7 +1334,12 @@ function M.PlanThink(bot)
 			planLook[team .. "siege"] = t + (secs or 0) + slope("plan_siege_gap", 150, 105, s)
 			return
 		end
-	elseif p ~= nil and p.goal == "siege" then planDrop(bot, "group over") p = nil end
+	elseif p ~= nil and p.goal == "siege" then
+		-- held a few seconds (longer for a weaker caller) before it is called off (P2: sieges lasted 3 s)
+		p.badSince = p.badSince or t
+		if t - p.badSince > knob("plan_hold", 3) + (1 - s) * knob("plan_react", 8) + knob("plan_siege_hold", 8) then planDrop(bot, "group over") p = nil
+		else return end
+	end
 	if p ~= nil and p.goal == "siege" then return end
 	local lane, kind = pushWanted(bot, s)
 	if p ~= nil then
