@@ -89,7 +89,7 @@ H.ReleaseOrder = releaseOrder
 
 function H.Propose(ctx, out)
 	if charging(ctx) ~= nil then
-		out[#out + 1] = { kind = "custom", score = 0.93, src = "hero", ttl = 0.3, why = "onslaught charging", modeKind = "attack",
+		out[#out + 1] = { kind = "custom", score = 0.93, src = "hero", ttl = 0.3, urgent = true, why = "onslaught charging", modeKind = "attack",
 			act = function(c, it)
 				local r = releaseOrder(c)
 				if r ~= nil then Cast.Issue(c, r) end
