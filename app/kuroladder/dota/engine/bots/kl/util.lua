@@ -31,17 +31,33 @@ end
 function U.seen(u)
 	return u ~= nil and not u:IsNull() and u:IsAlive() and u:CanBeSeen()
 end
+-- A missing place is "very far", never an error (E1: a nil reached here from a cached record and took three bots
+-- off the engine). The first time each call site passes a nil it is written down for the trace (U.nilSites).
+U.nilSites, U.nilCount = {}, 0
+local function nilDist()
+	U.nilCount = U.nilCount + 1
+	local i = debug and debug.getinfo and debug.getinfo(3, "Sl")
+	if i ~= nil then
+		local key = tostring(i.short_src):gsub("^.*[/\\]", "") .. ":" .. tostring(i.currentline)
+		if U.nilSites[key] == nil then U.nilSites[key] = 0 U.nilNew = key end
+		U.nilSites[key] = U.nilSites[key] + 1
+	end
+	return 1e9
+end
 function U.dist(a, b)
+	if a == nil or b == nil then local far = nilDist() return far end
 	local dx, dy = a.x - b.x, a.y - b.y
 	return sqrt(dx * dx + dy * dy)
 end
 function U.dist2(a, b)
+	if a == nil or b == nil then local far = nilDist() return far end
 	local dx, dy = a.x - b.x, a.y - b.y
 	return dx * dx + dy * dy
 end
 function U.vec(x, y) return Vector(x, y, 0) end
 -- the point `d` units from a toward b (past b when d is larger than the gap)
 function U.toward(a, b, d)
+	if a == nil or b == nil then nilDist() return a or b end
 	local dx, dy = b.x - a.x, b.y - a.y
 	local l = sqrt(dx * dx + dy * dy)
 	if l < 0.001 then return Vector(a.x, a.y, 0) end
@@ -49,6 +65,7 @@ function U.toward(a, b, d)
 end
 function U.away(a, from, d) return U.toward(a, from, -d) end
 function U.dir(a, b)
+	if a == nil or b == nil then nilDist() return 0, 0, 0 end
 	local dx, dy = b.x - a.x, b.y - a.y
 	local l = sqrt(dx * dx + dy * dy)
 	if l < 0.001 then return 0, 0, 0 end

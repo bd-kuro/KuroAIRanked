@@ -614,28 +614,39 @@ def test_modes_mirror_the_engine(kind):
 
 
 def test_an_engine_error_falls_back_to_the_old_base(kind):
-    """A broken engine never leaves a bot standing: the frame goes to the old base's desires and Think, the error is
-    traced, and after five errors the bot is on the old base for good."""
+    """A broken engine never leaves a bot standing: the frame goes to the old base's desires and Think and the error
+    is traced with the engine file and line it came from. Five errors inside a minute rest the engine for that bot
+    for a minute (old base meanwhile); then it runs again. (E1: one early bug must not cost the whole game.)"""
     a = lane(kind, knobs={"trace": 1})
     a.run(MODES)
     out = a.run("""
         S.run(0.5, mode_think)
         local real = Brain.Decide
         local boom = 0
-        Brain.Decide = function(bot) boom = boom + 1 error("planted") end
+        Brain.Decide = function(bot) boom = boom + 1 local none = nil return none.x end
         S.run(0.1, mode_think)
-        local res = { mode = active_mode, desire = active_desire, base = (base_thinks.laning or 0) > 0, still = hero.klActive }
+        local res = { mode = active_mode, desire = active_desire, base = (base_thinks.laning or 0) > 0, active = hero.klActive }
         S.run(1, mode_think)
-        res.off = hero.klActive == false
+        res.resting = S.as(hero, E.Resting, hero)
         res.booms = boom
         local n = 0
         for _, c in ipairs(S.W.chat) do if c[2]:find("KLE decide") then n = n + 1 end end
         res.traced = n
         Brain.Decide = real
         S.run(0.5, mode_think)
-        res.stays_off = hero.klActive == false and active_desire == 0.4
+        res.rests = active_desire == 0.4
+        S.run(61, mode_think)
+        res.back = active_desire == 0.95 and hero.klActive == true
         return res""")
-    assert dict(out) == dict(mode="laning", desire=0.4, base=True, still=True, off=True, booms=5, traced=4, stays_off=True)
+    assert dict(out) == dict(mode="laning", desire=0.4, base=True, active=True, resting=True, booms=5, traced=5, rests=True, back=True)
+
+
+def test_a_missing_place_is_far_not_an_error(kind):
+    """E1's bug: a nil place reached a distance helper and raised. Now it reads as very far, and the call site is
+    written down once for the trace (KLN)."""
+    a = lane(kind)
+    d, n, site = a.run("local function f() local d = U.dist(nil, Vector(1, 2, 0)) + U.dist(Vector(0, 0, 0), nil) return d end local d = f() local k = next(U.nilSites) return d, U.nilCount, k")
+    assert d >= 1e9 and n == 2 and site is not None
 
 
 def test_five_against_five_runs_clean(kind):
@@ -760,7 +771,7 @@ def test_trace_lines_and_pings_for_the_grader(kind):
 def test_installed_wrappers_fall_back_under_the_old_mock():
     """The installed files (build_pinned) with a Sniper, who runs the engine by default, under the old constant mock,
     which has none of the engine's API: the engine fails five times, each time the frame goes to the old base, and
-    the bot then plays on the old base. No error reaches Dota, and the other nine bots never ran the engine."""
+    the engine then rests for that bot (old base). No error reaches Dota, and the other nine bots never ran the engine."""
     import harness as hz
     rt = hz.Runtime("luajit21")
     sk = hz.default_skill()
@@ -769,6 +780,7 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
     for _ in range(20):
         g.tick(0.5)
     b = g.bot(0)
-    assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
+    assert b.klActive is True, (b.klActiveError, b.klNoModule, b.GetUnitName(b))
+    assert b.klActive is True and b.klErrors == 5 and "decide" in b.klLastError       # resting: five errors, then no more
     assert all(g.bot(p).klActive is False and g.bot(p).klErrors is None for p in range(1, 10))
     assert not rt.diag()["errors"]

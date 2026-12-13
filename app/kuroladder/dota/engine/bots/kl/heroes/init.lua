@@ -8,7 +8,7 @@ local cache = {}
 
 function M.Load(name)
 	local e = cache[name]
-	if e ~= nil then return e.mod, e.own end
+	if e ~= nil then return e.mod, e.own, e.err end
 	local ok, mod = pcall(require, GetScriptDirectory() .. "/kl/heroes/" .. U.short(name))
 	local own = ok and type(mod) == "table"
 	local err = (not ok) and tostring(mod) or nil
@@ -16,7 +16,7 @@ function M.Load(name)
 	mod.name = mod.name or name
 	cache[name] = { mod = mod, own = own, err = err }
 	M.lastError = err or M.lastError
-	return mod, own
+	return mod, own, err
 end
 -- Does this hero have its own module? (The default rule for which bots run the engine.)
 function M.Has(name)

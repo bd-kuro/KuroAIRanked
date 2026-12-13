@@ -48,27 +48,61 @@ function M.Active(bot)
 		if want ~= "kl" and knob ~= 2 then
 			-- the default rule: heroes that have their own module
 			if Heroes == nil then Heroes = require(GetScriptDirectory() .. "/kl/heroes/init") end
-			if not Heroes.Has(bot:GetUnitName()) then return end
+			if not Heroes.Has(bot:GetUnitName()) then
+				local _, _, why = Heroes.Load(bot:GetUnitName())
+				bot.klNoModule = why or "none"
+				return
+			end
 		end
 		if not load() then return end
 		a = true
 	end)
-	if not ok then a = false end
+	if not ok then a = false bot.klActiveError = tostring(err) end
+	if not a and brainErr ~= nil then bot.klActiveError = brainErr end
 	bot.klActive = a
 	if a then bot.klErrors = 0 end
 	return a
 end
 
+-- An engine error: traced with where it came from, that frame goes to the old base. kl_max_errors (5) within a
+-- minute rest the engine for that bot for kl_error_rest (60) seconds; then it tries again. (E1: counting for the
+-- whole game put three bots on the old base for 70 minutes after one early bug.)
 local function fail(bot, where, err)
+	local t = GameTime()
 	bot.klErrors = (bot.klErrors or 0) + 1
 	bot.klLastError = where .. ": " .. tostring(err)
 	local m = U.mem(bot)
-	m.failFrame = GameTime()
-	if bot.klErrors <= 3 or bot.klErrors == U.knob("kl_max_errors", 5) then
-		U.note(bot, "KLE " .. where .. " " .. string.sub(tostring(err), -70), U.PING.engine_error, bot.klErrors)
+	m.failFrame = t
+	local times = m.errTimes or {}
+	m.errTimes = times
+	times[#times + 1] = t
+	while #times > 0 and (t - times[1] > 60 or t < times[1]) do table.remove(times, 1) end
+	local text = tostring(err)
+	-- the innermost engine frames: "file:line < file:line"
+	local chain = {}
+	for file, line in text:gmatch("kl[/\\]([%w_/\\]+%.lua):(%d+)") do
+		if #chain < 4 then chain[#chain + 1] = file:gsub("[/\\]", "/") .. ":" .. line end
 	end
-	if bot.klErrors >= U.knob("kl_max_errors", 5) then bot.klActive = false end
+	if bot.klErrors <= 12 or bot.klErrors % 50 == 0 then
+		local first = text:match("^[^\n]*") or text
+		U.note(bot, "KLE " .. where .. " " .. string.sub(first, -60) .. " @ " .. table.concat(chain, " < "), U.PING.engine_error, bot.klErrors)
+	end
+	if #times >= U.knob("kl_max_errors", 5) then
+		m.restUntil = t + U.knob("kl_error_rest", 60)
+		m.errTimes = {}
+		U.note(bot, "KLE resting the engine for this bot")
+	end
 end
+local function resting(bot)
+	local m = U.mem(bot)
+	if m.restUntil == nil then return false end
+	local t = GameTime()
+	if t < m.restUntil and t > m.restUntil - 600 then return true end
+	m.restUntil = nil
+	return false
+end
+M.Resting = resting
+local function trace(err) return tostring(err) .. "\n" .. (debug and debug.traceback and debug.traceback("", 2) or "") end
 M.Fail = fail
 
 -- GetDesire of a wrapped mode file. kind: "laning" "attack" "retreat" "farm" "push_top" ... d0, t0: the file's own
@@ -82,11 +116,11 @@ function M.ModeDesire(kind, bot, d0, t0)
 	local base = m.base
 	if base == nil then base = {} m.base = base end
 	if base[kind] == nil then base[kind] = { desire = d0, think = t0 } end
-	if m.failFrame == GameTime() then
+	if m.failFrame == GameTime() or resting(bot) then
 		if d0 ~= nil then return d0() end
 		return 0
 	end
-	local ok, want = pcall(Brain.Decide, bot)
+	local ok, want = xpcall(function() return Brain.Decide(bot) end, trace)
 	if not ok then
 		fail(bot, "decide", want)
 		if d0 ~= nil then return d0() end
@@ -101,11 +135,11 @@ function M.ModeDesire(kind, bot, d0, t0)
 end
 
 function M.ModeThink(kind, bot, t0)
-	if not bot.klActive or U.mem(bot).failFrame == GameTime() then
+	if not bot.klActive or U.mem(bot).failFrame == GameTime() or resting(bot) then
 		if t0 ~= nil then return t0() end
 		return
 	end
-	local ok, err = pcall(Brain.Act, bot)
+	local ok, err = xpcall(function() return Brain.Act(bot) end, trace)
 	if not ok then
 		fail(bot, "act", err)
 		if t0 ~= nil then return t0() end
@@ -115,9 +149,13 @@ end
 -- From AbilityUsageThink, which Dota calls every frame whatever mode won: if the engine's mode did not get to
 -- think (a Valve mode without a script file took the frame), the engine acts from here.
 function M.AbilityThink(bot)
-	if not bot.klActive then return false end
+	if not bot.klActive or resting(bot) then return false end
 	local m = U.mem(bot)
 	local t = GameTime()
+	if U.nilNew ~= nil then
+		U.note(bot, "KLN nil place at " .. U.nilNew)
+		U.nilNew = nil
+	end
 	if bot:IsAlive() and m.actAt ~= nil and t - m.actAt > U.knob("kl_watchdog", 0.4) then
 		m.watchdog = (m.watchdog or 0) + 1
 		local ok, err = pcall(Brain.Act, bot)
@@ -127,13 +165,13 @@ function M.AbilityThink(bot)
 end
 -- May the old base use items this frame? Not while the bot is inside a swing, a cast or a combo.
 function M.ItemsFree(bot)
-	if not bot.klActive then return true end
+	if not bot.klActive or resting(bot) then return true end
 	local ok, busy = pcall(Brain.Busy, bot)
 	return not (ok and busy)
 end
 -- Is this item's active the engine's for this bot right now? (The old base's rule for it is then skipped.)
 function M.OwnsItem(bot, name)
-	if not bot.klActive or Items == nil then return false end
+	if not bot.klActive or Items == nil or resting(bot) then return false end
 	if Items.OWNED[name] then return true end
 	if name == "item_tpscroll" or name == "item_travel_boots" or name == "item_travel_boots_2" then
 		local it = U.mem(bot).intent

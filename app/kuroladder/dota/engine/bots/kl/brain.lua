@@ -150,9 +150,13 @@ local function coreIntents(ctx, out)
 	local F = ctx.fight
 	local t = ctx.t
 	-- survive
+	local inLane = t < laneEnd(ctx)
 	if (F.seen or 0) > 0 then
 		local dying = F.threatToMe * 3 > me.hp * 0.9 and not F.shouldFight
-		if F.shouldLeave or dying then
+		-- a bad read alone is not a reason to walk off: in lane (a 1v2 lane is a bad read all day) the bot leaves
+		-- only when they can actually reach it or are hitting it; the lane spot keeps it out of their reach otherwise
+		local pressed = F.threatToMe * 3 > me.hp * U.knob("kl_lane_press", 0.3) or me.lastHitByHero < 1.5
+		if dying or (F.shouldLeave and (pressed or not inLane)) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = 1.2,
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
 		end
@@ -170,15 +174,16 @@ local function coreIntents(ctx, out)
 		out[#out + 1] = { kind = "retreat", score = 0.6, src = "core", ttl = 1, why = string.format("danger %.1f", ctx.danger) }
 	end
 	-- fight
-	local inLane = t < laneEnd(ctx)
 	if (F.seen or 0) > 0 and F.target ~= nil then
 		local kc = Fight.KillChance(ctx, F.target)
 		F.killChance = kc
 		if inLane then
 			-- in lane a fight is an all-in: only for a kill that is there, or when they come at the bot and it wins
-			if kc >= U.knob("kl_lane_kill", 0.62) and F.odds > 0.45 then
+			local tg = F.target
+			local hurt = tg.hp ~= nil and tg.maxHp ~= nil and tg.maxHp > 0 and tg.hp / tg.maxHp < U.knob("kl_lane_kill_hp", 0.55)
+			if kc >= U.knob("kl_lane_kill", 0.7) and F.odds > 0.5 and hurt then
 				out[#out + 1] = { kind = "fight", score = 0.58 + 0.3 * kc, src = "core", ttl = 1.5, target = F.target, why = string.format("kill %.2f", kc) }
-			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.6 then
+			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.65 and U.dist(me.loc, tg.loc) < me.range + 250 then
 				out[#out + 1] = { kind = "fight", score = 0.62, src = "core", ttl = 1.2, target = F.target, why = "answer" }
 			end
 		elseif F.shouldFight or kc > 0.7 then
