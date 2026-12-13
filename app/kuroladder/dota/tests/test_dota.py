@@ -236,3 +236,19 @@ def test_hard_reset_once(tmp_path):
     db.write_text("new")
     L._hard_reset(str(db))          # already done: the new save stays
     assert db.read_text() == "new"
+
+
+def test_hard_reset_keeps_who_you_are(tmp_path, monkeypatch):
+    monkeypatch.setenv("KL_DATA", str(tmp_path))
+    monkeypatch.setenv("KL_NO_WORLD", "1")
+    from kuroladder.dota import ladder as L
+    a = L.DotaLadder()
+    a.onboard("Kuro", "some")
+    a.set_role(1)
+    a.set_kv("gsi_token", "tok123")
+    a.db.close() if hasattr(a.db, "close") else None
+    monkeypatch.setattr(L, "RESET_EPOCH", L.RESET_EPOCH + 1)
+    b = L.DotaLadder()
+    p = b.player()
+    assert p["name"] == "Kuro" and p["role"] == 1 and p["placements_left"] == L.PLACEMENTS and p["mmr"] == L.START["some"], p
+    assert b.kv("gsi_token") == "tok123" and b.profile_view()["onboarded"]

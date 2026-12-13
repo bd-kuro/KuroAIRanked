@@ -149,7 +149,8 @@ def _hard_reset(db_path):
     except (OSError, ValueError):
         done = 0
     if done >= RESET_EPOCH:
-        return
+        return None
+    keep = None
     if os.path.exists(db_path):
         keep = os.path.join(os.path.dirname(db_path), "dota_before_reset_%d.db" % RESET_EPOCH)
         if os.path.exists(keep):
@@ -160,13 +161,49 @@ def _hard_reset(db_path):
                 os.replace(db_path + ext, keep + ext)
     with open(marker, "w", encoding="utf-8") as f:
         f.write(str(RESET_EPOCH))
+    return keep
+
+
+# What a hard reset keeps: who you are, not how you did. Your name, role and how much Dota you said you had played
+# come back (placements start again from there), and so does the game integration token, so Dota does not have to be
+# set up again. (13 Dec 2026: three resets in a row each sent Will back to "Set up your Dota 2 ladder".)
+CARRY_KEYS = ("gsi_token",)
+
+
+def _carry_over(old_path, new):
+    import sqlite3
+    try:
+        old = sqlite3.connect("file:%s?mode=ro" % old_path, uri=True)
+        try:
+            rows = dict(old.execute("SELECT k, v FROM kv WHERE k IN ('player', %s)" % ",".join("'%s'" % k for k in CARRY_KEYS)).fetchall())
+        finally:
+            old.close()
+    except Exception:
+        return
+    for k in CARRY_KEYS:
+        if k in rows and new.kv(k) is None:
+            new.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (k, rows[k]))
+    if "player" in rows and new.player() is None:
+        try:
+            was = json.loads(rows["player"])
+        except ValueError:
+            return
+        if not isinstance(was, dict) or not was.get("name"):
+            return
+        start = was.get("start")
+        mmr = float(START[start]) if start in START else float(was["mmr"]) if not was.get("games") else float(START["some"])
+        p = dict(name=was["name"], mmr=mmr, games=0, wins=0, losses=0, placements_left=PLACEMENTS, streak=0, peak=None,
+                 role=was.get("role", 2))
+        if start in START:
+            p["start"] = start
+        new.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", ("player", json.dumps(p)))
+    new.db.commit()
 
 
 class DotaLadder:
     def __init__(self, path=None):
         self.path = path or os.path.join(data_dir(), "dota.db")
-        if path is None:
-            _hard_reset(self.path)
+        was = _hard_reset(self.path) if path is None else None
         self.lock = threading.RLock()
         self.db = _DB(self.path, self.lock)
         self.db.executescript("""
@@ -180,6 +217,8 @@ class DotaLadder:
         self.db.commit()
         if "sim" not in [r[1] for r in self.db.execute("PRAGMA table_info(bots)")]:
             self.db.execute("ALTER TABLE bots ADD COLUMN sim TEXT")
+        if was:
+            _carry_over(was, self)
         self._make_roster()
         self.sim = dsim.Sim(self.db)
         self.social = Social(self)
@@ -354,7 +393,7 @@ class DotaLadder:
             raise ValueError("Pick how much Dota you have played.")
         name = (str(name or "").strip() or "Player")[:24]
         p = self.player() or {}
-        p.update(name=name, mmr=float(START[start]), games=0, wins=0, losses=0, placements_left=PLACEMENTS, streak=0, peak=None,
+        p.update(name=name, start=start, mmr=float(START[start]), games=0, wins=0, losses=0, placements_left=PLACEMENTS, streak=0, peak=None,
                  role=p.get("role", 2))
         self.set_kv("player", p)
         return self.view()
