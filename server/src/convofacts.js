@@ -134,7 +134,7 @@ export function factsText(f) {
 const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const num = (s) => (s in NUM ? NUM[s] : Number(String(s).replace(/,/g, "")));
 const FIRST = /(?<![a-z'])(?:i|i'm|im|i've|ive|i'd|my|me|mine)(?![a-z'])/;
-const YOU = /(?<![a-z'])(?:you|you're|youre|ur|u|your|ya)(?![a-z'])/;
+const YOU = /(?<![a-z'])(?:you|you're|youre|ur|u|your)(?![a-z'])/;
 const THIRD = /(?<![a-z'])(?:he|he's|hes|his|him|she|her|they|their|bro's|guy|dude|opponent|opp)(?![a-z'])/;
 const LEAGUE_ALT = "bronze|silver|gold|plat(?:inum)?|diamond|masters?|master league|grand ?masters?|gm";
 // "i'm gold 2", "made diamond", "hit masters", "placed plat", "stuck in silver", "back in gold"
@@ -226,9 +226,12 @@ export function checkFacts(lines, cast, opts = {}) {
       if (race !== f.race) return fail(`says he plays ${race}, he is ${f.race}`);
     }
     // streaks
-    const low = text.toLowerCase();
+    let streakSeen = false;
     for (const re of [STREAK, STREAK_ON]) {
+      const low = text.toLowerCase();
+      if (re === STREAK_ON && streakSeen) break;            // the same claim, already read
       for (const m of [...low.matchAll(re)].reverse()) {
+        streakSeen = true;
         const n = num(m[1]);
         if (!(n >= 2) || n > 40) continue;
         const ctx = low.slice(Math.max(0, m.index - 30), m.index + m[0].length + 10);

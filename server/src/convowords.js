@@ -116,7 +116,7 @@ const SC2_UNITS = list(`scv, marine, marauder, reaper, hellion, hellbat, widow m
 const SC2_OWN = rx([...SC2_UNITS, ...list(`terran, zerg, protoss, toss, tvz, tvp, tvt, zvp, zvz, zvt, pvp, pvt, pvz, minerals, vespene, gas, supply, supply block, supply blocked, worker, mule, scan, stim,
   inject, creep, chrono, blink, storm, force field, warp in, macro, micro, apm, build order, upgrade, drop, harass, timing attack, all-in, all in, cheese, base trade, bio, mech, skytoss,
   12 pool, proxy, cannon rush, 4 gate, worker rush, natural, third base, expand, expansion, scout, scouted, scouting, wall, walled, bronze, silver league, gold league, plat, platinum, diamond,
-  masters, master league, grandmaster, gm, starcraft, sc2`)]);
+  masters, master league, grandmaster, gm, starcraft, sc2`), ...MAP_POOL.map((m) => m.toLowerCase())]);
 
 const DOTA_HEROES = list(`pudge, invoker, anti-mage, antimage, juggernaut, jugg, phantom assassin, sniper, techies, axe, lion, crystal maiden, earthshaker, shaker, tinker, storm spirit, slark,
   faceless void, spectre, medusa, legion commander, bristleback, bristle, zeus, rubick, shadow shaman, rhasta, ogre magi, ogre, witch doctor, windranger, mirana, tidehunter, tide, enigma, riki, lina,
@@ -194,7 +194,9 @@ const RACE_WORDS = {
 };
 const RACE_RX = Object.fromEntries(Object.entries(RACE_WORDS).map(([r, w]) => [r, rx(w)]));
 const MINE = /(?<![a-z'])(?:i|i'm|im|i've|ive|i'd|my|mine|me|we|our)(?![a-z'])/;
-const POINTS_AWAY = /(?<![a-z'])(?:vs\.?|versus|against|into|to|their|theirs|his|her|he|he's|hes|she|they|they're|them|enemy|opponent|you|you're|your|ur|u|from|by|scouted|scout|saw|see|seen|kill(?:ed|s)?|hold|held|stop(?:ped)?|counter(?:ed)?|beat|beats|deny|denied|zergs?|terrans?|protoss|toss|tvz|tvp|tvt|zvt|zvp|zvz|pvt|pvz|pvp|like|what|how|why|which|should|or|if|without|instead|no|never)(?![a-z'])/;
+// "2 hellions in my main", "his roaches hit my natural": units in or at "my" place are the opponent's
+const IN_MY = /\b(?:in|into|at|on|near|inside|through|hit|hitting|hits|killed|killing|kills|wiped|raided|in) (?:my|our)\b/;
+const POINTS_AWAY = /(?<![a-z'])(?:those|these|vs\.?|versus|against|into|to|their|theirs|his|her|he|he's|hes|she|they|they're|them|enemy|opponent|you|you're|your|ur|u|from|by|scouted|scout|saw|see|seen|kill(?:ed|s)?|hold|held|stop(?:ped)?|counter(?:ed)?|beat|beats|deny|denied|zergs?|terrans?|protoss|toss|tvz|tvp|tvt|zvt|zvp|zvz|pvt|pvz|pvp|like|what|how|why|which|should|or|if|without|instead|no|never)(?![a-z'])/;
 // Claims nobody on this ladder can make.
 const NONSENSE = {
   sc2: [
@@ -223,7 +225,7 @@ export function untrue(game, text, race = "") {
   const t = String(text || "").toLowerCase().replace(/[\u2018\u2019]/g, "'");
   for (const re of WRONG[game] || []) { const m = t.match(re); if (m) return "word from another game: " + m[0].trim().slice(0, 24); }
   for (const [re, why] of NONSENSE[game] || []) if (re.test(t)) return "not true in the game: " + why;
-  if (game === "sc2" && RACE_RX[race] && MINE.test(t) && !POINTS_AWAY.test(t)) {
+  if (game === "sc2" && RACE_RX[race] && MINE.test(t) && !POINTS_AWAY.test(t) && !IN_MY.test(t)) {
     for (const [r, re] of Object.entries(RACE_RX)) if (r !== race) { const m = t.match(re); if (m) return `out of character: a ${race} player with ${m[0].trim()}`; }
   }
   return "";
@@ -237,7 +239,7 @@ export function sanity(game, lines, races = {}) {
     for (const t of texts) if (ONE_UNIT_UPSET.test(t) && BIG_LEAD.test(t)) return "not true in the game: a big lead lost to one unit";
     for (let i = 0; i < lines.length; i++) {
       const own = races[lines[i].who], t = texts[i];
-      if (!RACE_RX[own] || !MINE.test(t) || POINTS_AWAY.test(t)) continue;
+      if (!RACE_RX[own] || !MINE.test(t) || POINTS_AWAY.test(t) || IN_MY.test(t)) continue;
       for (const [r, re] of Object.entries(RACE_RX)) if (r !== own) { const m = t.match(re); if (m) return `out of character: a ${own} player with ${m[0].trim()}`; }
     }
   }

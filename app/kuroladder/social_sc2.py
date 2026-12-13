@@ -88,7 +88,8 @@ REPLY_LINES = {
 TIPS = {
     "zerg": ["scout their pool and gas timing. early pool means lings are coming", "kill the creep tumors. every one you leave makes their army faster",
              "a roach warren around 3 min usually means roach pressure, get a wall or a bunker or batteries up", "hit before hive tech. late game zerg gets scary",
-             "deny the 4th base. zerg on 4 bases with injects outproduces you", "banelings: split, or bring tanks, storms or disruptors"],
+             "deny the 4th base. zerg on 4 bases with injects outproduces you", "banelings: split, or bring tanks, storms or disruptors",
+             "lurkers: bring detection with the army (scan, observer, overseer) and never walk into them blind", "mutas: turrets or spores or cannons in every mineral line, then hunt them"],
     "terran": ["scout the factory and starport. tanks and medivacs tell you what's coming", "keep a few units at home and turrets or spores or cannons up for drops",
                "don't run into sieged tanks. flank or wait for them to unsiege", "the stim push often hits around 6 min, be ready",
                "widow mines: bring detection, or send one cheap unit in first", "mech is slow. take more bases and hit them when they move"],
@@ -97,6 +98,13 @@ TIPS = {
                 "late game protoss gets carriers or tempests. end it before, or deny their bases", "chargelot immortal archon: don't take the fight head on, hit their bases"],
     "general": ["make workers nonstop till 60-70, that's half the game", "scout at 2-3 min, every game", "spend your money. 1k in the bank is a lost fight",
                 "watch the replay and look at when you got supply blocked", "hotkey your production and macro off the keys"],
+}
+# What he opens himself, by his race (asked "what do you open").
+OPENERS = {
+    "terran": ["reaper expand into 3 rax, then medivacs", "reaper expand, 2-1-1 into bio", "rax cc, then factory and starport. standard stuff"],
+    "zerg": ["hatch gas pool, 2 queens, a few lings, drones till i see something", "17 hatch 18 gas 17 pool, then third hatch", "hatch first, pool, 2 queens and drone hard"],
+    "protoss": ["gate, gas, core, nexus, then robo", "gate expand into twilight for blink", "gate core nexus, stargate for an oracle"],
+    "random": ["depends what i roll lol. standard stuff for each", "whatever the race gives me, safe openers mostly"],
 }
 TIP_WORDS = {
     "zerg": r"\b(?:zergs?|zvt|zvp|zvz|tvz|pvz|lings?|zerglings?|banes?|banelings?|roach(?:es)?|ravagers?|hydras?|hydralisks?|lurkers?|mutas?|mutalisks?|ultras?|ultralisks?|brood ?lords?|swarm hosts?|nydus|queens?|creep|12 ?pool)\b",
@@ -192,8 +200,10 @@ class Sc2Social(SocialBase):
                     if bid in (g.get("a"), g.get("b")):
                         mine = g["a"] == bid
                         before, after = (g.get("a_mmr"), g.get("a_after")) if mine else (g.get("b_mmr"), g.get("b_after"))
+                        if before is None and mine and g.get("winner") == bid and g.get("delta") is not None:
+                            before, after = 0, g["delta"]           # the feed has the winner's gain (games are stored from the winner's side)
                         return dict(won=g.get("winner") == bid, opp_race=(g.get("b_race") if mine else g.get("a_race")) or "", race=(g.get("a_race") if mine else g.get("b_race")) or "",
-                                    map=g.get("map") or "", mins=max(1, round((g.get("dur") or 0) / 60)), delta=round((after or 0) - (before or 0)) if before and after else None,
+                                    map=g.get("map") or "", mins=max(1, round((g.get("dur") or 0) / 60)), delta=round(after - before) if before is not None and after is not None else None,
                                     ago=now - (g.get("ts") or 0))
                 return None
             rows = self.L.store.q("SELECT * FROM sim_games WHERE a=? OR b=? ORDER BY ts DESC LIMIT 1", (bid, bid))
@@ -232,6 +242,8 @@ class Sc2Social(SocialBase):
 
     def advice_lines(self, b, text, f):
         low = text.lower()
+        if re.search(r"\b(?:open|opener|opening|build order|bo)\b", low):
+            return list(OPENERS.get(b.get("race") or "random", OPENERS["random"]))
         want = [k for k, pat in TIP_WORDS.items() if re.search(pat, low)]
         mine = RACE.get(self.L.player().get("race") if self.L.player() else "", "").lower()
         if len(want) > 1 and mine in want:                  # "how do i beat terran as zerg": the race that is not his

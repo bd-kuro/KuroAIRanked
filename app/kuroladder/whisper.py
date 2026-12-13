@@ -58,8 +58,10 @@ def intent_of(text, play_pattern):
 def best_tips(tips, text):
     """The tips that share a word with the question ("oracles" -> the oracle tip) if any, else all of them."""
     stem = lambda w: w[:5]
-    asked = {stem(w) for w in re.findall(r"[a-z]{4,}", str(text or "").lower())} - {stem(w) for w in ("how", "what", "should", "tips", "with", "against", "beat", "your", "they", "there", "about", "play", "deal", "stop", "hold")}
-    hit = [t for t in tips if asked & {stem(w) for w in re.findall(r"[a-z]{4,}", t.lower())}]
+    stop = {stem(w) for w in ("how", "what", "should", "tips", "tip", "with", "against", "beat", "your", "they", "there", "about", "play", "deal", "stop", "hold", "you", "the",
+                              "and", "for", "any", "can", "get", "when", "them", "him", "his", "game", "games", "always", "keep", "every")}
+    asked = {stem(w) for w in re.findall(r"[a-z]{3,}", str(text or "").lower())} - stop
+    hit = [t for t in tips if asked & {stem(w) for w in re.findall(r"[a-z]{3,}", t.lower())}]
     return hit or list(tips)
 
 

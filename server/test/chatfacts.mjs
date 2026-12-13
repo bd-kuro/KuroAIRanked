@@ -27,6 +27,7 @@ const one = (text, f = F(), other = null) => checkFacts([{ who: "A", text }], ot
   const fix = (t, want) => { const r = one(t); assert.ok(!r.why, t + " -> " + r.why); assert.equal(r.lines[0].text, want, t); assert.ok(r.fixed.length); };
   fix("im gold 3 now", "im gold 2 now");
   fix("5 in a row baby", "3 in a row baby");
+  fix("ya im on a 6 game win streak", "ya im on a 3 game win streak");
   fix("2650 mmr and climbing", "2712 mmr and climbing");
   fix("30-25 this act", "31-25 this act");
   fix("+24 mmr from that one", "+19 mmr from that one");
