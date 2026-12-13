@@ -1,0 +1,188 @@
+# Core report: the new Dota engine (`bots/kl`), branch `engine`
+
+13 Dec 2026. Worktree /home/claude/w_engine. `herodata` (17857d9) and `bench` (234eef0) are merged in.
+Nothing here has run in a real game. Every number below comes from the offline arena, not from Dota.
+
+## 1. What is built
+
+Source: `app/kuroladder/dota/engine/bots/` (installed over the build by `setup.py`). About 3,800 lines of Lua.
+
+| file | what it does |
+|---|---|
+| `kl/entry.lua` | Which bots run the engine, mode mirroring, fail-safe back to the old base |
+| `kl/world.lua` | Team blackboard (only what is in sight, the scoreboard, seen casts, seen teleports) and each bot's own view of it |
+| `kl/predict.lua` | Creep health prediction: other attackers' swings, attack projectiles in flight |
+| `kl/mech/attack.lua` | The swing state machine: last hit, deny, prime hit, harass, orb-walk, kite |
+| `kl/mech/cast.lua` | Spell orders: spec merge (tables + built-in + hero module + live ability), range walk-in, cast point, channels, lead, AoE and line placement, combos |
+| `kl/mech/items.lua` | About 43 item actives (BKB, blinks, Force, Glimmer, Eul, hex, Orchid, Abyssal, Atos, Halberd, Manta, Satanic, Blade Mail, Lotus, Mek, Greaves, Pipe, Crimson, Shiva, Mjollnir, MoM, Phase, Shadow Blade, Dagon, urn, crest ...) |
+| `kl/mech/tp.lua` | Town Portal: back to lane, to a defence; never channelled with an enemy near |
+| `kl/fight.lua` | Fight read (odds), focus target, commit / disengage with hysteresis, saves, kill chance |
+| `kl/threat.lua`, `kl/move.lua` | Danger of a place, lane spot, safe walks round towers, retreat route, leaving tower aggro |
+| `kl/rating.lua` | Rating + persona to 20 numbers; stable noise, rolls, reaction times, attention lapses |
+| `kl/brain.lua`, `kl/acts.lua` | Per-bot loop, intents, arbitration, executors |
+| `kl/stats.lua` | Counters, the `KLS` line and ping codes for the grader |
+| `kl/heroes/generic.lua` | Plays any hero from the data tables |
+| `kl/heroes/{sniper,viper,sven,skeleton_king,vengefulspirit}.lua` | Reference hero modules |
+| `kl/roles/base.lua`, `kl/team/init.lua` | Baselines for the role and team engineers to replace |
+
+### How it sits in the game
+- Every mode file gets one more wrapper, outside all the others (`setup.ENGINE_MODES`). For a bot that runs the
+  engine, the engine decides once per frame; the one Valve mode that matches reports desire 0.95 and the rest 0.
+  So `GetActiveMode()` still tells old-base team-mates the truth.
+- Until the role and team brains exist, the old base's modes (farm, push, defend, roam, team_roam, Roshan, rune,
+  ward, shops, outpost, with all the kuro plans and hooks) are offered to the engine as "base" intents and run by
+  their own Think. The engine owns laning, fighting, retreating, all spells and the listed items.
+- Switch: `render_lineup(..., engine=)` writes `Customize.KuroEngine`. Default: a bot runs the engine when
+  `kl/heroes/<hero>.lua` exists. Knob `engine`: 0 nobody, 1 default, 2 everybody (generic hero layer).
+  So today only Sniper, Viper, Sven, Wraith King and Vengeful Spirit switch over by default.
+- Fail-safe: an engine error is traced (`KLE ...`), that frame goes to the old base, and after 5 errors the bot is
+  on the old base for the rest of the game.
+
+### Rating scale (decision the PM asked for)
+`s = MMR / 8000`. 8000 is tier 1 and the engine's best, 7000 is tier 2, 6000 is Immortal. Bench's proposal is
+adopted. All 20 parameters have knobs `r_<name>_lo` (0 MMR) and `r_<name>_hi` (8000).
+**The values at both ends are my estimates, not measured.** Nobody has generated `kl/data/bench.lua` from
+`bench/benchmarks.json` yet; `Rating.FromBench` is ready to read it.
+
+## 2. Tests
+
+`python3 -m pytest -q app/kuroladder/dota/tests`: **324 passed, 1 xfailed** (the known F4) on the head commit.
+`test_kl_engine.py` holds 33 tests, each on LuaJIT 2.1 and Lua 5.1 where it runs Lua.
+
+New test world: `tests/lua/kl_sim.lua`. It models attack points, turning, swing cancelling by orders, projectiles,
+armour, creep and tower targeting, cast points, cooldowns, channels, stuns and fog. It raises an error on any read
+of an unseen enemy, an enemy's cooldown or gold, or an API name it does not model.
+
+| rule | test |
+|---|---|
+| Last hit timed from predicted health (melee and ranged), one swing, no early swing | `test_last_hit_is_timed_to_the_creeps_health` |
+| Projectiles in flight counted | `test_last_hit_counts_projectiles_in_flight` |
+| Deny; support leaves last hits to its core | `test_deny` |
+| No order during the attack point (SM3's bug) | `test_a_swing_is_never_cancelled`, `test_no_swing_is_cancelled_in_four_minutes_of_lane` |
+| Edge-to-edge reach | `test_melee_reach_is_edge_to_edge` |
+| Prime hit under the tower | `test_prime_hit_under_the_tower` |
+| Last hits and denies fall with rating | `test_last_hits_scale_with_rating` |
+| Profile monotonic, never perfect, 6000 = 0.75, 7000 = 0.875 | `test_rating_profile_is_monotonic_and_never_perfect` |
+| Fight read: numbers, health, towers, distance | `test_fight_read_follows_numbers_health_and_towers` |
+| Fog: a lost enemy still counts, less with time; a never-seen one does not | `test_fight_read_counts_an_enemy_lost_in_the_fog_nearby` |
+| Focus goes to the kill | `test_focus_goes_to_the_kill` |
+| Commit, disengage, hysteresis | `test_commit_and_disengage` |
+| Misreads grow as rating falls; aggressive persona reads rosier | `test_misreads_grow_as_the_rating_falls` |
+| Reaction time | `test_reaction_time_scales` |
+| No unseen information; only seen casts become cooldowns | `test_no_unseen_information`, `test_the_arena_catches_reads_of_hidden_state` |
+| Map awareness by rating | `test_map_awareness_scales_with_rating` |
+| Cast points kept, combo order, silence | `test_spells_respect_the_cast_point_and_the_combo_order` |
+| Combo gaps by rating | `test_combo_gaps_and_fumbles_scale_with_rating` |
+| Leading a moving target, aim error by rating | `test_ground_spells_lead_a_moving_target_and_aim_error_scales` |
+| BKB, Glimmer save | `test_item_actives` |
+| Kiting | `test_ranged_hero_kites_a_melee_chaser` |
+| Never under an enemy tower; leaves aggro | `test_the_bot_does_not_stand_under_an_enemy_tower` |
+| Low health goes home; TP back, channel unbroken | `test_retreat_when_low_and_teleport_back_to_lane` |
+| Mode mirroring, base intents | `test_modes_mirror_the_engine` |
+| Fail-safe (arena, and through the installed files under the old mock) | `test_an_engine_error_falls_back_to_the_old_base`, `test_installed_wrappers_fall_back_under_the_old_mock` |
+| Ten engine bots, 90 s, no error, no hidden read, no cancelled swing or cast | `test_five_against_five_runs_clean` |
+| Build, hooks outermost, LuaJIT + 5.1 compile, lineup switch | `test_the_build_installs_the_engine_and_wraps_every_mode` |
+| Trace line and ping codes round trip | `test_trace_lines_and_pings_for_the_grader` |
+| Frame cost | `test_frame_cost` |
+
+## 3. Measured limits (arena only)
+
+**Alone in a lane for 4 minutes, towers both sides, about 31 enemy creeps die. Mean of 4 seeds.**
+
+| MMR | ranged: last hits | ranged: denies | melee: last hits | melee: denies |
+|---|---|---|---|---|
+| 8000 | 20.5 | 16.0 | 13.0 | 8.5 |
+| 7000 | 24.5 | 15.5 | 16.0 | 8.8 |
+| 6000 | 18.8 | 13.0 | 13.8 | 4.0 |
+| 4500 | 17.0 | 9.0 | 7.0 | 3.5 |
+| 3000 | 13.2 | 3.5 | 7.2 | 3.8 |
+| 1500 | 11.2 | 3.8 | 7.8 | 0.8 |
+| 300 | 13.5 | 1.2 | 7.5 | 0.2 |
+
+- With all noise off (`kl_perfect`) a ranged hero took 24 of 32 with 19 denies in one run; a melee hero 18 of 32.
+- The trend is right but it is noisy: four seeds do not separate 8000 from 7000, or 300 from 1500.
+- **Melee is the weak spot, as in the old base.** A melee bot was in reach for only 16 to 22 of the 31 creeps. In
+  the arena it takes creep damage, has no regeneration items there, and spent about 11% of the time walking home.
+- The arena has no enemy hero in these runs, so these are not lh10 figures. Real lh10 needs real games.
+
+**Cost:** 0.13 ms per bot per frame on LuaJIT in the arena (laning, the heaviest state), 0.42 ms on plain Lua 5.1.
+My own target was 0.2 ms. Ten bots is about 1.3 ms a frame. The old base's desires are not in that figure.
+
+**Kiting:** a 300-speed Sniper with a 1.5 s attack loses ground to a 270-speed chaser while shooting every
+cooldown. The engine does not yet choose to skip a shot to keep distance.
+
+## 4. Stubbed or missing
+
+- **Role brains and team brain:** baselines only. Farm routes, stacks, pulls, runes, wards, ganks, rotations,
+  objectives, Roshan, high ground and buyback are still the old base's (through "base" intents).
+- **Farming mechanics after the lane** are the old base's Think with engine spells on top. Bench's second priority
+  (post-lane camp farming) is therefore untouched.
+- **Buyback, courier, item purchase, skill build:** old base.
+- **Perception:** no guess of where a missing hero farms; no enemy lane / position guess; no ward or smoke
+  reasoning; illusions are not told from heroes; invisible enemies are simply unseen.
+- **Fight read:** no buybacks, no known-ultimate state per hero beyond seen cooldowns, no terrain or high ground,
+  no creep damage. `F.winIfJoin` is not built.
+- **Dodging** projectiles and spells: the `H.Dodge` hook is in the interface but nothing calls it.
+- **Deliberate animation cancel** (stop and re-time a last hit that will fail) is not built.
+- **Last-hit contest against an enemy hero's swing** is not modelled: only creeps', towers' and heroes' attacks
+  already under way.
+- **Reference hero modules** use ability names from memory. Three (`viper_nose_dive`,
+  `skeleton_king_bone_guard` / `vampiric_aura`, `sniper_concussive_grenade`) may not match 7.42a. A wrong name
+  costs nothing: the generic layer reads the live ability bar.
+- `kl/data/bench.lua` is not generated (section 1).
+- `mode_item_generic` is left alone, so Valve's own "pick up item" mode can still take a frame.
+
+## 5. What I could not verify without a real game (the real risks)
+
+1. **Mode mirroring.** I assume that a mode file which defines no `GetDesire` falls back to Valve's own mode, and
+   that script files are loaded per bot so `GetBot()` at load time is that bot. The old base's own files rely on
+   both, but my two new files (`mode_defend_ally_generic.lua`, `mode_evasive_maneuvers_generic.lua`) are new names.
+   If Dota does not accept them, the watchdog in `AbilityUsageThink` still runs the engine.
+2. **`GetLastAttackTime()`** is how the engine knows a swing fired and how it tracks other attackers. If it does
+   not update for creeps or towers in the real API, prediction degrades to "current health only" and last hits
+   will be late.
+3. **`GetAttackPoint()` / `GetSecondsPerAttack()` on creeps and towers**, and **`GetAttackProjectileSpeed()`**.
+4. **`IsCastingAbility()` / `GetCurrentActiveAbility()` on visible enemies** (seen-cast cooldown memory).
+5. **`Action_AttackUnit(target, true)`** attacking once and then idling.
+
+## 6. What the PM should check in the first real games
+
+Run one game with trace on: knobs `trace` 1, `trace_ping` 1, `kl_trace_intent` 1, `kl_trace_cast` 1. Put a
+Sniper mid and a Sven safe lane on one side (both default to the engine), mixed with old-base bots.
+
+1. **Did the engine stay on?** Search chat for `KLE`. Any `KLE` line is an engine error with its file and line;
+   five of them and that bot is back on the old base. Ping kind `kl_engine_error` carries the count.
+2. **Is it acting at all in the first minute?** `KLI <pid> lane ...` should appear at 0:00 for each engine bot.
+   If a bot stands still at the fountain or in lane, the mode mirroring assumption (5.1) is wrong.
+3. **The 5:00 and 10:00 `KLS` lines.** For each engine core:
+   - `tried / seen` at or above 0.85 for a 6000+ bot;
+   - `miss / tried` under 0.15. A high miss count with hits landing late means 5.2 or 5.3 is wrong;
+   - `lh` at 10:00 against bench's band for the seat (grade with `tools/grade_replay.py`);
+   - `den=<chances>/<tried>`: a 6000+ bot should try most.
+4. **Watch one minute of the Sniper's lane in the replay at quarter speed:**
+   - no swing that starts and stops without firing;
+   - it stands at about its range from the wave, not in it;
+   - it never stands inside the enemy tower's range without creeps there;
+   - harass shots happen only when no last hit is due.
+5. **Sven (melee):** time share walking home before 10:00, and whether he walks into a wave with none of his own
+   creeps there. If he farms far worse than Sniper, the melee approach rules (`plan.noWalk`, `LaneSpot`) are next.
+6. **Fights:** `KLI ... fight` and `KLI ... retreat` lines against what happened. Look for a bot that leaves a
+   fight its team was winning (read too gloomy: lower `kl_leave`) or stays in a lost one at high rating.
+7. **Spells:** `KLC` lines. Sven should cast God's Strength, Warcry, Storm Bolt in that order; no cast should
+   visibly start and stop.
+8. **Frame time:** `host_timescale` unchanged, check the server frame time with ten engine bots (knob `engine` 2)
+   against ten old-base bots.
+9. **A low bot** (under 1500) on the engine: it should miss last hits by being early or late, not stand idle.
+   Lapses are 0.6 to 2.5 s long, about two a minute at the bottom.
+
+## 7. Answers to the open points
+
+- **herodata:** tables accepted as delivered, extras included. Talent pair order stays KV order and nobody relies
+  on the side. `setup.py` now installs `engine/bots`. Details in INTERFACES.md changelog, point 3.
+- **bench:** 8000 = tier 1, 7000 = tier 2 adopted. Bench's first priority (last hits) is what this build is about;
+  the second (post-lane farming) needs the role brains.
+- **All heroes in popularity order:** every hero already runs on `generic` with knob `engine` 2 or
+  `engine="kl"`. A hero module is only needed for judgment and combos. Pudge, Invoker, Rubick and other
+  skill-shot or stateful heroes need hand-written `H.Think`; `generic` will play them poorly.
+- INTERFACES.md is at rev 2 with a dated changelog at the top (same file in the repo at
+  `app/kuroladder/dota/engine/INTERFACES.md`).

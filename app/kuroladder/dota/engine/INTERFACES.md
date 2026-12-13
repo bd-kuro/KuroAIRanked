@@ -5,6 +5,42 @@ against. Where the code and this file disagree, the code in `engine` is right an
 Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with a baseline that others replace,
 **[yours]** is written by the named agent against this shape.
 
+## Changelog
+- **13 Dec, rev 2 (core built, head of `engine`).** Shapes that changed or were pinned down since rev 1:
+  1. **Rating scale runs to 8000.** `P.s = MMR / 8000` (knob `kl_mmr_top`): 8000 = tier-1 pro = the engine's best,
+     7000 = tier-2 pro (0.875), 6000 = Immortal (0.75). The table in section 8 is now "0 MMR" and "8000". Form and
+     tilt still come from `kuro/skill.lua`.
+  2. **Where it lives:** `app/kuroladder/dota/engine/bots/` is copied over the build by `setup.py` (`ENGINE`), then
+     the hooks run. `herodata` and `bench` are merged into `engine`.
+  3. **Data tables (herodata) accepted as delivered**, extras included: the extra fields, effect keys (`cyclone`,
+     `banish`, `leash`, `mute`, `blind`, `ethereal`) and tags stay. `talents[lvl] = { first, second }` is KV order;
+     nobody may rely on which side it is until someone checks it in the client. No backswing in the files: the
+     core uses `min(0.5, 0.3 x attack time)`. Camps come from `GetNeutralSpawners()` at run time.
+     `kl/data/builtin.lua` is merged over the generated table (judgment tags for the reference heroes).
+  4. **Records and handles:** test with `U.isRec(x)` (never `x.enemy` on something that may be a handle).
+     An enemy record is live when `v.live` (on this bot's screen and registered): only then is `v.unit` set.
+     `v.visible` alone means "was on the minimap at this bot's last look".
+  5. **Hero module, added optional hooks:** `H.Reserve(ctx) -> mana to keep` (Wraith King),
+     `H.AttackBonus(ctx, target) -> extra last-hit damage` (quelling, passives), `spells[name].manual = true`
+     (generic never casts it; only `H.Think` / combos do), `spells[name].aim = "lead" | "cone" | "line"`.
+     **Order, added fields:** `attack = true` (an attack-modifier cast: treated as a swing), `instant = true`
+     (no reaction delay: combo steps, toggles), `clamp = true` (a ground target beyond range is pulled in to range
+     instead of walking). Combo step `on`: `"target" "self" "target_loc" "near_target" "target_dir" "toggle"`;
+     `optional = true` skips a step that is not castable.
+  6. **Lane plan, added fields the core sets:** `plan.overrun`, `plan.noWalk` (their wave with none of ours: a
+     melee hero does not walk in). A role may set `noWalk` itself.
+  7. **Mode names** the engine reports: `laning attack retreat farm push_top|mid|bot defend_top|mid|bot roam
+     team_roam roshan rune ward secret_shop side_shop assemble outpost`. Role intents `roshan`, `ward`, `deward`
+     report `roam` (those mode files have no script Think to carry the engine). An intent may set `modeKind`.
+  8. **"base" intents.** Until roles and team replace them, the old base's modes (farm, push, defend, roam,
+     team_roam, Roshan, rune, ward, shops, outpost, with every kuro hook) are offered to the arbitration as
+     `{ kind = "base", data = { kind = "<mode>" }, score = desire x kl_base_gain (0.75) }` and run by their own
+     Think, with the engine's spells and items on top. A role or team intent that scores higher simply wins.
+     To take a mode over completely, propose your own intent and (if needed) lower `kl_base_gain`.
+  9. **Bench table:** `kl/data/bench.lua` does not exist yet (bench delivered `bench/benchmarks.json` and the
+     grader). `Rating.FromBench` reads `bench.rating = { react = { {mmr, value}, ... }, lhErr = ..., ... }` when
+     someone generates it. Until then section 8's numbers are core's estimates.
+
 ## 0. Rules for every file
 - Source lives in `app/kuroladder/dota/engine/bots/kl/` and is installed as `bots/kl/` by `setup.py`. It is not
   under `overlay/` (overlay replaces upstream files; the engine is its own tree).
@@ -115,8 +151,6 @@ W = {
   enemies = { [pid] = E },          -- one record per enemy player, always present once seen
   allies  = { [pid] = A },
   missing = n,                      -- enemy heroes alive and unseen for more than 4 s
-  towers = { [team] = { [TOWER_*] = { unit, alive, loc, hpPct } } },
-  fronts = { [LANE_*] = { loc, amount } },     -- our lane fronts
   events = { ring of { t, kind, pid, loc } },   -- "seen" "lost" "death" "tp" "cast" "smoke?" (for reactions)
   plan,                             -- team.Plan() result, for convenience
 }
@@ -144,9 +178,11 @@ A = { pid, name, unit, alive, loc, hp, maxHp, hpPct, mana, manaPct, level, pos, 
       needHelp, buyback }
 ```
 
-Guess for an unseen enemy: `radius = min(ms * (t - lostAt), 6000)` around `loc`, pulled toward where that
-hero farms at this time of the game (lane before `lane_end`, nearest camps / next wave after), `conf` decays with
-`P.memHalf`. A hero that died is at its fountain at `respawnAt`. A seen TP puts the guess at the TP target.
+Guess for an unseen enemy (`World.Guess(ctx, v) -> loc, radius, trust`): `radius = min(ms * seconds unseen, 7000)`
+around the last seen place, `trust = 0.5 ^ (seconds / (3 x P.memHalf))`. A seen TP puts the guess at the TP target.
+A hero that respawned has no place until it is seen again. **Not built yet:** pulling the guess toward where that
+hero farms (roles / team may add it), `E.lane`, `E.pos`, `E.stunsUp / blinkUp / bkbUp`, `E.buybackUsedAt`,
+`W.towers`, `W.fronts`, `F.winIfJoin`, `F.us.heal`. Use `v.items`, `v.cds` and `World.CooldownDown(v, name)` meanwhile.
 `World.MaybeNear(ctx, loc, radius)` returns the list of `E` whose guess disc overlaps the place, each with a
 probability: that is what "missing" danger is made of.
 
@@ -154,12 +190,13 @@ probability: that is what "missing" danger is made of.
 The blackboard is what the team could know. What one bot actually knows is filtered by its rating:
 - things within 1600 of the bot ("on screen") are known after its reaction time `P.react`;
 - things elsewhere are known from the bot's last look at the minimap. A bot looks every `P.glance` seconds
-  (1.2 s at the top, 12 s at the bottom) and each look misses an off-screen fact with chance `P.glanceMiss`;
+  (1.2 s at 8000, 12 s at 0) and each look misses an off-screen fact with chance `P.glanceMiss`;
 - it tracks at most `P.trackN` unseen enemies, drops items and cooldowns it noted after `P.memHalf * 3`.
 
-`ctx.W` is already the bot's view: use `World.Enemy(ctx, pid)` / `ctx.foes` / `World.Enemies(ctx)` and you get
-the filtered record (`E.known == false` means this bot has not registered the latest state and `E` is its older
-picture). Do not read the raw blackboard.
+The bot's view is `ctx.view[pid]` (also `World.Enemy(ctx, pid)`, `ctx.foes` for those within 1600, and
+`World.Enemies(ctx)`): the same fields as `E`, as this bot last registered them, plus `live` (on its screen now:
+`unit` is set), `at` (when it last registered it) and `forgot` (not tracked: over its `trackN`).
+Do not read `ctx.W.enemies` (the raw blackboard) for decisions.
 
 Functions:
 ```lua
@@ -429,12 +466,12 @@ rules onto `W` and `Fight` and removes the bridge.
 
 ## 8. Rating model (`rating.lua`) [built]
 
-`P = Rating.Profile(bot)` (cached; form and tilt refresh every 2 s). `s` = 0..1 from MMR / 6000 with form and tilt
-(the same `Skill` as `kuro/skill.lua`); every parameter below is `lo + (hi - lo) * curve(s)` with knobs
-`r_<name>_lo` (MMR 0) and `r_<name>_hi` (MMR 6000+), then moved by persona. Rating only ever takes away: the
+`P = Rating.Profile(bot)` (cached; form and tilt refresh every 2 s). `s` = 0..1 from MMR / 8000 with form and tilt
+on the 8000 scale (changelog 1); every parameter below is `lo + (hi - lo) * curve(s)` with knobs
+`r_<name>_lo` (MMR 0) and `r_<name>_hi` (MMR 8000), then moved by persona. Rating only ever takes away: the
 values at `s = 1` are the engine's best.
 
-| field | meaning | 0 MMR | 6000+ |
+| field | meaning | 0 MMR | 8000 |
 |---|---|---|---|
 | `react` | seconds from seeing to acting (mean; sd = 25%) | 0.65 | 0.20 |
 | `think` | seconds between decision ticks | 0.35 | 0.10 |
