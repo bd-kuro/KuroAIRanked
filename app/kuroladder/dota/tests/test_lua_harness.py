@@ -1854,8 +1854,18 @@ def test_the_team_always_has_an_objective(rt):
         h.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
     quiet(h, 0)
     h.W.time = h.W.time + 3
+    assert O(h).kind != "defend"                                     # passing by is not a siege (Q3): 4 s first
+    h.W.time = h.W.time + 5
     o = O(h)
     assert o.kind == "defend" and o.lane == hz.LANE_MID
+    # they step back: the defence is kept 15 s
+    for i, pid in enumerate((5, 6)):
+        h.event("place", pid=pid, x=6800 - 100 * i, y=6300, seconds=999)
+    quiet(h, 0)
+    h.W.time = h.W.time + 5
+    assert O(h).kind == "defend"
+    h.W.time = h.W.time + 15
+    assert O(h).kind != "defend"
     # a push plan after a pick goes to the objective's lane
     g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
     for pid in range(5):
@@ -1950,6 +1960,22 @@ def test_late_game_closes_p2(rt):
     quiet(g, 0)
     g.W.time = g.W.time + 3
     assert S(g).Objective(g.with_bot(0)).lane == lane0
+    # the same with no outer tower left anywhere ("next building", Q3 1500): the lane is kept 90 s
+    g = plan_game(rt, 1500, 40, knobs={"roshan": 0, "hg_creeps": 0})
+    for tid in (0, 1, 3, 4, 6, 7):
+        g.event("tower", team=D, id=tid, gone=True)
+    quiet(g, 0)
+    o = S(g).Objective(g.with_bot(0))
+    assert o.kind == "tower" and o.lane is not None, o.kind
+    lane0 = o.lane
+    others = [l for l in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT) if l != lane0]
+    for other in others:
+        f = g.env(R).GetLaneFrontLocation(R, other, 0)
+        for pid in range(5):
+            g.event("place", pid=pid, x=f.x - 100 * pid, y=f.y - 300, seconds=999)
+        quiet(g, 0)
+        g.W.time = g.W.time + 3
+        assert S(g).Objective(g.with_bot(0)).lane == lane0
     # (b) and the entry: Aegis, minute 50, a creep at their top T3 for a moment
     kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0, "group": 0}
     g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4600), knobs=kn)
