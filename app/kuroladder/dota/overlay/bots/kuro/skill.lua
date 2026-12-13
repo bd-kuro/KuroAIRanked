@@ -1203,7 +1203,7 @@ end
 --   roshan             from the rank's Roshan minute, not behind on heroes, Roshan up, no Aegis
 --   farm               behind on the board with no numbers lead: farm our half, defend, wait for a pick
 --   tower <lane>       otherwise: the next building (M.PickLane)
-local objs = {}
+local objs, objThreat = {}, {}
 local OBJ_CODE = { tower = 11, highground = 12, roshan = 13, defend = 14, farm = 15 }
 function M.Objective(bot)
 	if knob("objective", 1) ~= 1 then return nil end
@@ -1215,6 +1215,16 @@ function M.Objective(bot)
 	s = (okS and type(s) == "number") and s or 0.5
 	local kind, lane, loc, why
 	local dl, dloc = threatened(bot)
+	-- a defence is called once they have stayed at the building obj_def_wait s (heroes walking past a tower are not
+	-- a siege: Q3, 1500, flipped defend / tower 48 times)
+	if dl ~= nil then
+		o = objs[team]
+		objThreat[team] = objThreat[team] or t
+		if t - objThreat[team] < knob("obj_def_wait", 4) and not (o ~= nil and o.kind == "defend") then dl = nil end
+	else
+		objThreat[team] = nil
+	end
+	o = objs[team]
 	local aegis = M.TeamHasAegis(bot)
 	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
 	local behind = M.Behind(bot)
@@ -1236,6 +1246,11 @@ function M.Objective(bot)
 		kind, loc, why = "tower", tw and tw:GetLocation() or (lane and GetLaneFrontLocation(team, lane, 0)), tw and "next tower" or "next building"
 	end
 	-- hysteresis: the old one is kept for a while, unless something that cannot wait came up
+	-- (a defence is kept obj_def_hold s after they leave, so the team does not turn round at every step back)
+	if o ~= nil and o.kind == "defend" and kind ~= "defend" and t - o.since < knob("obj_def_hold", 15) and not aegis then
+		o.at = t
+		return o
+	end
 	if o ~= nil and o.kind ~= kind and t - o.since < knob("obj_hold", 45) and kind ~= "defend" and not (kind == "highground" and aegis)
 	and not (o.kind == "roshan" and roshanDead()) and not (o.kind == "defend") then
 		o.at = t
@@ -1245,7 +1260,8 @@ function M.Objective(bot)
 	-- went top / mid / bot every few seconds, and plans, ganks and wards followed it). A tower objective keeps its
 	-- lane while that lane's outer tower stands, a high-ground one while obj_lane_hold has not run out.
 	if o ~= nil and o.kind == kind and o.lane ~= nil and lane ~= nil and o.lane ~= lane and kind ~= "defend" then
-		local keep = (kind == "tower" and outerTower(o.lane) ~= nil) or (kind == "highground" and t - o.since < knob("obj_lane_hold", 90))
+		-- (a tower objective whose lane has no outer tower left, "next building", is kept like a high-ground one: Q3)
+		local keep = (kind == "tower" and outerTower(o.lane) ~= nil) or ((kind == "highground" or (kind == "tower" and outerTower(lane) == nil)) and t - o.since < knob("obj_lane_hold", 90))
 		if keep then
 			lane = o.lane
 			local tw = outerTower(lane)
