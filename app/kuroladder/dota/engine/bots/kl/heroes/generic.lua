@@ -606,7 +606,7 @@ function M.NextSkill(ctx, order)
 	local bot = ctx.bot
 	local okP, points = pcall(bot.GetAbilityPoints, bot)
 	if okP and type(points) == "number" and points <= 0 then return nil end
-	local level = ctx.me.level or bot:GetLevel()
+	local level = (ctx.me ~= nil and ctx.me.level) or bot:GetLevel()
 	order = order or M.SkillOrder(ctx.name, ctx.pos)
 	local want = {}
 	local function canTake(ab)

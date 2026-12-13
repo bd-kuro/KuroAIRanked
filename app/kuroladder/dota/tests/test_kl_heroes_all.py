@@ -223,3 +223,34 @@ return { am = L.PosOf(ctx.view[am._pid], ctx), cm = L.PosOf(ctx.view[cm._pid], c
 """))
     assert r["am"] <= 2 and r["cm"] >= 4 and r["al"] == 2, r
     assert r["mv"] == "npc_dota_hero_antimage", r
+
+
+@pytest.mark.parametrize("kind", RUNTIMES)
+def test_takeover_fallbacks_skill_and_build_for_every_hero(kind):
+    """kl/own/skills.lua and kl/own/shop.lua fall back to Heroes.NextSkill(ctx) -> ability name and
+    Heroes.Build(ctx) -> { start, build } when the ladder has no build: stable for every hero and position, also with
+    the bare ctx (bot, name, pid, pos, mem) those files may pass."""
+    hx = harness(kind)
+    r = table(hx.lua_("""
+local Heroes = H.G.require("bots/kl/heroes/init")
+local names = {}
+for name, row in pairs(H.HeroData) do if type(row) == "table" and name:find("^npc_dota_hero_") then names[#names + 1] = name end end
+local bad, n = {}, 0
+for _, name in ipairs(names) do
+  for pos = 1, 5 do
+    H.reset()
+    local bot = H.hero(name, { team = 2, level = 1 })
+    for _, ab in pairs(bot._abilities.byName) do ab._lvl = 0 ab.CanAbilityBeUpgraded = function() return true end end
+    bot.GetAbilityPoints = function() return 1 end
+    local ctx = { bot = bot, name = name, pid = bot._pid, pos = pos, mem = {}, hero = Heroes.Load(name) }
+    local ok, s = pcall(Heroes.NextSkill, ctx)
+    local ok2, b = pcall(Heroes.Build, ctx)
+    n = n + 1
+    if not ok or type(s) ~= "string" or bot:GetAbilityByName(s) == nil then bad[#bad + 1] = name .. "/" .. pos .. " skill " .. tostring(s) end
+    if not ok2 or type(b) ~= "table" or type(b.build) ~= "table" or #b.build == 0 then bad[#bad + 1] = name .. "/" .. pos .. " build " .. tostring(b) end
+  end
+end
+return { n = n, bad = table.concat(bad, " | "), nbad = #bad }
+"""))
+    assert r["n"] == 128 * 5, r["n"]
+    assert r["nbad"] == 0, r["bad"]
