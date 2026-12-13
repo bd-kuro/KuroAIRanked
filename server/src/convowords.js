@@ -192,7 +192,6 @@ const POINTS_AWAY = /(?<![a-z'])(?:vs\.?|versus|against|into|to|their|theirs|his
 // Claims nobody on this ladder can make.
 const NONSENSE = {
   sc2: [
-    [/\bveto(?:es|ed|ing)?\b/, "map vetoes (this ladder has none)"],
     [/\bbio macro\b/, "'bio macro' is not a thing"],
     [/\b(?:2[1-9]\d|[3-9]\d\d)\s*(?:\/\s*200\s*)?supply\b|\bsupply (?:of )?(?:2[1-9]\d|[3-9]\d\d)\b/, "more than 200 supply"],
     [/\+\s?[4-9](?![\d%])\s*(?:upgrades?|weapons|armor|attack|carapace|melee|missile|ranged)?\b(?!\s*(?:mmr|points|elo|games?|wins?))/, "upgrades above +3"],

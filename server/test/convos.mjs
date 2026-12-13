@@ -185,7 +185,7 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   // the live service wrote these (13 Dec 2026)
   assert.match(sanity("sc2", L("i had bio macro. i had everything", "and zero micro")), /bio macro/);
   assert.match(sanity("sc2", L("60 supply up and still lost to a single widow mine", "lmao")), /one unit/);
-  assert.match(sanity("sc2", L("why is that map still in rotation", "i'm vetoing it every single time")), /veto/);
+  assert.equal(sanity("sc2", L("why is that map still in rotation", "i'm vetoing it every single time")), "", "map vetoes are real on the 1v1 ladder");
   assert.match(sanity("sc2", L("i got lost in the muta micro and died", "rip"), { A: "protoss" }), /protoss player with muta/);
   assert.match(sanity("sc2", L("my marines just evaporated", "banes?"), { A: "zerg" }), /zerg player with marines/);
   for (const bad of ["gold 4 forever", "+5 weapons on my marines", "maxed at 250 supply", "my teammates", "level 12 zealots", "grandmaster 2"]) assert.ok(sanity("sc2", L(bad, "ok")), bad);

@@ -142,7 +142,7 @@ HOW A GOOD THREAD READS
 - Specific beats generic: "lost 9 drones to an oracle" is better than "got cheesed".
 - It ends on a natural closer: a decision, thanks, a last joke, someone queueing. Never in the middle of a point.
 - Style: people typing fast. Mostly lowercase, short lines under 110 characters, some only a few words.
-- Never: names of real players, streamers, casters or teams; calling each other by name or with @; slurs, hate, sexual content, threats, links, personal data, emoji, hashtags; words from ${OTHER_GAMES[game]}; invented units, heroes or items. Patches only in general terms.${game === "sc2" ? " This ladder has no map vetoes and no teammates, and it is always 1v1." : ""}`;
+- Never: names of real players, streamers, casters or teams; calling each other by name or with @; slurs, hate, sexual content, threats, links, personal data, emoji, hashtags; words from ${OTHER_GAMES[game]}; invented units, heroes or items. Patches only in general terms.${game === "sc2" ? " This ladder is always 1v1: no teammates." : ""}`;
 }
 const shuffle = (a, rand) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const castText = (cast) => cast.map((p, i) => `${"ABC"[i]} = ${p.card}`).join("\n");
@@ -379,7 +379,7 @@ function castOut(game, plan, speakers) {
 export function judgePrompt(game, plan, lines) {
   const log = lines.map((l, i) => `${i + 1} ${l.who}: ${l.text}`).join("\n");
   const facts = game === "sc2"
-    ? "everything said is possible in a StarCraft II 1v1 ladder game: units belong to the race of whoever has them, numbers are possible (supply at most 200, upgrades +1 to +3), fights and builds make sense, no map vetoes, no teammates"
+    ? "everything said is possible in a StarCraft II 1v1 ladder game: units belong to the race of whoever has them, numbers are possible (supply at most 200, upgrades +1 to +3), fights and builds make sense, no teammates"
     : "everything said is possible in Dota 2: real heroes and items, items that fit the hero, levels at most 30, sensible timings";
   return [{ role: "system", content: "You check short chat logs written for a game community chat. You know the game well and you are strict but fair. Answer with one JSON object only." },
     { role: "user", content: `GAME: ${game === "sc2" ? "StarCraft II" : "Dota 2"}
