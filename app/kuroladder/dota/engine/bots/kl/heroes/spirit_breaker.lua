@@ -43,13 +43,23 @@ function H.Think(ctx, sit)
 	if lc ~= nil and lc.name == CHARGE and lc.at ~= hm.chargeSeen then
 		hm.chargeSeen = lc.at
 		local c = ctx.mem.casting
-		hm.charging, hm.chargeTill = c and c.target, lc.at + 12
+		hm.charging, hm.chargeTill, hm.chargeLost = L.RecOf(ctx, c and c.target), lc.at + 12, nil
 	end
 	if hm.charging ~= nil then
-		local v = hm.charging
-		local p = Cast.LocOf(v)
-		if t > hm.chargeTill or p == nil or (U.isRec(v) and not v.alive) or U.dist(me.loc, p) < 200 then
-			hm.charging = nil
+		-- the charge target, kept from the cast frame: re-read live (point 9). Out of sight is not the end of the
+		-- charge (it keeps going in the game), only of what the bot can do with the target's place.
+		local v = L.Fresh(ctx, hm.charging)
+		local p = v ~= nil and Cast.LocOf(v) or nil
+		if v == nil then
+			hm.chargeLost = hm.chargeLost or t
+		else
+			hm.chargeLost = nil
+		end
+		if t > hm.chargeTill or L.Gone(ctx, hm.charging) or (hm.chargeLost ~= nil and t - hm.chargeLost > 2)
+			or (p ~= nil and U.dist(me.loc, p) < 200) then
+			hm.charging, hm.chargeLost = nil, nil
+		elseif p == nil then
+			return nil
 		elseif Cast.Ready(ctx, BULL) and U.dist(me.loc, p) < 1500 then
 			return L.O(BULL, "self", "bulldoze in", 0.7, { instant = true })
 		else

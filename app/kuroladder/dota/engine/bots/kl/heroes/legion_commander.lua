@@ -47,8 +47,10 @@ function H.Think(ctx, sit)
 
 	-- queued: Duel right after the blink
 	if hm.duelOn ~= nil and t < (hm.duelTill or 0) then
-		local v = hm.duelOn
-		if Cast.Ready(ctx, DUEL) and v.unit ~= nil and Cast.InRange(ctx, DUEL, v, 60) then
+		local v = L.Fresh(ctx, hm.duelOn)                 -- kept from the blink frame: re-read live (point 9)
+		if v == nil then
+			hm.duelOn = nil
+		elseif Cast.Ready(ctx, DUEL) and Cast.InRange(ctx, DUEL, v, 60) then
 			hm.duelOn = nil
 			return L.O(DUEL, "target", "duel after blink", 0.95, { target = v.unit, instant = true })
 		end
