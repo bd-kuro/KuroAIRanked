@@ -197,7 +197,8 @@ local function coreIntents(ctx, out)
 		local gain = U.knob("kl_base_gain", 0.75)
 		local best, bestD
 		for kind, rec in pairs(base) do
-			if not OWNED[kind] and rec.desire ~= nil then
+			-- (the team brain answers for the team's modes: pushes, defences, Roshan; kl/team/init.lua T.Owns)
+			if not OWNED[kind] and rec.desire ~= nil and not (Team.Owns and Team.Owns[kind]) then
 				local ok, d = pcall(rec.desire)
 				if ok and type(d) == "number" and d > 0.01 and (bestD == nil or d > bestD) then best, bestD = kind, d end
 			end
@@ -225,6 +226,14 @@ local function choose(ctx, out)
 		local it = out[i]
 		local s = it.score or 0
 		if w ~= nil and w[it.kind] ~= nil and not it.urgent then s = s * w[it.kind] end
+		-- the team's gates (kl/team/init.lua T.Weigh): the person's order, Roshan, a close-out, a siege cap the rest
+		if Team.Weigh ~= nil and not it.urgent then
+			local okW, mult, cap = pcall(Team.Weigh, ctx, it)
+			if okW and type(mult) == "number" then
+				s = s * mult
+				if type(cap) == "number" and s > cap then s = cap end
+			end
+		end
 		if not P.perfect and not it.urgent then s = s + Rating.Noise(bot, "arb" .. it.kind, 6) * P.readSd * U.knob("kl_arb_noise", 0.035) end
 		if cur ~= nil and cur.kind == it.kind and (it.kind ~= "base" or cur.data.kind == it.data.kind) then s = s + U.knob("kl_stick", 0.08) end
 		it.final = s
