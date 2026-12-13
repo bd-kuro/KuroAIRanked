@@ -2,4 +2,4 @@
 
 Not wired into the app yet. Nothing here touches Dota unless a function is called.
 """
-SCRIPT_VERSION = "2.4"      # must match VERSION in overlay/bots/kuro/report.lua
+SCRIPT_VERSION = "2.5"      # must match VERSION in overlay/bots/kuro/report.lua
