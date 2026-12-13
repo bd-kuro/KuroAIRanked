@@ -383,6 +383,35 @@ M.OuterTower, M.RaxOpen = outerTower, raxOpen
 -- Being ahead on the scoreboard alone is no longer enough before a barracks falls. Once up, the team stays until
 -- the lead has hg_leave_before seconds left (a little longer if a building in front of it is nearly dead).
 -- Returns allowed, why, lead, seconds of lead left, seconds to get there. One answer per team and lane a second.
+-- Our lane creeps at the building of theirs this lane's entry would hit (its T3, else a barracks, else a base tower
+-- or the Ancient): without them a tower takes little damage (backdoor protection) and an entry takes nothing (O1:
+-- 2132 damage to a T3 with no wave, nothing fell).
+local function creepsAtTarget(team, lane)
+	local tw, rx = laneTables()
+	local other = (team == TEAM_RADIANT) and TEAM_DIRE or TEAM_RADIANT
+	local target = GetTower(other, (tw[lane] or {})[3])
+	if not standing(target) then
+		target = nil
+		for _, id in pairs(rx[lane] or {}) do
+			local b = GetBarracks(other, id)
+			if standing(b) then target = b break end
+		end
+	end
+	if target == nil then
+		for _, id in ipairs({ TOWER_BASE_1, TOWER_BASE_2 }) do
+			local b = id ~= nil and GetTower(other, id) or nil
+			if standing(b) then target = b break end
+		end
+	end
+	if target == nil then target = GetAncient(other) end
+	if not standing(target) then return true end
+	local range = knob("hg_creep_range", 1100)
+	for _, c in pairs(GetUnitList(UNIT_LIST_ALLIED_CREEPS) or {}) do
+		if c ~= nil and not c:IsNull() and c:IsAlive() and GetUnitToUnitDistance(c, target) < range then return true end
+	end
+	return false
+end
+M.CreepsAtTarget = creepsAtTarget
 local upLatch, upCache, upState = {}, {}, {}
 local function teamTravel(bot, loc)
 	local ds = {}
@@ -483,12 +512,15 @@ function M.MayGoUp(bot, lane, s)
 			end
 		end
 	end
+	-- no entry without our creeps at the building (not for one already up and finishing it)
+	if ok and why ~= "still up" and why ~= "finishing" and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
+	and not creepsAtTarget(team, lane) then ok, why = false, "no creeps at it" end
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
 	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
 		upLatch[team] = lane
 	elseif not ok and latched then upLatch[team], st.since = nil, nil end
 	-- the entry's clock starts when the first of the team is actually on their high ground
-	if upLatch[team] == lane and st.since == nil then
+	if upLatch[team] == lane and st.since == nil and (knob("hg_creeps", 1) ~= 1 or creepsAtTarget(team, lane)) then
 		for i = 1, 5 do
 			local m = GetTeamMember(i)
 			if m ~= nil and m:IsAlive() and M.OnTheirHighGround(m) then st.since, st.standing = t, standingNow break end
@@ -634,16 +666,22 @@ function M.GroupLane(bot)
 	groupAt[team] = t
 	groupLane[team] = nil
 	local function off() lastGroup[team] = nil return nil end
-	if t < 60 * knob("group_from", 30) then return off() end
+	-- (O1, 6000 on 1.7: the Aegis holder went in alone at 29:07 and died, and a team 9-14k ahead took nothing for ten
+	-- minutes because there was no T3 down to group on. Now the Aegis groups the team at any minute, and from
+	-- group_ahead_from a team ahead takes its next outer tower or T3 together, with its own creep wave there.)
+	local aegis = M.TeamHasAegis(bot) and knob("group_aegis", 1) == 1
+	if t < 60 * knob("group_from", 30) and not aegis and t < 60 * knob("group_ahead_from", 24) then return off() end
 	if aliveCount(team) < math.max(knob("group_min", 4), aliveCount(GetOpposingTeam())) then return off() end
-	local aegis = M.TeamHasAegis(bot)
 	if not (aegis or M.Ahead(bot)) then return off() end
-	if not (aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down())) then return off() end
+	local wayIn = aegis or anyRaxOpen() or (knob("group_t3", 1) == 1 and t3Down() and t >= 60 * knob("group_from", 30))
+	local early = not wayIn and knob("group_ahead", 1) == 1
+	if not wayIn and not early then return off() end
 	local okS, sk = pcall(M.Skill, bot)
 	sk = (okS and type(sk) == "number") and sk or 0.5
 	local okP, lane = pcall(M.PickLane, bot, sk)
 	if not okP or lane == nil then lane = M.TeamLane(bot) end
 	if lane == nil then return off() end
+	if early and GetLaneFrontAmount(team, lane, false) < knob("group_wave", 0.5) then return off() end   -- with our wave there
 	if outerTower(lane) == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
 		local okU, may = pcall(M.MayGoUp, bot, lane, sk)
 		if not (okU and may) then return off() end
@@ -1256,6 +1294,8 @@ local function objective(kind, bot, d, s)
 	end
 	local lead = aliveCount(bot:GetTeam()) - aliveCount(GetOpposingTeam())
 	local aegis = M.TeamHasAegis(bot)
+	-- with plans on, the Aegis is the siege plan's (the team goes together); on its own no bot pushes on it
+	if aegis and knob("plans", 1) == 1 and knob("group_aegis", 1) == 1 then aegis = false end
 	if aegis then lead = lead + 1 end                                     -- a second life is worth a hero
 	local numbers = lead                                                  -- (heroes and the Aegis only)
 	if M.Ahead(bot) then lead = lead + 1 end                              -- so is a clear lead on the scoreboard

@@ -90,7 +90,7 @@ function GetDesire()
 	local kuroStay = kuroSkill ~= nil and Kuro.Knob("lane_stay", 1) == 1 and J.GetPosition(bot) <= 3
 	if bot:WasRecentlyDamagedByAnyHero(kuroStay and Kuro.Knob("lane_stay_s", 2) or 5)
 	and #J.Utils.GetLastSeenEnemyIdsNearLocation(bot:GetLocation(), 800) > 0
-	and (not kuroStay or J.GetHP(bot) < Kuro.Knob("lane_stay_hp", 0.55)) then
+	and (not kuroStay or J.GetHP(bot) < Kuro.Knob("lane_stay_hp", 0.65)) then
 		local nLaneFrontLocation = GetLaneFrontLocation(GetTeam(), bot:GetAssignedLane(), 0)
 		local nDistFromLane = GetUnitToLocationDistance(bot, nLaneFrontLocation)
 		if not J.WeAreStronger(bot, 1200) or (nDistFromLane > 700 and J.GetHP(bot) < 0.7) then
