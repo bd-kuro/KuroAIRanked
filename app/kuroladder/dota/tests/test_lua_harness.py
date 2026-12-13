@@ -1066,7 +1066,9 @@ def test_high_rank_teams_take_buildings_together(rt):
             if all(g.desire(pid, PUSH[lane], 0.3) >= 0.76 for pid in range(5)):
                 n += 1
         return n
-    assert 1 <= tempo(6000) <= 5 and tempo(600) <= 1 and tempo(6000, range(30, 36)) == 0, (tempo(6000), tempo(600))
+    assert 1 <= tempo(6000) <= 5 and tempo(600) <= 1, (tempo(6000), tempo(600))
+    # after 30 it goes on while no T3 of theirs has fallen (S2, 6200: an even game took no T2 from 25 to 53), to 50
+    assert tempo(6000, range(30, 50)) >= 2 and tempo(6000, range(50, 56)) == 0
     # the end target follows the game's rules
     g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000),
                 knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
@@ -2010,6 +2012,45 @@ def test_late_game_closes_p2(rt):
     u = S(g).EndTarget(g.with_bot(0))
     assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
     clean(rt, "late game P2")
+
+
+def test_high_rank_mid_game_follows_through(rt):
+    """S2 (6200 on 2.3, 67 min, first T3 at 58): tempo plans were dropped after about 20 s when the minute's roll
+    changed; a team that had just taken the Aegis never made its siege because a pick-off plan was on. Now a tempo
+    plan runs its 75 s (a push plan at least 45 s) while the team is not outnumbered and the tower stands, and the
+    Aegis's siege replaces a running pick-off."""
+    S = lambda g: g.S(R)
+    g = plan_game(rt, 6000, 24, knobs={"roshan": 0, "plan_join_lo": 1, "plan_join_hi": 1})
+    pl = S(g).PlanMake(g.with_bot(0), "tempo", S(g).ObjLane(g.with_bot(0)), 75, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    for sec in range(0, 70, 2):
+        g.W.time = 24 * 60 + sec
+        S(g).PlanThink(g.with_bot(owner))
+    p = S(g).PlanOf(g.with_bot(0))
+    assert p is not None and p.goal == "tempo", "dropped before its time"
+    g.W.time = 24 * 60 + 80
+    S(g).PlanThink(g.with_bot(owner))
+    p = S(g).PlanOf(g.with_bot(0))
+    assert p is None or p.id != pl.id
+    # outnumbered: dropped
+    g = plan_game(rt, 6000, 24, knobs={"roshan": 0, "tempo": 0})
+    S(g).PlanMake(g.with_bot(0), "tempo", S(g).ObjLane(g.with_bot(0)), 75, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    g.event("dead_for", pid=(1 if owner != 1 else 2), seconds=60)
+    for sec in range(1, 60, 2):
+        g.W.time = 24 * 60 + sec
+        S(g).PlanThink(g.with_bot(owner))
+    assert S(g).PlanOf(g.with_bot(0)) is None
+    # the Aegis does not wait for a pick-off
+    g = plan_game(rt, 6000, 28, knobs={"roshan": 0, "plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1})
+    g.event("aegis", pid=0)
+    quiet(g, 0)
+    S(g).PlanMake(g.with_bot(0), "gank", None, 30, "test")
+    owner = S(g).PlanOwner(g.with_bot(0))._pid
+    g.W.time = g.W.time + 2
+    S(g).PlanThink(g.with_bot(owner))
+    assert S(g).PlanOf(g.with_bot(0)).goal == "siege"
+    clean(rt, "mid-game follow-through")
 
 
 def test_plans_are_events_not_states(rt):

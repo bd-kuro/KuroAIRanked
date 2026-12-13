@@ -1156,7 +1156,7 @@ local function pushWanted(bot, s)
 	local least = knob("obj_team_numbers", 1)
 	if M.Behind(bot) then least = math.max(least, knob("obj_team_behind", 2)) end
 	if lead >= need and knob("obj_team", 1) == 1 and numbers >= least then return M.ObjLane(bot), "push" end
-	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and (t < knob("tempo_until", 30) or (t < knob("tempo_late_until", 50) and not t3Down())) and numbers >= 0
 	and aliveCount(bot:GetTeam()) >= 4 then
 		local m = math.floor(t)
 		if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.ObjLane(bot)) ~= nil then return M.ObjLane(bot), "tempo" end
@@ -1318,7 +1318,9 @@ function M.PlanThink(bot)
 		if r.call == nil and r.latch == nil then planDrop(bot, "roshan over") end
 		return
 	end
-	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") then return end    -- kuro/gank.lua ends those
+	-- kuro/gank.lua ends those (but the Aegis does not wait for one: S2, 6200, a gank at 28:02 kept the team that had
+	-- just taken the Aegis from ever making its siege)
+	if p ~= nil and (p.goal == "gank" or p.goal == "smoke") and not (M.TeamHasAegis(bot) and knob("plan_aegis_first", 1) == 1) then return end
 	-- defending: they are at one of our buildings; it comes before a push of our own (not before Roshan or a siege)
 	if knob("defend", 1) == 1 and t >= 60 * knob("def_from", 12) then
 		local dl, dloc, dn = threatened(bot)
@@ -1360,6 +1362,11 @@ function M.PlanThink(bot)
 	local lane, kind = pushWanted(bot, s)
 	if p ~= nil then
 		if lane == p.lane and kind ~= nil then p.badSince = nil return end
+		-- follow-through: a tempo plan runs its time and a push plan at least plan_push_min s, while the team is not
+		-- outnumbered and its tower still stands (S2: tempo plans were dropped after 20 s, when the minute's roll
+		-- changed, and no T2 fell from 25 to 53)
+		if (p.goal == "tempo" or p.goal == "push") and p.lane ~= nil and outerTower(p.lane) ~= nil and knob("plan_follow", 1) == 1
+		and aliveCount(team) >= aliveCount(GetOpposingTeam()) and (p.goal == "tempo" or t - p.made < knob("plan_push_min", 45)) then return end
 		-- a plan is given the time to get there (the third-nearest's walk) before it can be dropped
 		if p.lane ~= nil and p.walkUntil == nil then p.walkUntil = p.made + teamTravel(bot, GetLaneFrontLocation(team, p.lane, 0)) end
 		if p.walkUntil ~= nil and t < p.walkUntil and knob("plan_walk_hold", 1) == 1 then return end
@@ -1507,7 +1514,7 @@ local function objective(kind, bot, d, s)
 	-- Share of minutes tempo_lo 0 .. tempo_hi 0.3 by skill; real Immortal teams are four together 16% of 20-30.
 	local tempo = false
 	if lead < need then
-		if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
+		if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and (t < knob("tempo_until", 30) or (t < knob("tempo_late_until", 50) and not t3Down())) and numbers >= 0
 		and aliveCount(bot:GetTeam()) >= 4 then
 			local m = math.floor(t)
 			if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.TeamLane(bot)) ~= nil then tempo = true end
