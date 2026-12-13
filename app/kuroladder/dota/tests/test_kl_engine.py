@@ -181,7 +181,8 @@ def test_last_hits_scale_with_rating(kind):
     best = run(8000, perfect=True)
     assert best[0] >= 0.6 and top[0] >= 0.5, (best, top)       # (with the pos 2 role's rune trips in it)
     assert top[0] > mid[0] + 0.05 > low[0] + 0.05, (top, mid, low)
-    assert top[1] > mid[1] > low[1] and low[1] < 4, (top, mid, low)
+    # denies follow the real numbers now (3 to 9 in ten minutes): too few in four minutes to order three ratings
+    assert top[1] >= low[1] and low[1] < 4, (top, mid, low)
 
 
 def test_rating_profile_is_monotonic_and_never_perfect(kind):
