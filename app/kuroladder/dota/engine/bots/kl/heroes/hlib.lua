@@ -169,6 +169,31 @@ function L.MostValuable(list)
 	return best
 end
 
+-- Could this enemy interrupt a cast right now, as far as the bot knows? Its kit (data tables) has a stun / hex /
+-- silence / sleep / fear / taunt it could have at its level, and that spell was not seen used recently (v.cds).
+-- A bot cannot know more than that (no cooldown reads on enemy handles).
+local HeroData = nil
+function L.DisableUp(v)
+	if v == nil or v.name == nil then return true end
+	if HeroData == nil then
+		local ok, d = pcall(require, GetScriptDirectory() .. "/kl/data/heroes")
+		HeroData = (ok and type(d) == "table") and d or false
+	end
+	local hd = HeroData and HeroData[v.name]
+	if hd == nil or hd.abilities == nil then return true end
+	local t = GameTime()
+	for _, an in ipairs(hd.abilities) do
+		local row = Cast.Data[an]
+		local e = row and row.effect
+		if e ~= nil and row.behavior ~= "passive" and (e.stun or e.hex or e.silence or e.sleep or e.fear or e.taunt) then
+			local lvlOk = (not row.ult) or (v.level or 1) >= 6
+			local cooling = v.cds ~= nil and v.cds[an] ~= nil and v.cds[an] > t
+			if lvlOk and not cooling then return true end
+		end
+	end
+	return false
+end
+
 -- ------------------------------------------------------------------------------------------- lines and cones
 -- distance of p from the segment a-b, and how far along it (0..1)
 function L.SegDist(a, b, p)
