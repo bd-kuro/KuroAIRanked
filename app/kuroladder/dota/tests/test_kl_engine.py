@@ -43,13 +43,14 @@ def test_engine_loads_and_switch(kind):
             a.run("Customize.KuroSkill = nil")
         return a.run("local n = ... local h = S.hero({ name = n, team = TEAM_RADIANT, pid = 0, loc = {0, 0}, pos = 1 }) return S.as(h, E.Active, h)", name)
     assert active("npc_dota_hero_sniper") is True
-    assert active("npc_dota_hero_lina") is False
-    assert active("npc_dota_hero_lina", engine="kl") is True
-    assert active("npc_dota_hero_lina", knobs={"engine": 2}) is True
+    # a made-up hero name: no hero batch can give it a module (Lina got one)
+    assert active("npc_dota_hero_kl_nomodule") is False
+    assert active("npc_dota_hero_kl_nomodule", engine="kl") is True
+    assert active("npc_dota_hero_kl_nomodule", knobs={"engine": 2}) is True
     assert active("npc_dota_hero_sniper", engine="base") is False
     assert active("npc_dota_hero_sniper", knobs={"engine": 0}) is False
     assert active("npc_dota_hero_sniper", skill=False) is False
-    assert active("npc_dota_hero_lina", engine={"npc_dota_hero_lina": "kl"}) is True
+    assert active("npc_dota_hero_kl_nomodule", engine={"npc_dota_hero_kl_nomodule": "kl"}) is True
     assert active("npc_dota_hero_sniper", engine={"radiant": "base"}) is False
 
 

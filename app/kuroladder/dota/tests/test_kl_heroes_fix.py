@@ -127,24 +127,25 @@ return { n = n, bad = bad, derived = d }
 """)
     assert r["n"] >= 600 and not r["bad"], r["bad"]
     derived = set((r["derived"] or {}).values())
-    assert {"npc_dota_hero_dark_willow", "npc_dota_hero_muerta", "npc_dota_hero_wisp"} <= derived, derived
+    assert {"npc_dota_hero_muerta", "npc_dota_hero_lone_druid"} <= derived, derived
+    assert "npc_dota_hero_dark_willow" not in derived and "npc_dota_hero_wisp" not in derived, derived
 
 
 def test_derived_skill_order_and_next_skill(hx):
     r = run(hx, """
 local G = require(GetScriptDirectory() .. "/kl/heroes/generic")
-local o = G.SkillOrder("npc_dota_hero_dark_willow", 5)
-local bot = H.hero("npc_dota_hero_dark_willow", { team = RAD, loc = V(0, 0), level = 3, abLevels = {} })
+local o = G.SkillOrder("npc_dota_hero_muerta", 1)
+local bot = H.hero("npc_dota_hero_muerta", { team = RAD, loc = V(0, 0), level = 3, abLevels = {} })
 for _, ab in pairs(bot._abilities.byName) do ab._lvl = 0 ab.CanAbilityBeUpgraded = function() return true end end
 bot.GetAbilityPoints = function() return 1 end
 local ctx = generic(H.ctx(bot, { s = 1 }))
 local first = G.NextSkill(ctx, o)
 bot:GetAbilityByName(o[1])._lvl = 1
 local second = G.NextSkill(ctx, o)
-return { o1 = o[1], o2 = o[2], o6 = o[6], first = first, second = second, ult6 = o[6] == "dark_willow_bedlam" or o[6] == "dark_willow_terrorize" }
+return { o1 = o[1], o2 = o[2], o6 = o[6], first = first, second = second, ult6 = o[6] == "muerta_pierce_the_veil", src = o.src }
 """)
     assert r["first"] == r["o1"] and r["second"] == r["o2"] and r["o1"] != r["o2"], r
-    assert r["ult6"], r
+    assert r["ult6"] and r["src"] == "derived", r
 
 
 def test_kept_records_are_re_read_live(hx):

@@ -526,7 +526,8 @@ local function learnable(name)
 		local fl = row.flags or {}
 		if not (row.innate or row.scepter or row.shard or fl.hidden or fl.notLearnable) and an ~= hd.innate then
 			if row.ult then
-				if ult == nil then ult = an end
+				-- the ultimate learned with the hero's ult points sits in slot 6 (Dark Willow's Bedlam is flagged too)
+				if ult == nil or (row.slot == 6 and (Cast.Data[ult] or {}).slot ~= 6) then ult = an end
 			elseif #basics < 3 then
 				basics[#basics + 1] = an
 			end
