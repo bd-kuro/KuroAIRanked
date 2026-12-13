@@ -87,7 +87,7 @@ function R.RuneIntent(ctx)
 		local d = U.dist(ctx.me.loc, s.loc)
 		if r.runeEmpty[s.id] ~= at and (bd == nil or d < bd) then best, bd = s, d end
 	end
-	if best == nil then return nil end
+	if best == nil or (r.runeDone ~= nil and r.runeDone == at) then return nil end
 	-- seen empty after it should be there: switch (P2-RUNESWITCH)
 	if t > at + 1 and bd < 350 and runeStatus(best.id) == (CC.api("RUNE_STATUS_MISSING") or 2) then
 		r.runeEmpty[best.id] = at
@@ -113,8 +113,20 @@ function R.RuneIntent(ctx)
 	if bottle then score = score + 0.06 end
 	if kind == "water" and ((ctx.me.hpPct or 1) < 0.7 or (ctx.me.manaPct or 1) < 0.6) then score = score + 0.05 end
 	return { kind = "rune", loc = best.loc, score = score, src = "role", ttl = 3, data = { rune = best.id, at = at, runeKind = kind },
-		act = CC.Exec("rune", CC.GoHold(60)),
+		act = CC.Exec("rune", R.RuneFallback),
 		why = string.format("pos2 %s rune %d:%02d%s", kind, math.floor(at / 60), at % 60, bottle and " (bottle)" or "") }
+end
+
+-- Without a core rune executor (roles may not pick up): be at the spot when it spawns, then go back to work
+-- instead of standing there.
+local hold = CC.GoHold(60)
+function R.RuneFallback(ctx, intent)
+	local d = intent.data
+	if d ~= nil and ctx.t > (d.at or 0) + U.knob("rc_rune_wait", 1.5) and U.dist(ctx.me.loc, intent.loc) < 200 then
+		CC.mem(ctx).runeDone = d.at
+		return false
+	end
+	return hold(ctx, intent)
 end
 
 -- ------------------------------------------------------------------------------------------------ ganks

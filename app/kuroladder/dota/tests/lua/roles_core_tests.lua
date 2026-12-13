@@ -499,6 +499,16 @@ T["P2-RUNE P2-PUSHFIRST leaves for the 2:00 water rune in time, shoving the wave
 	E.T.time = 200 ctx.t = 200
 	check(P2.RuneIntent(ctx) == nil, "long gone")
 end
+T["P2-RUNE without a pick-up executor it does not stand at the spot after the spawn"] = function()
+	local ctx = midCtx2({ time = 122, loc = V(1180, -1290, 0) })
+	local it = P2.RuneIntent(ctx)
+	check(it ~= nil, "rune intent")
+	local Acts = CC.mod("/kl/acts")
+	if Acts and Acts.rune then return end
+	fakeAct(ctx)
+	check(it.act(ctx, it) == false, "gives up holding")
+	check(P2.RuneIntent(ctx) == nil, "done for this rune")
+end
 T["P2-RUNESWITCH the nearer spot is empty: the other one"] = function()
 	local ctx = midCtx2({ time = 122, loc = V(1150, -1250, 0) })
 	E.T.runeStatus[K.RUNE_POWERUP_2] = K.RUNE_STATUS_MISSING

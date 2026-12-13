@@ -133,6 +133,7 @@ function Env.reset(o)
 	Env.T = { time = o.time or 600, team = o.team or 2, fronts = {}, camps = {}, runes = {}, runeStatus = {}, lists = {}, outposts = {}, cost = {} }
 	for k in pairs(Env.C.KuroKnobs) do Env.C.KuroKnobs[k] = nil end
 	Env.C.KuroKnobs.rc_strict = 1
+	Env.C.KuroKnobs.trace = 1
 	for k, v in pairs(o.knobs or {}) do Env.C.KuroKnobs[k] = v end
 	Env.notes = {}
 	local CC = require("bots/kl/roles/cores")
