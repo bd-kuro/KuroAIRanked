@@ -155,14 +155,14 @@ end
 
 local function resist(target, raw, kind)
 	if kind == "pure" then return raw end
-	if type(target) == "table" and target.enemy and target.unit == nil then        -- an E record without a handle
+	if U.isRec(target) and target.unit == nil then        -- an E record without a handle
 		if kind == "physical" then
 			local a = target.armor or 0
 			return raw * (1 - 0.06 * a / (1 + 0.06 * math.abs(a)))
 		end
 		return raw * (1 - (target.magicRes or 0.25))
 	end
-	local u = (type(target) == "table" and target.enemy) and target.unit or target
+	local u = U.isRec(target) and target.unit or target
 	if u == nil then return raw end
 	return u:GetActualIncomingDamage(raw, kind == "physical" and DAMAGE_TYPE_PHYSICAL or DAMAGE_TYPE_MAGICAL)
 end
@@ -182,7 +182,7 @@ function M.Damage(ctx, name, target)
 	if dps ~= nil then raw = raw + dps * min(3, lvl(s.duration, n) or 3) end
 	if raw <= 0 then return 0 end
 	if target ~= nil and (s.dmgType or "magical") == "magical" then
-		local imm = (type(target) == "table" and target.enemy) and target.immune
+		local imm = U.isRec(target) and target.immune
 		if imm and not s.pierce then return 0 end
 	end
 	return resist(target, raw, s.dmgType or "magical")
@@ -191,12 +191,12 @@ end
 -- ------------------------------------------------------------------------------------------- geometry
 local function locOf(x)
 	if x == nil then return nil end
-	if type(x) == "table" and (x.enemy or x.ally) then return x.loc end
+	if U.isRec(x) then return x.loc end
 	return x:GetLocation()
 end
 local function unitOf(x)
 	if x == nil then return nil end
-	if type(x) == "table" and (x.enemy or x.ally) then return x.unit end
+	if U.isRec(x) then return x.unit end
 	return x
 end
 M.LocOf, M.UnitOf = locOf, unitOf
@@ -276,7 +276,8 @@ function M.InRange(ctx, name, target, pad)
 	return U.dist(ctx.me.loc, p) <= r + ctx.me.hull + hull + (pad or 0)
 end
 function M.Killable(ctx, name, target)
-	local hp = (type(target) == "table" and target.enemy) and target.hp or target:GetHealth()
+	local hp
+	if U.isRec(target) then hp = target.hp else hp = target:GetHealth() end
 	return hp ~= nil and M.Damage(ctx, name, target) >= hp
 end
 function M.Units(ctx, what, range)
@@ -302,6 +303,8 @@ function M.Busy(ctx)
 	local t = GameTime()
 	if c ~= nil and t < c.till then return true end
 	if ctx.me.channeling then return true end
+	-- the game's own word: still turning to, or inside, the cast point of the spell just ordered
+	if c ~= nil and t < c.till + 1.0 and ctx.me.casting then return true end
 	return false
 end
 function M.Channeling(ctx)
@@ -370,6 +373,7 @@ function M.Issue(ctx, order)
 		if Attack.Cooldown(ctx) > 0.05 or Attack.InBackswing(ctx) then return nil end
 		bot:Action_UseAbilityOnEntity(ab, target)
 		Attack.Note(ctx, target, "orb")
+		ctx.mem.casting = { name = name, at = t, till = t + turn + math.max(me.ap, M.CastPoint(ctx, name)) + 0.05, target = order.target }
 		ctx.mem.castPend = nil
 		ctx.acted = "cast"
 		ctx.stats.casts = ctx.stats.casts + 1
@@ -454,7 +458,7 @@ function M.RunCombo(ctx)
 	if c == nil then return false end
 	local t = GameTime()
 	local tu = unitOf(c.target)
-	local alive = (tu ~= nil and U.valid(tu)) or (type(c.target) == "table" and c.target.alive and c.target.loc ~= nil)
+	local alive = (tu ~= nil and U.valid(tu)) or (U.isRec(c.target) and c.target.alive and c.target.loc ~= nil)
 	if not alive or t - c.startedAt > 8 or ctx.me.stunned or ctx.me.hexed then ctx.mem.combo = nil return false end
 	if M.Busy(ctx) then return true end
 	if t < c.nextAt then return true end

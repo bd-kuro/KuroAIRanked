@@ -135,6 +135,7 @@ function M.LaneSpot(ctx, plan, focus)
 	if ec ~= nil then
 		local from = ac or base or me.loc
 		local back = me.melee and 230 or max(300, me.range - 60)
+		if an == 0 or (plan and plan.overrun) then back = max(back, 650) end      -- no wave of ours: out of the creeps' reach
 		back = back + ((plan and plan.standOff) or 0)
 		spot = U.toward(ec, from, back)
 		-- a little to the side so the wave does not body-block (stable per bot)

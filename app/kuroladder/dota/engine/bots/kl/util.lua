@@ -153,6 +153,11 @@ function U.note(bot, text, kind, value)
 	if U.knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
 end
 
+-- Is x one of the engine's hero records (an enemy view record or an ally record) rather than a unit handle?
+function U.isRec(x)
+	return type(x) == "table" and (rawget(x, "enemy") == true or rawget(x, "ally") == true)
+end
+
 function U.short(name) return (string.gsub(name or "", "^npc_dota_hero_", "")) end
 
 return U
