@@ -1,0 +1,516 @@
+# KuroLadder Dota engine (`bots/kl/`): layout and interfaces
+
+Owner: core. Branch `engine`. This file is the contract the role, team, hero, herodata and bench engineers build
+against. Where the code and this file disagree, the code in `engine` is right and this file gets fixed: tell core.
+Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with a baseline that others replace,
+**[yours]** is written by the named agent against this shape.
+
+## 0. Rules for every file
+- Source lives in `app/kuroladder/dota/engine/bots/kl/` and is installed as `bots/kl/` by `setup.py`. It is not
+  under `overlay/` (overlay replaces upstream files; the engine is its own tree).
+- Lua 5.1 and LuaJIT 2.1: no `goto`, no integer division, no `bit` without a guard, no `#` on sparse tables.
+- A module is `local M = {} ... return M`, loaded with `require(GetScriptDirectory() .. "/kl/<path>")`.
+  One Lua VM per team: module-level tables are shared by the team's five bots. Per-bot state goes in
+  `ctx.mem` (a table kept on the bot handle), never in module locals.
+- No unseen information. Never call on an enemy handle: `GetAbilityByName(..):GetCooldownTimeRemaining()`,
+  `IsCooldownReady`, `IsFullyCastable`, `GetGold`, `GetNetWorth`, `GetBuybackCooldown`, `HasBuyback`, or anything
+  when `CanBeSeen()` is false. Enemy facts come from `ctx.W.enemies[pid]` (section 3). The test sim raises an error
+  on those calls.
+- Never issue `Action_*` yourself from a role, team or hero file. Return intents and orders; the core issues them
+  (that is what keeps swings and casts from being cancelled, and what applies the rating).
+- Every number that is a judgment gets a knob: `U.knob("name", default)` (read from `Customize.KuroKnobs`).
+- Trace: `U.note(bot, "KLx text", kind, value)` (chat when knob `trace` = 1, map-ping code when `trace_ping` = 1),
+  same style as `kuro/skill.lua`. Keep lines under 100 characters.
+- Budget: a bot's whole frame must stay under about 0.2 ms on average. Anything heavier than a few dozen table
+  reads goes behind `U.every(mem, "key", seconds)` or the tick the core already gives you (section 2).
+
+## 1. Files
+
+```
+kl/entry.lua          [built] the switch (which bots run the engine), mode mirroring, fail-safe back to the old base
+kl/util.lua           [built] U: knobs, maths, geometry, timers, trace
+kl/rating.lua         [built] rating + persona -> profile P (section 8)
+kl/world.lua          [built] perception and memory: team blackboard W, per-bot view (section 3)
+kl/predict.lua        [built] creep and unit HP prediction (attackers in swing, projectiles in flight)
+kl/threat.lua         [built] danger at a place: towers, seen enemies, guesses about unseen ones
+kl/fight.lua          [built] fight read: power of each side, win chance, targets, commit / disengage, saves
+kl/move.lua           [built] movement and safety: safe walks, retreat routes, tower aggro, spacing
+kl/mech/attack.lua    [built] swing state machine: last hit, deny, harass, orb-walk, kite (never cancels a swing)
+kl/mech/cast.lua      [built] spell orders: cast point, range walk-in, AoE placement, leading, combo runner
+kl/mech/items.lua     [built] item actives
+kl/mech/tp.lua        [built] Town Portal use
+kl/brain.lua          [built] per-bot loop: context, intents from core + role + team + hero, arbitration, execution
+kl/acts.lua           [built] executors for the intent kinds (lane, farm, fight, retreat, push, defend, ...)
+kl/stats.lua          [built] counters and trace lines the grader reads (section 9)
+kl/roles/init.lua     [built] role loader          kl/roles/base.lua [stub] baseline for any position
+kl/roles/pos1.lua .. pos5.lua                      [yours: roles]
+kl/team/init.lua      [stub] team brain baseline (bridges to kuro/skill.lua plans)   [yours: team]
+kl/heroes/init.lua    [built] hero loader          kl/heroes/generic.lua [built] data-driven hero from the tables
+kl/heroes/<short>.lua                              [yours: mids, heroes]  (short = name without npc_dota_hero_)
+kl/data/abilities.lua kl/data/heroes.lua kl/data/items.lua kl/data/units.lua   [yours: herodata] (section 6)
+kl/data/bench.lua                                  [yours: bench] (section 9)
+```
+
+## 2. The frame
+
+Dota calls every mode's `GetDesire` and the winning mode's `Think`. For an engine bot every mode file is wrapped
+(`entry.lua`): the engine decides once per frame what it is doing, the one Valve mode that matches it reports
+desire 0.95 and all others 0, and that mode's `Think` runs the engine. `GetActiveMode()` therefore still tells
+old-base team-mates the truth (retreat, attack, laning, farm, push_x, defend_x, roam, rune, roshan, ward ...).
+If the engine raises an error it is counted and traced; after `kl_max_errors` (5) the bot goes back to the old
+base for the rest of the game.
+
+Order inside one frame (`brain.lua`):
+1. `ctx = Brain.Context(bot)`: section 3. Built every frame, cheap parts only; heavy parts are lazy fields.
+2. If the bot is committed (swing in its attack point, spell in its cast point, channel, combo step pending,
+   TP channel) the commitment continues and nothing else is asked. Only `retreat` with `urgent = true` may break a
+   channel or a TP; nothing breaks an attack point (it is at most about 0.5 s).
+3. On a decision tick (every `P.think` seconds, 0.1 at the top to 0.35 at the bottom, plus at once on an
+   "event": took hero damage, enemy appeared or vanished within 1600, target died, an order arrived):
+   intents are collected in this order and written to one array:
+   core reflexes (`retreat`, `dodge`, `heal`), `team.Assign(ctx, out)`, `role.Propose(ctx, out)`,
+   core defaults (`lane`, `farm`, `fight`, `push`, `defend`, `rune`, `tp`), `hero.Propose(ctx, out)` if present.
+4. Arbitration: each intent's `score` gets the role's `Weights`, the bot's judgment noise and bias (rating), and
+   +`kl_stick` (0.08) if it is the current intent. The best wins. An intent keeps running for its `ttl`.
+5. Execution: `acts[intent.kind](ctx, intent)` or `intent.act(ctx, intent)`. While executing, the hero layer is
+   asked for spell orders for the situation (section 5), then item actives, then the attack / move layer.
+
+### ctx (read-only for roles, team, heroes, except `ctx.mem`)
+
+```lua
+ctx = {
+  bot,            -- handle
+  t, dt,          -- DotaTime(), seconds since this bot's last frame
+  team, enemyTeam,
+  pid, name, short,          -- player id, "npc_dota_hero_x", "x"
+  pos,            -- 1..5 (kuro/skill Position; falls back to 1..5 by seat)
+  lane,           -- LANE_TOP / LANE_MID / LANE_BOT assigned
+  P,              -- rating profile (section 8)
+  W,              -- team blackboard (section 3)
+  mem,            -- this bot's own memory table (yours to write under your own key: ctx.mem.role, ctx.mem.hero)
+  me = { loc, hp, maxHp, hpPct, mana, maxMana, manaPct, level, gold, netWorth, melee (bool), range, hull,
+         dmg, aps (seconds per attack), ap (attack point s), projSpeed (0 = melee), ms, armor, magicRes,
+         stunned, silenced, rooted, disarmed, hexed, immune, invis, channeling, lastHitByHero (s ago) },
+  allies,         -- array of ally hero records within 1600 (section 3 "A"), self excluded
+  foes,           -- array of enemy hero records this bot is aware of within 1600 (visible, or seen < 2 s ago)
+  creeps = { enemy = {...}, ally = {...}, neutral = {...} },   -- handles within 1200, nearest first
+  towers = { enemy = handle or nil, ally = handle or nil },    -- nearest within 1600
+  sit,            -- situation name for the hero layer: "lane" "farm" "fight" "push" "defend" "retreat" "travel" "idle"
+  intent,         -- the running intent (may be nil on the first frame)
+  hero, role,     -- the loaded modules
+  -- lazy (computed on first read in a frame, then cached):
+  fight,          -- fight read around this bot (section 4)
+  danger,         -- threat.At(ctx, ctx.me.loc): 0..1+
+}
+```
+
+## 3. Perception and memory (`world.lua`) [built]
+
+`W = World.Team()` is one table per team, refreshed at most once per frame by whichever bot thinks first.
+It holds only what the team can see or has seen.
+
+```lua
+W = {
+  t,
+  enemies = { [pid] = E },          -- one record per enemy player, always present once seen
+  allies  = { [pid] = A },
+  missing = n,                      -- enemy heroes alive and unseen for more than 4 s
+  towers = { [team] = { [TOWER_*] = { unit, alive, loc, hpPct } } },
+  fronts = { [LANE_*] = { loc, amount } },     -- our lane fronts
+  events = { ring of { t, kind, pid, loc } },   -- "seen" "lost" "death" "tp" "cast" "smoke?" (for reactions)
+  plan,                             -- team.Plan() result, for convenience
+}
+
+E = {                               -- enemy hero as this TEAM knows it
+  pid, name, alive, respawnAt,      -- scoreboard facts (always known)
+  level,                            -- scoreboard
+  unit,                             -- handle while visible, else nil
+  visible, seenAt, lostAt,          -- times
+  loc,                              -- last seen position (the real one while visible)
+  vel, facing, ms,                  -- as last seen
+  hp, maxHp, mana, maxMana,         -- as last seen (hp regenerates in the estimate: E.hpNow(t))
+  range, dmg, aps, armor, magicRes, melee,
+  items = { [item_name] = true }, itemsAt,          -- inventory as last inspected while visible
+  cds = { [ability_name] = readyAt },               -- only from casts that were SEEN (cooldown from the data table)
+  stunsUp, blinkUp, bkbUp,          -- derived from items + cds: nil = unknown (never seen it used), true, false
+  buybackUsedAt,                    -- seen buybacks only
+  guess = { loc, radius, conf },    -- where it probably is now when unseen (see below)
+  lane, pos,                        -- guessed lane and position (from where it laned and its farm priority)
+  tpTo, tpAt,                       -- a seen incoming teleport
+}
+
+A = { pid, name, unit, alive, loc, hp, maxHp, hpPct, mana, manaPct, level, pos, mode, engine (bool),
+      intent = { kind, loc, target } or nil,   -- what an engine team-mate is doing (shared by the team VM)
+      needHelp, buyback }
+```
+
+Guess for an unseen enemy: `radius = min(ms * (t - lostAt), 6000)` around `loc`, pulled toward where that
+hero farms at this time of the game (lane before `lane_end`, nearest camps / next wave after), `conf` decays with
+`P.memHalf`. A hero that died is at its fountain at `respawnAt`. A seen TP puts the guess at the TP target.
+`World.MaybeNear(ctx, loc, radius)` returns the list of `E` whose guess disc overlaps the place, each with a
+probability: that is what "missing" danger is made of.
+
+### The bot's own view
+The blackboard is what the team could know. What one bot actually knows is filtered by its rating:
+- things within 1600 of the bot ("on screen") are known after its reaction time `P.react`;
+- things elsewhere are known from the bot's last look at the minimap. A bot looks every `P.glance` seconds
+  (1.2 s at the top, 12 s at the bottom) and each look misses an off-screen fact with chance `P.glanceMiss`;
+- it tracks at most `P.trackN` unseen enemies, drops items and cooldowns it noted after `P.memHalf * 3`.
+
+`ctx.W` is already the bot's view: use `World.Enemy(ctx, pid)` / `ctx.foes` / `World.Enemies(ctx)` and you get
+the filtered record (`E.known == false` means this bot has not registered the latest state and `E` is its older
+picture). Do not read the raw blackboard.
+
+Functions:
+```lua
+World.Team() -> W                         World.Enemies(ctx) -> array of E (alive, as this bot knows them)
+World.Enemy(ctx, pid) -> E                World.MaybeNear(ctx, loc, radius) -> { {E, p}, ... }
+World.Missing(ctx) -> n, list             World.SeenCast(E, ability_name) -> seconds since, or nil
+World.CanSee(ctx, loc) -> bool (our team has vision there now)
+World.Event(kind, pid, loc)               -- team and hero files may post events ("call", "ping")
+```
+
+## 4. Fight read (`fight.lua`) [built]
+
+```lua
+F = Fight.Read(ctx, center, radius)   -- center defaults to the bot, radius 1600; cached 0.25 s per bot
+F = {
+  us  = { n, hp (sum of effective HP), dps, burst, lock (seconds of disable on demand), heal, heroes = { rec... } },
+  them = { the same, from E records; unseen-but-probably-near enemies count by their probability },
+  odds,          -- our win chance 0..1 as this bot reads it (true model + rating noise + persona bias)
+  oddsTrue,      -- the same without the bot's noise (for tests and the grader; do not act on it)
+  ttk = { [pid] = seconds for us to kill that enemy with what is in range },
+  target,        -- E to focus (section 4.1)
+  threatToMe,    -- damage per second aimed at this bot if the fight is on
+  winIfJoin = { [ally pid] = odds if that ally arrives },      -- for roles deciding to rotate
+  shouldFight, shouldLeave,   -- booleans after hysteresis (commit at odds > 0.55 + bias, leave at < 0.38 + bias)
+  towers = { ours, theirs },   -- tower damage counted on each side
+}
+Fight.Target(ctx, F) -> E, why         -- focus: killable first (ttk), then highest threat per effective HP,
+                                       --  in reach now, not behind their team; team-mates' focus adds +0.25
+Fight.Power(ctx, rec) -> { ehpPhys, ehpMagic, dps, burst, lock, save, mob }   -- one hero; hero layer may override
+Fight.Save(ctx) -> ally A, kind        -- an ally who dies within 2 s without a save, and which save fits
+Fight.KillChance(ctx, E) -> 0..1       -- for ganks and lane kills (burst + lock chain vs hp, escape, tower)
+```
+`odds` is a logistic of `log(usPower / themPower)` where power = effective HP x damage, adjusted for disables
+(a locked hero deals nothing), numbers, towers, buybacks known, and ultimates known to be down.
+The bot's reading adds `N(0, P.readSd)` held for 6 to 15 s (a misread persists, it does not flicker), and a bias
+from persona `aggr` and tilt.
+
+## 5. Hero layer [yours: mids, heroes]; `heroes/generic.lua` [built] is the fallback and the example
+
+A hero module returns a table. Every field is optional; a hero with only data tables is played by `generic`.
+
+```lua
+local H = {}
+H.name = "npc_dota_hero_queenofpain"
+
+-- 5.1 What each spell is for. Merged over kl/data/abilities.lua (section 6); write only what differs or is
+-- judgment. `use` is the list of situations it is cast in and how.
+H.spells = {
+  queenofpain_shadow_strike = { use = { harass = { minMana = 0.45 }, fight = true, lasthit = false } },
+  queenofpain_blink         = { use = { escape = true, gapclose = { minOdds = 0.6 }, travel = { minDist = 2500 } } },
+  queenofpain_scream_of_pain= { use = { fight = true, farm = { minUnits = 3 }, lasthit = { minKills = 2 } } },
+  queenofpain_sonic_wave    = { use = { fight = { minHeroes = 2, orKill = true } }, aim = "cone" },
+}
+
+-- 5.2 Combos: ordered steps the core runs with cast points and the bot's combo gap. A combo is offered to the
+-- fight read as burst + lock when all its steps are castable.
+H.combos = {
+  { name = "blink_scream_wave",
+    steps = { { "queenofpain_blink", on = "near_target", dist = 350 },
+              { "queenofpain_scream_of_pain", on = "self" },
+              { "queenofpain_sonic_wave", on = "target_dir" } },
+    when = function(ctx, E) return ctx.fight.odds > 0.55 end,      -- optional
+    range = 1200 + 300,                                           -- how far the first step reaches
+    minRating = 0.3 },                                            -- below this rating the bot does not know it
+}
+
+-- 5.3 Hand-written spell intent. Called every frame the bot is free to cast, before the generic rules.
+-- Return an order, or nil to let the generic rules and combos decide.
+function H.Think(ctx, sit) return nil end
+
+-- 5.4 Optional hooks
+function H.Power(ctx, rec) return nil end        -- override fight-model inputs for this hero (us or as an enemy)
+function H.Propose(ctx, out) end                 -- extra intents (Storm zip farm route, Ember remnant travel ...)
+function H.Lane(ctx, plan) return plan end       -- change the role's lane plan (e.g. ranged harasser)
+function H.Farm(ctx, group) return nil end       -- order for clearing a wave / camp (group = { units, loc, hp })
+function H.LastHit(ctx, creep, hpAtHit) return nil end   -- order that secures a last hit with a spell
+function H.Dodge(ctx, threat) return nil end     -- order that avoids a projectile / spell (threat = { kind, src, eta, loc })
+H.items = { blink = "init" | "escape" | "both", bkb = { minHeroes = 2 }, ... }   -- preferences for items.lua
+return H
+```
+
+### Order (what Think / Farm / LastHit / Dodge return, and what a combo step becomes)
+```lua
+order = {
+  ability = "ability_or_item_name" or handle,
+  on = "target" | "point" | "self" | "tree" | "toggle",     -- how it is issued
+  target = unit handle or E,        -- for "target"
+  loc = Vector,                     -- for "point" (the core clamps to cast range and walks in if needed)
+  aim = nil | "lead" | "aoe" | "cone" | "line",   -- let the core place it: lead a moving target by projectile
+                                    --  speed + cast point, or centre an AoE on the most targets
+  why = "short text for the trace",
+  prio = 0..1,                      -- against other orders this frame (default 0.5; a save or dodge is 0.9+)
+  hold = seconds,                   -- do nothing else for this long after the cast (channels)
+  walk = true | false,              -- may the bot walk into range (default true in fight, false in lane)
+}
+```
+The core applies the rating to an order: reaction delay before it starts, aim error on `loc`, a small chance to
+drop a combo step, and it never starts an order it cannot finish (mana, cooldown, silence, range after walk-in).
+
+### Helpers the hero layer may call (`mech/cast.lua`)
+```lua
+Cast.Ready(ctx, name) -> handle or nil           -- trained, off cooldown, mana, not silenced / hidden
+Cast.Spec(ctx, name) -> merged spec (data + H.spells)       Cast.Level(ctx, name) -> n
+Cast.Val(ctx, name, key) -> number at the current level (data table, checked against GetSpecialValueFloat)
+Cast.Damage(ctx, name, target) -> expected damage after resist / armor
+Cast.Lead(ctx, target, speed, delay) -> Vector   -- where the target will be
+Cast.BestAoE(ctx, units, radius, range) -> loc, count
+Cast.BestLine(ctx, units, width, length) -> loc, count
+Cast.InRange(ctx, name, target, pad) -> bool      Cast.Killable(ctx, name, target) -> bool
+Cast.Units(ctx, "enemy_heroes"|"enemy_creeps"|"neutrals"|"ally_heroes", range) -> array
+```
+
+## 6. Data tables [yours: herodata]
+
+Generated from the game files (`npc_abilities.txt` / `npc_heroes.txt` / `items.txt` / `npc_units.txt`, 7.41 /
+7.42) by a generator kept in `tools/herodata/`. Output: plain Lua tables, one `return { ... }` per file, no
+functions, numbers per level as arrays. Files over 200 KB are fine. Keys are the game's internal names.
+Missing value = leave the key out (never 0 for unknown).
+
+```lua
+-- kl/data/abilities.lua
+return {
+  version = "7.42x", built = "2026-12-13",
+  ember_spirit_searing_chains = {
+    hero = "npc_dota_hero_ember_spirit", slot = 1,             -- 1..6 as on the bar (ult = 6); talents left out
+    ult = false, innate = false, scepter = false, shard = false,   -- granted by
+    behavior = "none",              -- primary: "target" "point" "none" "passive" "toggle" "vector"
+    flags = { channel = false, aoe = true, autocast = false, attack = false, immediate = false, hidden = false,
+              rootDisables = false, dontCancelMove = false },
+    team = "enemy",                 -- "enemy" "ally" "both" "self"
+    targets = "hero",               -- "hero" "unit" "tree" "building" "any"
+    dmgType = "magical",            -- "magical" "physical" "pure" or absent
+    pierce = false,                 -- pierces debuff immunity
+    dispel = "basic",               -- "basic" "strong" "none" (how the debuff comes off)
+    castPoint = 0.0, castRange = 0, -- numbers or per-level arrays; castRange 0 for no-target
+    radius = 400,                   -- AoE radius / search radius
+    width = nil, speed = nil,       -- line width, projectile speed (absent = instant)
+    travel = "instant",             -- "instant" "tracking" "linear" "delay" (lands after `delay` seconds) "attack"
+    delay = nil,
+    cd = { 13, 12, 11, 10 }, mana = { 90, 100, 110, 120 }, charges = nil, chargeTime = nil,
+    channel = nil,                  -- channel seconds per level
+    damage = nil, dps = { 50, 75, 100, 125 }, duration = { 1.5, 2.0, 2.5, 3.0 },
+    effect = {                      -- what it does, seconds / percent per level; leave out what it does not do
+      stun = nil, root = { 1.5, 2.0, 2.5, 3.0 }, slow = nil, slowPct = nil, silence = nil, hex = nil,
+      disarm = nil, fear = nil, taunt = nil, sleep = nil, knockback = nil, pull = nil,
+      heal = nil, shield = nil, invis = nil, blink = nil (distance), haste = nil, immune = nil, invuln = nil,
+      dispelSelf = nil, dispelEnemy = nil, summon = nil, illusion = nil, vision = nil, armor = nil, break_ = nil },
+    maxTargets = 2,
+    tags = { "root", "aoe" },       -- from: stun root slow silence hex disarm nuke dot aoe escape gapclose save
+                                    --  heal buff debuff summon channel farm wave global vision init steroid
+    values = { radius = { 400 }, unit_count = { 2 }, ... },   -- every AbilityValues key, raw, per level
+  },
+  ...
+}
+
+-- kl/data/heroes.lua
+return {
+  npc_dota_hero_ember_spirit = {
+    id = 106, short = "ember_spirit", attr = "agi",          -- "str" "agi" "int" "all"
+    melee = true, range = 150, projSpeed = 0,
+    bat = 1.7, attackPoint = 0.4, backswing = 0.3,           -- AttackAnimationPoint; backswing if derivable
+    baseDmg = { 52, 56 }, armor = 0.0, magicRes = 25, ms = 300, turn = 0.6,
+    str = 21, agi = 22, int = 20, strGain = 2.6, agiGain = 3.2, intGain = 1.8,
+    hpBase = 120, hpRegen = 0.25, manaBase = 75, manaRegen = 0,
+    vision = { 1800, 800 }, hull = 24,
+    abilities = { "ember_spirit_searing_chains", "ember_spirit_sleight_of_fist", "ember_spirit_flame_guard",
+                  "ember_spirit_activate_fire_remnant", "ember_spirit_fire_remnant" },     -- bar order, no hidden fillers
+    talents = { [10] = { "left_name", "right_name" }, [15] = {...}, [20] = {...}, [25] = {...} },
+    facets = { ... names ... }, innate = "ember_spirit_immolation",
+    roles = { carry = 2, nuker = 1, escape = 3, ... },        -- the game's own Role / Rolelevels
+  }, ...
+}
+
+-- kl/data/items.lua : same shape as an ability for the active part, plus
+--   cost, recipe = {...}, passive = { str, agi, int, dmg, as, armor, hp, mana, ms, ... }, charges, sharedCd
+-- kl/data/units.lua : lane creeps, siege, neutrals, towers, Roshan:
+--   npc_dota_creep_goodguys_melee = { hp, hpRegen, armor, magicRes, dmg = {min,max}, bat, attackPoint, range,
+--     projSpeed, ms, bountyGold = {min,max}, bountyXp, hull, upgrade = { every = 450 (s), hp, dmg, gold } }, ...
+--   neutral camps: kl/data/units.lua camps = { { id, team, tier = "small|medium|large|ancient", loc = {x,y},
+--     stackAt = seconds-in-minute, pullTo = {x,y} or nil } }
+```
+Until the tables land the core runs on live API values (`GetCastRange`, `GetSpecialValue*`, `GetAttackPoint` ...)
+and the small built-in table in `kl/data/builtin.lua`. When they land, `Cast.Spec` prefers the table for what the
+API cannot say (tags, effect, travel, speed, pierce, dispel) and the live API for numbers that items and talents
+change (range, cooldown, mana, cast point).
+
+## 7. Role brains [yours: roles] and team brain [yours: team]
+
+### 7.1 Role module (`kl/roles/pos1.lua` ... `pos5.lua`; `base.lua` is what runs until yours exists)
+```lua
+local R = {}
+R.pos = 1
+-- Intents for this decision tick. Append to `out`; never keep `out`.
+function R.Propose(ctx, out) end
+-- How this role lanes right now. The core's lane executor does the last hits, denies, harass and spacing from it.
+function R.Lane(ctx) return {
+  posture = "farm",        -- "farm" (last hits first) "trade" (harass when free) "zone" (stand between enemy and
+                           --  wave) "safe" (behind the wave, spells only) "pull" (wave not here)
+  lastHit = 1.0,           -- weight of taking last hits against harassing, 0..1
+  deny = 0.8,              -- share of deny chances to play
+  harass = 0.3,            -- how readily it trades hits (the fight read still vetoes losing trades)
+  equilibrium = "hold",    -- "hold" (only last hits) "push" (hit the wave) "freeze" (keep it near our tower)
+  standOff = 0,            -- extra distance behind the creep line (units), negative = in front
+  protect = nil,           -- pid of the core this support lanes for
+} end
+-- Where to farm after the lane: an ordered list; the core walks it, clears, and re-asks when it is empty.
+function R.FarmRoute(ctx) return {
+  { kind = "wave" | "camp" | "stack" | "pull", loc = Vector, lane = LANE_*, camp = camp record, value = gold },
+} end
+-- Multipliers on the core's own intent scores for this role and moment (missing = 1).
+function R.Weights(ctx) return { lane = 1, farm = 1, fight = 1, push = 1, defend = 1, rune = 1, gank = 1, roshan = 1 } end
+-- In a fight: where this role stands and what it does first.
+function R.Stance(ctx, F) return { line = "front" | "mid" | "back", first = "init" | "follow" | "save" | "damage",
+                                    peel = pid or nil } end
+return R
+```
+
+### 7.2 Intent
+```lua
+intent = {
+  kind = "lane" | "farm" | "fight" | "retreat" | "push" | "defend" | "gank" | "rune" | "roshan" | "ward" |
+         "deward" | "stack" | "pull" | "tp" | "heal" | "shop" | "follow" | "hold" | "group" | "custom",
+  score = 0..1,          -- how much it is worth now. Guide: 0.9+ life or the Ancient, 0.7 a won fight or a
+                         --  called objective, 0.5 normal farm / lane, 0.3 nice to have
+  loc = Vector, target = unit or E, lane = LANE_*,     -- what the executor needs for that kind
+  why = "pos4 gank mid: 2v1, stun up",                 -- goes to the trace
+  src = "role" | "team" | "hero" | "core",
+  ttl = 1.5,             -- seconds it keeps running without being re-proposed (commitment)
+  urgent = false,        -- may break channels / TP
+  mode = BOT_MODE_*,     -- Valve mode to report (default by kind)
+  act = function(ctx, intent) ... return true end,     -- only for "custom": issue through ctx.do (below)
+  data = {},
+}
+```
+Executors the core has for each kind (what `loc` / `target` mean):
+`lane` (lane = which), `farm` (loc or data.route), `fight` (target optional), `retreat` (loc optional = to
+safety), `push` (lane), `defend` (lane or loc), `gank` (target E, data.with = pids), `rune` (data.rune),
+`roshan`, `ward` (loc, data.item), `deward` (loc), `stack` (data.camp), `pull` (data.camp), `tp` (loc),
+`heal` (go to fountain / use regen), `shop` (secret shop), `follow` (target ally), `hold` (loc),
+`group` (loc). `custom` calls `act`.
+
+For `custom` executors only: `ctx.act` is the order API (the only way to make the bot do things):
+```lua
+ctx.act.move(loc, why)          ctx.act.attack(unit, why)        ctx.act.amove(loc, why)
+ctx.act.cast(order)             ctx.act.item(name, order_fields) ctx.act.stop(why)
+ctx.act.safeMove(loc, why)      -- walks around known danger
+```
+Each returns false if the bot is committed to a swing / cast and the order was not issued.
+
+### 7.3 Team brain (`kl/team/init.lua`)
+```lua
+local T = {}
+function T.Update(W) end                 -- once per kl_team_tick (0.5 s) per team, before any bot's decision tick
+function T.Assign(ctx, out) end          -- this bot's share of the team's plan, as intents (src = "team")
+function T.Plan() return {               -- the current call, or nil
+  kind = "push" | "defend" | "roshan" | "highground" | "gank" | "smoke" | "group" | "closeout" | "retreat",
+  lane = LANE_*, loc = Vector, target = E, since = t, until = t,
+  members = { [pid] = true }, caller = pid, why = "text" } end
+function T.Stance(ctx, F) return nil end -- optional team-level override of who initiates / who is focus
+function T.Buyback(ctx) return false end -- asked when the bot is dead and can buy back
+function T.Order(pid, text) end          -- the person's chat order (already parsed by kuro/skill where it exists)
+return T
+```
+The baseline (`team/init.lua` today) reads the plans `kuro/skill.lua` already makes (objective, push, Roshan, high
+ground, close-out, orders, smurf rule) and turns the bot's share into intents. The team engineer ports those
+rules onto `W` and `Fight` and removes the bridge.
+
+## 8. Rating model (`rating.lua`) [built]
+
+`P = Rating.Profile(bot)` (cached; form and tilt refresh every 2 s). `s` = 0..1 from MMR / 6000 with form and tilt
+(the same `Skill` as `kuro/skill.lua`); every parameter below is `lo + (hi - lo) * curve(s)` with knobs
+`r_<name>_lo` (MMR 0) and `r_<name>_hi` (MMR 6000+), then moved by persona. Rating only ever takes away: the
+values at `s = 1` are the engine's best.
+
+| field | meaning | 0 MMR | 6000+ |
+|---|---|---|---|
+| `react` | seconds from seeing to acting (mean; sd = 25%) | 0.65 | 0.20 |
+| `think` | seconds between decision ticks | 0.35 | 0.10 |
+| `lhErr` | sd of last-hit timing error, seconds | 0.16 | 0.022 |
+| `lhLapse` | chance a killable creep is not contested at all | 0.30 | 0.015 |
+| `denyRate` | share of deny chances played | 0.08 | 0.90 |
+| `aaCancel` | share of the backswing cut by moving (orb-walk) | 0.0 | 0.95 |
+| `aimErr` | sd of skill-shot error in units per 1000 range | 220 | 25 |
+| `leadQ` | how much of the target's movement is led (0 = aims at where it is) | 0.2 | 0.97 |
+| `comboGap` | extra seconds between combo steps | 0.55 | 0.03 |
+| `comboDrop` | chance a combo step is fumbled (delayed by 1 s) | 0.25 | 0.01 |
+| `glance` | seconds between looks at the minimap | 12 | 1.2 |
+| `glanceMiss` | chance one look misses an off-screen fact | 0.5 | 0.04 |
+| `memHalf` | seconds until an unseen enemy's position stops being trusted (half) | 6 | 25 |
+| `trackN` | unseen enemies tracked at once | 1 | 5 |
+| `cdTrack` | chance a seen enemy cast is remembered as a cooldown | 0.05 | 0.9 |
+| `readSd` | sd of the fight-read error (in log-odds) | 1.1 | 0.22 |
+| `greedBias` | shift of commit thresholds from persona (aggr, greed) x this | 0.25 | 0.08 |
+| `posErr` | sd of positioning error, units | 260 | 40 |
+| `lapse` | attention lapses per minute (each 0.6 to 2.5 s of doing nothing new) | 2.2 | 0.08 |
+| `apm` | orders per minute ceiling | 70 | 420 |
+
+Helpers every layer uses, so that noise is stable and testable (seeded per bot, never `math.random`):
+```lua
+Rating.Profile(bot) -> P
+Rating.Noise(bot, key, hold) -> N(0,1) value that stays the same for `hold` seconds for this bot and key
+Rating.Roll(bot, key, p, hold) -> bool, stable for `hold` seconds
+Rating.Reacted(bot, key, since) -> bool: true once t - since >= this bot's reaction time for that event
+Rating.Lapsed(bot) -> bool: in an attention lapse now
+```
+Knob `kl_perfect` = 1 turns all noise off (s = 1, no persona): the engine's ceiling, used by tests and by the
+benchmark of the top end.
+
+## 9. Benchmarks and the grader [yours: bench]
+
+### 9.1 Table the engine reads (`kl/data/bench.lua`)
+```lua
+return {
+  version = "2026-12", source = "...",
+  bands = { 0, 770, 1540, 2310, 3080, 3850, 4620, 5420, 6000, 7500, 9000 },   -- MMR at which rows are given
+  -- metric -> position -> row per band: { p25, p50, p75 }  (position 0 = any)
+  lh10 = { [1] = { {..}, ... }, [2] = ..., [3] = ..., [4] = ..., [5] = ... },
+  dn10 = ..., lh20 = ..., gpm = ..., xpm = ..., deaths = ..., deaths10 = ..., kp = ...,       -- kill participation
+  lhShare10 = ...,   -- last hits taken / creeps that died in the bot's lane while it was there
+  obs = ..., sentries = ..., dewards = ..., stacks = ..., smokes = ..., pulls = ...,
+  tpDefend = ...,    -- TP reactions to a tower under attack per game
+  heroDmgMin = ..., towerDmg = ..., healing = ...,
+  fightWin = ...,    -- share of fights (3+ heroes a side) won when the bot's team had odds > 0.6 / < 0.4
+  reaction = ...,    -- seconds, where measured (disjoint sources: say which)
+  tier2 = { ... same metrics, one row }, tier1 = { ... },
+}
+```
+`Rating` uses `lhShare10`, `dn10`, `reaction` to set `lhErr`, `lhLapse`, `denyRate`, `react` per band once the
+table exists (until then the knob defaults in section 8, which are core's estimates and are marked unverified).
+
+### 9.2 What the engine writes for the grader (`stats.lua`)
+Per bot, a chat line (knob `trace` = 1) and ping codes (`trace_ping` = 1) at 5:00, 10:00, 20:00, 30:00 and at the end:
+```
+KLS <mm> pos=<n> lh=<n> dn=<n> seen=<killable creeps it could reach> tried=<swings at them> miss=<swings that did not kill>
+    den=<deny chances>/<denies> hit=<harass hits> took=<hero damage taken> casts=<n> combos=<started>/<landed>
+    fights=<joined>/<won> left=<disengages> dead=<n> tp=<n> glance=<looks> mis=<misreads>
+```
+and one line per decision change when `trace` = 1 and `kl_trace_intent` = 1:
+`KLI <pid> <kind> <score> <why>`. Ping kinds 16..24 are reserved for the engine in `tools/replay_trace.py`
+(16 lh-seen, 17 lh-tried, 18 lh-miss, 19 deny-chances, 20 denies, 21 fights-joined, 22 fights-won, 23 intent kind,
+24 engine-error).
+
+The grader (yours) reads a replay (`tools/replay_trace.py` + the usual parser) and scores each bot against
+`bench.lua` for its seat's MMR and position: per metric a z-score inside the band's p25..p75, a total, and a list
+of the three worst metrics. Output JSON, one object per bot:
+`{ "pid":, "hero":, "pos":, "mmr":, "band":, "metrics": { "lh10": { "value":, "p50":, "z": }, ... }, "score":, "worst": [..] }`.
+
+## 10. Switch (`setup.py`, `entry.lua`) [built]
+- `render_lineup(..., engine=...)`: `engine` is `None` (default rule), `"kl"`, `"base"`, or a dict
+  `{ "npc_dota_hero_x": "kl" | "base", "radiant": ..., "dire": ..., "default": ... }` written as `Customize.KuroEngine`.
+- Default rule (`Customize.KuroEngine` absent or no entry): a bot runs the engine when `kl/heroes/<short>.lua`
+  exists, the old base otherwise. Knob `engine`: 0 = old base for everyone, 1 = the rule above, 2 = engine for
+  everyone (heroes without a module use `generic`).
+- A bot without a lineup skill (no `KuroSkill`) never runs the engine.
