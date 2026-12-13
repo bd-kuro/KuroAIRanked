@@ -147,6 +147,24 @@ SAVE_RELOOK_S = 20
 SAVE_MAX_S = 75
 SAVE_PAUSE_S = 45
 TOWNHALL_COST = {Race.Terran: 400, Race.Protoss: 400, Race.Zerg: 300}
+# ---- the opening build order (Terran and Protoss). Everybody, Bronze to Grandmaster, opens from a build
+# order they copied: supply at 14, production at 16, gas, town hall at 19-20. A league changes how
+# crisply it is hit (OPENER_SLACK seconds late per step), never whether it is done. Until 13 Dec 2026
+# the opening ran through the same throttles as the rest of the game (macro looks seconds apart, looks
+# skipped while "distracted", attention lapses, a supply buffer of 0-2, workers capped at 12 + 3.6 a
+# minute) and they compounded: at Gold a Terran put its depot down at 0:52, its barracks at 1:20, its
+# natural at 2:20 with 885 minerals in the bank, and had 18 SCVs at 3:00 (measured, bot against bot).
+# Each step: (supply it is due at, what). "hall" is the natural; "gas" the next refinery/assimilator.
+# The opener ends when the list is done, at OPENER_END_S, or when its base is attacked; after that the
+# normal macro carries on from whatever stands. Cheese openers and Zerg (hatchery ~1:00, fine) skip it.
+OPENERS = {
+    "T": [(14, T.SUPPLYDEPOT), (16, T.BARRACKS), (16, "gas"), (19, "hall"), (20, T.SUPPLYDEPOT), (21, T.FACTORY)],
+    "P": [(14, T.PYLON), (16, T.GATEWAY), (17, "gas"), (19, "hall"), (20, T.CYBERNETICSCORE), (21, "gas"), (22, T.PYLON)],
+}
+OPENER_END_S = 240
+OPENER_SLACK = [(1500, 6.0), (2400, 4.0), (2900, 2.5), (3600, 1.5), (4800, 0.5), (6500, 0.0)]   # (E) seconds late per step
+OPENER_THREAT = 150          # enemy army worth this much at its base: the build order is over, it defends
+OPENER_WORKERS = 22          # workers it trains without a pause on one base (16 minerals + 2 gases)
 # Maxed out on a bank (headless runs: a 4800 Terran at 200/200 with 25,484 minerals, winning only 7-8
 # minutes after maxing). Real players attack when maxed and remax. At MAXED_SUPPLY+ with REMAX_BANK+
 # minerals + gas it is "trading": it moves out without waiting for its regroup timer, takes fights up to
@@ -1188,6 +1206,11 @@ class KuroBot(BotAI):
         self.exp_ordered = False
         self.base_q = max(0.02, min(0.98, 1 - self.macro_u + random.uniform(-BASE_NOISE, BASE_NOISE)))
         self.base_times = None          # drawn once the race is known (Random)
+        self.opener_i = 0               # next step of the opening build order (OPENERS)
+        self.opener_over = False
+        self.opener_ready = None        # when the current step first became possible (for OPENER_SLACK)
+        self.opener_tried = -99.0
+        self.opener_hold = False        # the natural is next and due: no units until it is down
         self.offbuild = False           # off-standard opening (LEAGUE_OFFBUILD), drawn with the cheese pick
         self.bank_since = None
         self.banked = self.banked_big = False
@@ -1880,6 +1903,8 @@ class KuroBot(BotAI):
         await self._safe("events", self.watch_game_events)
         await self._safe("track", self.track_enemy)
         await self._safe("bank", self.update_bank)
+        if self.opener_active():
+            await self._safe("opener", self.run_opener)     # (not stopped by lapses or missed macro looks)
         if lapse:
             if self.lapse_queue_due:
                 await self._safe("queue", self.queue_before_lapse)
@@ -2650,6 +2675,8 @@ class KuroBot(BotAI):
         # Above this game's supply target it slows down (ABOVE_TARGET_KEEP) instead of stopping, and
         # above BANK_CEILING x the real median unspent it always makes army.
         # A bot that is closing out a won game keeps reinforcing: holding back there is the throw.
+        if self.opener_hold and self.opener_active():
+            return False                    # the natural is due: its 400 minerals come before more units
         if not self.cheese and not self.closing_now():
             mmr = self.cfg.get("mmr", 3000)
             if self.minerals + self.vespene > float_ceiling(mmr, self.time):
@@ -2686,7 +2713,7 @@ class KuroBot(BotAI):
         return worker_goal(self.time, self.targets()[1], per_base + 4, cap, consumed)
 
     def make_workers(self, worker_type: T):
-        if getattr(self, "distracted", False):
+        if getattr(self, "distracted", False) or self.opener_active():
             return
         if self.supply_workers + self.already_pending(worker_type) >= self.worker_target():
             return
@@ -2695,7 +2722,7 @@ class KuroBot(BotAI):
                 th.train(worker_type)
 
     async def build_supply(self, supply_type: T):
-        if self.supply_cap >= 200 or getattr(self, "distracted", False):
+        if self.supply_cap >= 200 or getattr(self, "distracted", False) or self.opener_active():
             return
         buffer = self.cfg["supply_buffer"] + self.production_count * (1.0 if self.cfg["micro"] >= 2 else 0.5)
         pending = self.already_pending(supply_type)
@@ -2976,6 +3003,134 @@ class KuroBot(BotAI):
         w_lvl, a_lvl = self.up_levels(ahead=UPGRADE_BUILDING_AHEAD)
         return 2 if a_lvl >= 1 else (1 if w_lvl >= 1 else 0)
 
+    # ------------------------------------------------------------------ opening build order
+    def opener_steps(self) -> list:
+        return OPENERS.get(self.race_letter(), [])
+
+    def opener_active(self) -> bool:
+        """True while it is still on its opening build order (OPENERS)."""
+        if self.opener_over:
+            return False
+        if not self.cheese_picked:
+            return False                    # (a few seconds in: it does not know yet whether this game is a cheese)
+        why = None
+        if self.cheese or not self.opener_steps():
+            why = ""
+        elif self.opener_i >= len(self.opener_steps()):
+            why = "done"
+        elif self.time > OPENER_END_S:
+            why = f"out of time at step {self.opener_i + 1} of {len(self.opener_steps())}"
+        elif self.unit_value(self.threats_near_bases()) >= OPENER_THREAT:
+            why = "attacked"
+        elif not self.townhalls:
+            why = "no town hall"
+        if why is None:
+            return True
+        self.opener_over = True
+        self.opener_hold = False
+        if why:
+            self.log(f"{self.time_formatted} opening build order over ({why}): {self.supply_workers} workers, "
+                     f"{self.townhalls.amount} town halls, {self.minerals} minerals")
+        return False
+
+    def opener_count(self, what) -> int:
+        """How many of this step's thing it has, on the way included."""
+        if what == "hall":
+            return self.townhalls.amount + self.en_route(self.townhall_type)
+        if what == "gas":
+            return self.gas_buildings.amount
+        n = self.count_with_pending(what)
+        if what == T.SUPPLYDEPOT:
+            n += self.structures(T.SUPPLYDEPOTLOWERED).amount
+        return n
+
+    def opener_tech_ready(self, what) -> bool:
+        if what in (T.BARRACKS,):
+            return bool(self.structures.of_type({T.SUPPLYDEPOT, T.SUPPLYDEPOTLOWERED}).ready)
+        if what == T.FACTORY:
+            return bool(self.structures(T.BARRACKS).ready)
+        if what == T.GATEWAY:
+            return bool(self.structures(T.PYLON).ready)
+        if what == T.CYBERNETICSCORE:
+            return bool(self.structures(T.PYLON).ready and self.structures(T.GATEWAY).ready)
+        if what == "gas":
+            return bool(self.structures.of_type({T.BARRACKS, T.GATEWAY}))
+        return True
+
+    async def opener_order(self, what):
+        """Give the order for one step. Returns True when a worker was sent (None when it cannot tell)."""
+        main_spot = self.start_location.towards(self.game_info.map_center, 9)
+        if what == "hall":
+            await self.expand()
+            return bool(self.en_route(self.townhall_type)) or None
+        if what == "gas":
+            self.take_gas(self.gas_buildings.amount + 1)
+            return None
+        self.order_times.pop(what, None)            # (build's own 8 s guard; the opener paces itself)
+        if what in (T.BARRACKS, T.FACTORY):
+            await self.build_production(what, main_spot)
+            return bool(self.en_route(what)) or None
+        if what == T.SUPPLYDEPOT:
+            # inside the main, a little toward the ramp; a wide search so the first try finds room
+            near = self.start_location.towards(self.game_info.map_center, 5).random_on_distance((2, 6))
+            return await self.build(T.SUPPLYDEPOT, near=near, max_distance=25, placement_step=2)
+        if what == T.PYLON:
+            near = self.townhalls.first.position.towards(self.game_info.map_center, 7).random_on_distance((2, 8))
+            return await self.build(T.PYLON, near=near, max_distance=25, placement_step=2)
+        pylons = self.structures(T.PYLON).ready     # gateway, cybernetics core: by the first pylon
+        if not pylons:
+            return False
+        p = pylons.closest_to(self.start_location)
+        return await self.build(what, near=p.position.towards(self.game_info.map_center, 3).random_on_distance((1, 5)))
+
+    async def run_opener(self):
+        """One look at the opening build order: workers without a pause, never supply blocked, and the
+        next step ordered as soon as its supply, its tech and its money are there (plus the league's slack)."""
+        steps = self.opener_steps()
+        worker = T.SCV if self.race == Race.Terran else T.PROBE
+        supply_type = T.SUPPLYDEPOT if self.race == Race.Terran else T.PYLON
+        # steps already standing or on the way are done
+        seen = {}
+        for i, (_, what) in enumerate(steps):
+            seen[what] = seen.get(what, 0) + 1
+            if i == self.opener_i:
+                if self.opener_count(what) >= seen[what] + (1 if what == "hall" else 0):     # (it starts with one town hall)
+                    self.opener_i += 1
+                    self.opener_ready = None
+                    self.opener_hold = False
+                    continue
+                break
+        if self.opener_i >= len(steps):
+            return
+        due, what = steps[self.opener_i]
+        cost = self.townhall_type if what == "hall" else (self.gas_type if what == "gas" else what)
+        reached = self.supply_used >= due and self.opener_tech_ready(what)
+        # the natural is due: hold units back for it (workers still go; the build assumes them)
+        self.opener_hold = what == "hall" and self.supply_used >= due - 1
+        if reached and self.can_afford(cost):
+            if self.opener_ready is None:
+                self.opener_ready = self.time
+            if (self.time - self.opener_ready >= knob(OPENER_SLACK, self.cfg.get("mmr", 3000))
+                    and self.time - self.opener_tried >= 2.0):
+                self.opener_tried = self.time
+                ok = await self.opener_order(what)
+                name = what if isinstance(what, str) else what.name.lower()
+                self.log(f"{self.time_formatted} opening: {name} at {self.supply_used} supply"
+                         + ("" if ok or ok is None else " (no room found, trying again)"))
+        elif not reached:
+            self.opener_ready = None
+        # never supply blocked in the opening: a supply building outside the list if it comes to that
+        if (self.supply_left <= 1 and self.supply_cap < 200 and what != supply_type
+                and not self.already_pending(supply_type) and self.can_afford(supply_type)
+                and self.time - self.opener_tried >= 2.0):
+            self.opener_tried = self.time
+            await self.opener_order(supply_type)
+        # workers, one after another from every finished town hall
+        if self.supply_workers + self.already_pending(worker) < OPENER_WORKERS + 16 * max(0, self.townhalls.ready.amount - 1):
+            for th in self.townhalls.ready.idle:
+                if self.can_afford(worker) and self.supply_left > 0:
+                    th.train(worker)
+
     # ------------------------------------------------------------------ TERRAN
     async def terran_macro(self):
         """HeroMarine's B2GM 3-1-1: reaper expand, factory, 3 rax, 2 ebays, 3rd CC at ~4:27,
@@ -3139,7 +3294,10 @@ class KuroBot(BotAI):
             # Abandoned: low ranks take a while to notice (attention), then send the closest SCV.
             if random.random() > self.cfg.get("attention", 1.0):
                 continue
-            scv = self.workers.filter(lambda w: not w.is_constructing_scv).closest_to(b)
+            free = self.workers.filter(lambda w: not w.is_constructing_scv)
+            if not free:
+                continue                    # (its last SCV is the one building: closest_to on nothing raised)
+            scv = free.closest_to(b)
             if scv:
                 scv.smart(b)
                 self.build_progress[b.tag] = (b.build_progress, self.time)
