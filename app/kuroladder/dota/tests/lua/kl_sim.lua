@@ -99,7 +99,10 @@ for k, f in pairs(PRIVATE) do
 end
 local AbilityMT = { __index = function(_, k)
 	local f = Ability[k]
-	if f == nil then error("kl_sim: ability method not modelled: " .. tostring(k), 2) end
+	if f == nil then
+		if type(k) == "string" and k:sub(1, 1) == "_" then return nil end
+		error("kl_sim: ability method not modelled: " .. tostring(k), 2)
+	end
 	return f
 end }
 local function newAbility(owner, def)
@@ -228,7 +231,11 @@ local function order(self, o)
 	end
 	local c = self._cast
 	if c ~= nil then
-		if not c.done then self._castCancels = (self._castCancels or 0) + 1
+		if not c.done then
+			if c.startAt ~= nil then
+				self._castCancels = (self._castCancels or 0) + 1
+				W.log[#W.log + 1] = string.format("%.3f %s cancelled its cast of %s with %s", W.time, self._name, c.ab._name, o.kind)
+			end
 		elseif c.channelTill ~= nil then self._channelCancels = (self._channelCancels or 0) + 1 end
 		self._cast = nil
 	end

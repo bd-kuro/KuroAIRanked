@@ -123,7 +123,7 @@ function M.fight(ctx, intent)
 	local me = ctx.me
 	local F = ctx.fight
 	local v = F.target
-	if intent.target ~= nil and type(intent.target) == "table" and intent.target.enemy and intent.target.live then v = intent.target end
+	if U.isRec(intent.target) and intent.target.enemy and intent.target.live then v = intent.target end
 	if M.Spells(ctx) then return true end
 	if v == nil or v.unit == nil or not U.seen(v.unit) then
 		-- nobody to hit in sight: close on where the fight is
@@ -145,7 +145,11 @@ function M.fight(ctx, intent)
 				if nd == nil or d < nd then near, nd = e, d end
 			end
 		end
-		if near ~= nil then opts.kite, opts.from = (near.range or 150) + 220, near end
+		-- as far back as still leaves the target in reach when the next swing is ready
+		if near ~= nil then
+			local theirs = (near.range or 150) + 48
+			opts.kite, opts.from = max(theirs + 220, min(me.range + me.hull - 40, theirs + 450)), near
+		end
 	else
 		opts.chase = true
 	end
@@ -231,7 +235,8 @@ end
 M.group = M.hold
 function M.follow(ctx, intent)
 	local a = intent.target
-	local u = a and (a.unit or a)
+	local u = a
+	if U.isRec(a) then u = a.unit end
 	if u == nil or not U.valid(u) then return false end
 	if M.Spells(ctx) then return true end
 	local loc = u:GetLocation()
@@ -240,8 +245,8 @@ function M.follow(ctx, intent)
 end
 function M.gank(ctx, intent)
 	local v = intent.target
-	if v ~= nil and v.live and v.unit ~= nil then return M.fight(ctx, intent) end
-	local loc = intent.loc or (v and v.loc)
+	if U.isRec(v) and v.live and v.unit ~= nil then return M.fight(ctx, intent) end
+	local loc = intent.loc or (U.isRec(v) and v.loc) or nil
 	if loc ~= nil then return Move.SafeTo(ctx, loc) end
 	return false
 end

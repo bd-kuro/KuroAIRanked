@@ -204,3 +204,488 @@ def test_rating_profile_is_monotonic_and_never_perfect(kind):
     top = rows[-1]
     assert top[0] >= 0.15 and top[1] > 0 and top[7] > 0 and top[6] > 0      # the best still react, mistime and misread
     assert abs(rows[3][10] - 0.75) < 1e-6 and rows[4][10] == 0.875          # 6000 and 7000 (tier 2) on the 8000 scale
+
+
+# ------------------------------------------------------------------------------------------------ fights
+FIGHT = r"""
+-- after the lanes: the bot (Radiant, pid 0) and scripted heroes. o.allies / o.foes: lists of { x, y, hp=, dmg=, range= }
+local o = ...
+S.W.time = o.time or 900
+S.W.front[LANE_MID] = Vector(0, 0, 0)
+local idle = function() end
+hero = S.hero({ name = o.name or "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 0, loc = o.loc or { 0, 0 }, hp = o.hp or 1200, dmg = o.dmg or 90,
+	range = o.range or 150, ap = 0.4, spa = 1.5, pos = o.pos or 1, level = 10, mana = 600, items = o.items, ms = o.ms,
+	-- a kit as strong as the level-based guess the read makes for a hero it has no table for (the scripted enemies)
+	abilities = o.abilities or { { name = "test_bolt", behavior = "target", range = 600, castPoint = 0.3, mana = 100, cd = 12, damage = 670, stun = 1.7 } } })
+Cast.Builtin.test_bolt = { effect = { stun = { 1.7 } }, tags = { "stun", "nuke" } }
+allies, foes = {}, {}
+for i, d in ipairs(o.allies or {}) do
+	allies[i] = S.hero({ name = d.name or "npc_dota_hero_dummy", team = TEAM_RADIANT, pid = i, loc = { d[1], d[2] }, hp = d.hp or 1200, dmg = d.dmg or 90, level = 10, pos = d.pos or (i + 1), script = d.script or idle })
+end
+for i, d in ipairs(o.foes or {}) do
+	foes[i] = S.hero({ name = d.name or "npc_dota_hero_dummy", team = TEAM_DIRE, pid = 4 + i, loc = { d[1], d[2] }, hp = d.hp or 1200, maxHp = d.maxHp, dmg = d.dmg or 90,
+		range = d.range, level = d.level or 10, ms = d.ms, script = d.script or idle, armor = d.armor })
+end
+function read() return S.as(hero, function() return Brain.Context(hero).fight end) end
+"""
+
+
+def fight(kind, mmr=8000, knobs=None, perfect=True, traits=None, **o):
+    a = kh.Arena(kind, mmr=mmr, knobs=knobs, perfect=perfect, traits=traits)
+    a.run(FIGHT, a.table(o))
+    return a
+
+
+def test_fight_read_follows_numbers_health_and_towers(kind):
+    def odds(**o):
+        a = fight(kind, **o)
+        return a.run("local F = read() return F.oddsTrue")
+    even = odds(foes=[[400, 0]])
+    two_v_one = odds(allies=[[-100, 100]], foes=[[400, 0]])
+    one_v_three = odds(foes=[[400, 0], [450, 100], [500, -100]])
+    hurt = odds(hp=400, foes=[[400, 0]])
+    assert 0.4 < even < 0.6
+    assert two_v_one > 0.8 and one_v_three < 0.12 and hurt < 0.3
+    # their tower over the fight counts for them, an ally far away counts for less than one beside the bot
+    a = fight(kind, foes=[[400, 0]])
+    under = a.run("S.tower({ team = TEAM_DIRE, loc = {500, 200} }) return read().oddsTrue")
+    assert under < even - 0.1
+    assert even < odds(allies=[[-1900, 0]], foes=[[400, 0]]) < two_v_one
+
+
+def test_fight_read_counts_an_enemy_lost_in_the_fog_nearby(kind):
+    """An enemy seen walking into the trees beside the fight still counts (by how likely it is to be there), less as
+    time passes; an enemy never seen counts for nothing: the bot only knows what it has seen."""
+    a = fight(kind, foes=[[400, 0], [700, 300]])
+    seen, gone1, gone20, n_seen = a.run("""
+        local both = read().oddsTrue
+        foes[2]._hidden = true                         -- into the fog
+        S.run(1.0, brain_think)
+        local g1 = read().oddsTrue
+        S.run(25, function() end)
+        local F = read()
+        return both, g1, F.oddsTrue, F.seen""")
+    assert seen < gone1 < gone20 and n_seen == 1
+    assert gone1 < 0.45                                  # one second after it vanished it is still nearly a 1v2
+    b = fight(kind, foes=[[400, 0], [700, 300]])
+    never = b.run("foes[2]._hidden = true return read().oddsTrue")
+    assert never > gone1 and not list(a.W().violations.values()) and not list(b.W().violations.values())
+
+
+def test_focus_goes_to_the_kill(kind):
+    a = fight(kind, allies=[[-100, 0]], foes=[dict([(1, 300), (2, 0), ("hp", 3000), ("armor", 10)]), dict([(1, 320), (2, 150), ("hp", 250), ("maxHp", 1200)])])
+    pid, why = a.run("local F = read() return F.target.pid, F.targetWhy")
+    assert (pid, why) == (6, "kill")
+    # the bot then goes for it
+    hp = a.run("S.run(4, brain_think) return foes[2]._hp")
+    assert hp < 250
+
+
+def test_commit_and_disengage(kind):
+    """2v1 after the lanes: the bot fights (and hits the enemy). 1v3: it leaves, toward its own side, and is further
+    from them two seconds later. The decision has hysteresis: at odds between leave and commit it keeps doing what
+    it was doing."""
+    a = fight(kind, allies=[[-100, 100]], foes=[[350, 0]])
+    k, hp = a.run("S.run(3, brain_think) return hero.klMem.intent.kind, foes[1]._hp")
+    assert k == "fight" and hp < 1200
+    a = fight(kind, foes=[[350, 0], [400, 150], [450, -150]])
+    k, d0, d1, toward_base = a.run("""
+        local d0 = S.dist(hero._loc, foes[1]._loc)
+        local b0 = S.dist(hero._loc, S.W.ancient[TEAM_RADIANT]._loc)
+        S.run(2.5, brain_think)
+        return hero.klMem.intent.kind, d0, S.dist(hero._loc, foes[1]._loc), S.dist(hero._loc, S.W.ancient[TEAM_RADIANT]._loc) < b0""")
+    assert k == "retreat" and d1 > d0 + 400 and toward_base
+    a = fight(kind, foes=[[350, 0]])
+    on = a.run("""
+        local out = {}
+        local F = read()
+        local m = hero.klMem
+        m.fightOn = true  m.fight = nil rawset(m.ctx, "fight", nil) out[1] = read().shouldFight
+        m.fightOn = false m.fight = nil rawset(m.ctx, "fight", nil) out[2] = read().shouldFight
+        out[3] = F.odds
+        return out""")
+    assert list(on.values())[:2] == [True, False] and 0.38 < on[3] < 0.55
+
+
+def test_misreads_grow_as_the_rating_falls(kind):
+    """The same even fight read by 40 bots of each rating: the spread of their reads is the judgment noise. A top bot
+    is close to the truth, a low one is often badly wrong, and an aggressive persona reads everything rosier."""
+    def reads(mmr, aggr=0.5):
+        out = []
+        for i in range(40):
+            a = fight(kind, mmr=mmr, perfect=False, foes=[[400, 0]], traits={"npc_dota_hero_sven": dict(aggr=aggr, greed=0.5, aware=0.5, team=0.5)})
+            a.run("Customize.KuroLineupId = 'm%d'" % i)
+            out.append(a.run("S.run(1.5, function(b) Brain.Context(b) end) local F = read() return F.odds - F.oddsTrue"))
+        mean = sum(out) / len(out)
+        return (sum((x - mean) ** 2 for x in out) / len(out)) ** 0.5, mean
+    top, low = reads(8000), reads(1000)
+    assert 0.01 < top[0] < 0.09 and low[0] > 2 * top[0]
+    assert reads(3000, aggr=1.0)[1] > reads(3000, aggr=0.0)[1] + 0.1
+
+
+def test_reaction_time_scales(kind):
+    """An enemy steps out of the fog next to the bot: a top bot has it in its picture within a quarter of a second,
+    a low one takes over half a second. Nobody reacts in zero time."""
+    def delay(mmr):
+        tot = 0
+        for i in range(6):
+            a = fight(kind, mmr=mmr, perfect=False, foes=[[500, 0]])
+            a.run("Customize.KuroLineupId = 'r%d'" % i)
+            tot += a.run("""
+                foes[1]._hidden = true
+                S.run(1.0, brain_think)
+                foes[1]._hidden = false
+                local t0 = S.W.time
+                S.run(3, brain_think, 1/30, function() return #hero.klMem.ctx.foes > 0 end)
+                return S.W.time - t0""")
+        return tot / 6
+    top, low = delay(8000), delay(500)
+    assert 0.1 < top < 0.3 and low > 0.45 and low > top * 2
+
+
+# ------------------------------------------------------------------------------------------------ perception
+def test_no_unseen_information(kind):
+    """Ten seconds with an enemy that walks into the fog, casts there, and comes back: the engine never touches the
+    hidden handle (the arena raises on any read of an unseen enemy), its record keeps the last seen place, and only
+    the cast it saw is remembered as a cooldown."""
+    a = fight(kind, foes=[dict([(1, 600), (2, 0), ("script", None)])])
+    res = a.run("""
+        local e = foes[1]
+        e._script = nil  e._bot = false
+        local bolt = { name = "axe_berserkers_call", behavior = "none", cd = 14, castPoint = 0.3 }
+        e._abilities[1] = nil
+        local out = {}
+        S.run(0.5, brain_think)
+        local v = hero.klMem.view[e._pid]
+        out.live = v.live == true and v.unit == e
+        -- a cast in sight
+        local ab = S.hero({ name = "npc_dota_hero_lion", team = TEAM_DIRE, pid = 9, loc = {9000, 9000}, script = function() end, abilities = { bolt } })._abilities[1]
+        ab._owner = e
+        e._cast = { ab = ab, orderAt = S.W.time }
+        S.run(0.5, brain_think)
+        out.cd_seen = v.cds["axe_berserkers_call"] ~= nil
+        -- into the fog, and it moves and "casts" there
+        local last = Vector(e._loc.x, e._loc.y, 0)
+        e._hidden = true
+        e._loc = Vector(1500, 900, 0)
+        ab._name = "axe_culling_blade"
+        e._cast = { ab = ab, orderAt = S.W.time }
+        S.run(3, brain_think)
+        out.kept_place = S.dist(v.loc, last) < 1 and v.unit == nil and v.live == false and v.visible == false
+        out.no_hidden_cd = v.cds["axe_culling_blade"] == nil
+        local c, r = S.as(hero, World.Guess, hero.klMem.ctx, v)
+        out.guess_grows = r > 500 and r < 1300
+        out.violations = #S.W.violations
+        return out""")
+    assert dict(res) == dict(live=True, cd_seen=True, kept_place=True, no_hidden_cd=True, guess_grows=True, violations=0)
+
+
+def test_the_arena_catches_reads_of_hidden_state(kind):
+    """The check on the checker: reading an unseen enemy, or an enemy's cooldown or gold, raises."""
+    a = fight(kind, foes=[[400, 0]])
+    bad = a.run("""
+        local e = foes[1]
+        e._abilities[1] = nil
+        local n = 0
+        S.W.current = hero
+        if not pcall(function() return e:GetGold() end) then n = n + 1 end
+        e._hidden = true
+        if not pcall(function() return e:GetHealth() end) then n = n + 1 end
+        if not pcall(function() return e:GetLocation() end) then n = n + 1 end
+        if pcall(function() return e:CanBeSeen() end) then n = n + 10 end
+        if not pcall(function() return hero:NoSuchMethod() end) then n = n + 100 end
+        S.W.current = nil
+        return n""")
+    assert bad == 113
+
+
+def test_map_awareness_scales_with_rating(kind):
+    """An enemy shows on the far side of the map for two seconds and is gone. A top bot (a look at the minimap about
+    every second) has it; a low bot (a look every ten seconds or so, half of them missing things) usually does not."""
+    def knows(mmr):
+        n = 0
+        for i in range(12):
+            a = fight(kind, mmr=mmr, perfect=False, allies=[[5000, 5000]], foes=[[5300, 5000]])
+            a.run("Customize.KuroLineupId = 'g%d'" % i)
+            n += 1 if a.run("""
+                foes[1]._hidden = true
+                S.run(14, brain_think)
+                foes[1]._hidden = false
+                S.run(2, brain_think)
+                foes[1]._hidden = true
+                S.run(0.5, brain_think)
+                local v = hero.klMem.view[foes[1]._pid]
+                return v.loc ~= nil and S.dist(v.loc, foes[1]._loc) < 50""") else 0
+        return n
+    top, low = knows(8000), knows(500)
+    assert top >= 10 and low <= 6 and top > low + 4
+
+
+# ------------------------------------------------------------------------------------------------ casting
+SVEN = [dict(name="sven_storm_bolt", behavior="target", range=600, castPoint=0.3, mana=110, cd=13, damage=240, stun=1.8),
+        dict(name="sven_great_cleave", behavior="passive"),
+        dict(name="sven_warcry", behavior="none", castPoint=0.2, mana=60, cd=20),
+        dict(name="sven_gods_strength", behavior="none", castPoint=0.3, mana=100, cd=100, ult=True)]
+
+
+def test_spells_respect_the_cast_point_and_the_combo_order(kind):
+    """Sven in a won fight: God's Strength, Warcry, then Storm Bolt on the focus, each cast point seen through (no
+    cast is cancelled by the next order), and the stun lands."""
+    a = fight(kind, abilities=SVEN, allies=[[-100, 100]], foes=[[450, 0]])
+    names, cancels, stunned, swings = a.run("""
+        S.run(4, brain_think)
+        local names = {}
+        for i, c in ipairs(hero._casts or {}) do names[i] = c.name end
+        return table.concat(names, ","), hero._castCancels or 0, foes[1]._stunUntil ~= nil, hero._swings or 0""")
+    assert names == "sven_gods_strength,sven_warcry,sven_storm_bolt" and cancels == 0 and stunned and swings >= 1
+    # silenced: no spell is tried, the bot still hits
+    a = fight(kind, abilities=SVEN, allies=[[-100, 100]], foes=[[450, 0]])
+    n, swings = a.run("hero._silenced = true S.run(3, brain_think) return #(hero._casts or {}), hero._swings or 0")
+    assert n == 0 and swings >= 1
+
+
+def test_combo_gaps_and_fumbles_scale_with_rating(kind):
+    """The time from the first to the last cast of Sven's three-step combo: tight at the top, loose at the bottom."""
+    def span(mmr):
+        tot, n = 0.0, 0
+        for i in range(6):
+            a = fight(kind, mmr=mmr, perfect=False, abilities=SVEN, allies=[[-100, 100], [-150, -100]], foes=[[450, 0]],
+                      knobs={"r_readSd_lo": 0, "r_readSd_hi": 0, "r_lapse_lo": 0, "r_lapse_hi": 0})
+            a.run("Customize.KuroLineupId = 'c%d'" % i)
+            r = a.run("S.run(8, brain_think) local c = hero._casts or {} if #c < 3 then return -1 end return c[3].t - c[1].t")
+            if r >= 0:
+                tot, n = tot + r, n + 1
+        return tot / max(1, n), n
+    top, low = span(8000), span(800)
+    assert top[1] >= 5 and low[1] >= 4
+    assert top[0] < 0.9 and low[0] > top[0] + 0.5, (top, low)
+
+
+def test_ground_spells_lead_a_moving_target_and_aim_error_scales(kind):
+    """A point spell with a 1 s delay cast at a hero walking sideways: the perfect bot aims where it will be; the
+    spread of where bots aim grows as the rating falls."""
+    def aim(mmr, perfect, seed=0):
+        a = fight(kind, mmr=mmr, perfect=perfect, abilities=[dict(name="test_zone", behavior="point", range=900, castPoint=0.1, mana=50, cd=5, damage=100, radius=250)],
+                  allies=[[-100, 100]], foes=[dict([(1, 600), (2, -300), ("ms", 300), ("script", None)])],
+                  knobs={"r_readSd_lo": 0, "r_readSd_hi": 0, "r_lapse_lo": 0, "r_lapse_hi": 0})
+        a.run("Customize.KuroLineupId = 'a%d'" % seed)
+        return a.run("""
+            Cast.Builtin.test_zone = { travel = "delay", delay = 1.0, tags = { "nuke", "aoe" }, flags = { aoe = true }, aim = "lead" }
+            Cast.ClearSpecs()
+            local e = foes[1]
+            e._script = function(u) u._move = Vector(600, 3000, 0) end
+            S.run(0.4, function() end)
+            S.run(5, brain_think, 1/30, function() return hero._casts ~= nil end)
+            local c = hero._casts and hero._casts[1]
+            if c == nil then return nil end
+            -- where the target is when the spell lands (cast time + 1 s delay), against where it was aimed
+            local at = Vector(e._loc.x, e._loc.y + 300 * 1.0, 0)
+            return S.dist(c.loc, at), S.dist(c.loc, e._loc)""")
+    miss, behind = aim(8000, True)
+    assert miss < 60 and behind > 200
+    lows = [aim(600, False, i) for i in range(8)]
+    lows = [x[0] for x in lows if x is not None and x[0] is not None]
+    assert len(lows) >= 5 and sum(lows) / len(lows) > 150
+
+
+def test_item_actives(kind):
+    """BKB when two enemies with disables are on the bot in a fight it takes; Glimmer Cape on an ally who is dying."""
+    bkb = {0: dict(name="item_black_king_bar", behavior="none", castPoint=0, mana=0, cd=90)}
+    a = fight(kind, items=bkb, allies=[[-100, 100], [-150, -50]], foes=[[300, 0], [350, 100]])
+    used = a.run("S.run(3, brain_think) for _, c in ipairs(hero._casts or {}) do if c.name == 'item_black_king_bar' then return true end end return false")
+    assert used
+    glim = {0: dict(name="item_glimmer_cape", behavior="target", range=600, castPoint=0, mana=90, cd=14, targetTeam=1)}
+    a = fight(kind, items=glim, pos=5, allies=[dict([(1, 200), (2, 100), ("hp", 250)])], foes=[[500, 0]])
+    target = a.run("""
+        allies[1]._maxHp = 1200
+        allies[1]._hitByHero = S.W.time
+        S.run(1.0, function(b) allies[1]._hitByHero = S.W.time brain_think(b) end)
+        local c = hero._casts and hero._casts[1]
+        return c and c.name == "item_glimmer_cape" and c.target == allies[1]""")
+    assert target
+
+
+# ------------------------------------------------------------------------------------------------ movement and safety
+def test_ranged_hero_kites_a_melee_chaser(kind):
+    """Sniper against one slower melee hero that runs at him: he shoots, steps back during the gap between attacks,
+    and shoots again. Over six seconds he lands at least four hits and the chaser never gets a swing off."""
+    a = fight(kind, name="npc_dota_hero_sniper", range=550, loc=[0, 0], abilities=[], hp=900, allies=[[-900, -900]],
+              foes=[dict([(1, 500), (2, 0), ("hp", 2000), ("ms", 220), ("script", None)])])
+    swings, foe_swings, cancels = a.run("""
+        local e = foes[1]
+        e._script = function(u) if u._atk == nil then u._atk = { target = hero } end end
+        hero._ms = 300
+        S.run(6, brain_think)
+        return hero._swings or 0, e._swings or 0, hero._swingCancels or 0""")
+    assert swings >= 4 and foe_swings == 0 and cancels == 0
+
+
+def test_the_bot_does_not_stand_under_an_enemy_tower(kind):
+    """Lane with the wave pushed to their tower and no creeps of ours left: the bot's spot is outside the tower's
+    range; when the tower does turn on it, it walks out at once."""
+    a = lane(kind, loc=[1200, 1200])
+    out = a.run("""
+        local t = S.tower({ team = TEAM_DIRE, loc = {2100, 2100} })
+        S.W.front[LANE_MID] = Vector(2000, 2000, 0)
+        local far = 1e9
+        S.run(8, brain_think, 1/30, function() far = math.min(far, S.dist(hero._loc, t._loc)) end)
+        local res = { closest = far }
+        -- dropped next to the tower with it shooting at the bot
+        hero._loc = Vector(1700, 1700, 0)
+        t._atk = { target = hero }
+        S.run(2.5, brain_think)
+        res.left = S.dist(hero._loc, t._loc)
+        return res""")
+    assert out["closest"] > 700 + 144 + 24 and out["left"] > 700 + 144 + 24
+
+
+def test_retreat_when_low_and_teleport_back_to_lane(kind):
+    """At 20% health with an enemy near the bot goes home; healed at the fountain it teleports to its lane instead of
+    walking (no enemy near, scroll ready), and the channel is not interrupted."""
+    tp = {15: dict(name="item_tpscroll", behavior="point", castPoint=0, mana=75, cd=80, channel=3.0,
+                   effect=None)}
+    a = lane(kind, loc=[-300, -300])
+    out = a.run("""
+        local tpdef = { name = "item_tpscroll", behavior = "point", castPoint = 0, mana = 75, cd = 80, channel = 3.0, item = true }
+        local h2 = S.hero({ name = "npc_dota_hero_dummy", team = TEAM_RADIANT, pid = 3, loc = {9000, 9000}, script = function() end, items = { [15] = tpdef } })
+        local it = h2._items[15]
+        it._owner = hero
+        it._onChannelEnd = function(S, u, c) u._loc = Vector(c.loc.x, c.loc.y, 0) end
+        hero._items[15] = it
+        hero._mana, hero._maxMana = 300, 300
+        local e = S.hero({ name = "npc_dota_hero_dummy", team = TEAM_DIRE, pid = 5, loc = {300, 300}, script = function() end })
+        hero._hp = 110
+        local res = {}
+        S.run(1.5, brain_think)
+        res.kind = hero.klMem.intent.kind
+        S.run(60, brain_think, 1/30, function() return hero._hp >= 0.9 * hero._maxHp and (it._channelsDone or 0) > 0 end)
+        res.tp = it._channelsDone or 0
+        res.broken = hero._channelCancels or 0
+        res.at_lane = S.dist(hero._loc, Vector(0, 0, 0)) < 2500
+        return res""")
+    assert out["kind"] in ("heal", "retreat")
+    assert (out["tp"], out["broken"], out["at_lane"]) == (1, 0, True)
+
+
+# ------------------------------------------------------------------------------------------------ the way in
+MODES = r"""
+-- the wrapped mode files as Dota runs them: every mode's GetDesire each frame, then the winner's Think
+base_desire = { laning = 0.4, attack = 0.1, retreat = 0.1, farm = 0.3, push_mid = 0.2, roam = 0.1, team_roam = 0.1, roshan = 0, rune = 0.05 }
+base_thinks = {}
+active_mode = nil
+function mode_think(bot)
+	E.Active(bot)                                  -- (the installed hook asks this when the file loads)
+	local best, bestD
+	for kind, d in pairs(base_desire) do
+		local v = E.ModeDesire(kind, bot, function() return base_desire[kind] end, function() base_thinks[kind] = (base_thinks[kind] or 0) + 1 end)
+		if bestD == nil or v > bestD then best, bestD = kind, v end
+	end
+	active_mode, active_desire = best, bestD
+	E.ModeThink(best, bot, function() base_thinks[best] = (base_thinks[best] or 0) + 1 end)
+	E.AbilityThink(bot)
+end
+"""
+
+
+def test_modes_mirror_the_engine(kind):
+    """Through the wrapped mode files: in lane only "laning" reports a desire (0.95) and the engine runs from its
+    Think; with an enemy to fight after the lanes it is "attack"; when nothing of the engine's applies, the old
+    base's best mode is offered, reported under its own name, and its own Think runs."""
+    a = lane(kind)
+    a.run(MODES)
+    mode, d, lh = a.run("""
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 30, still = true })
+        S.run(2, mode_think)
+        return active_mode, active_desire, hero._lastHits""")
+    assert (mode, d, lh) == ("laning", 0.95, 1)
+    a = fight(kind, allies=[[-100, 100]], foes=[[350, 0]])
+    a.run(MODES)
+    assert a.run("S.run(2, mode_think) return active_mode") == "attack"
+    a = fight(kind, time=1500)
+    a.run(MODES)
+    mode, thinks = a.run("base_desire.push_mid = 0.8 S.run(2, mode_think) return active_mode, base_thinks.push_mid or 0")
+    assert mode == "push_mid" and thinks > 30
+    mode = a.run("base_desire.push_mid = 0.1 base_desire.farm = 0.7 S.run(2, mode_think) return active_mode")
+    assert mode == "farm"
+
+
+def test_an_engine_error_falls_back_to_the_old_base(kind):
+    """A broken engine never leaves a bot standing: the frame goes to the old base's desires and Think, the error is
+    traced, and after five errors the bot is on the old base for good."""
+    a = lane(kind, knobs={"trace": 1})
+    a.run(MODES)
+    out = a.run("""
+        S.run(0.5, mode_think)
+        local real = Brain.Decide
+        local boom = 0
+        Brain.Decide = function(bot) boom = boom + 1 error("planted") end
+        S.run(0.1, mode_think)
+        local res = { mode = active_mode, desire = active_desire, base = (base_thinks.laning or 0) > 0, still = hero.klActive }
+        S.run(1, mode_think)
+        res.off = hero.klActive == false
+        res.booms = boom
+        local n = 0
+        for _, c in ipairs(S.W.chat) do if c[2]:find("KLE decide") then n = n + 1 end end
+        res.traced = n
+        Brain.Decide = real
+        S.run(0.5, mode_think)
+        res.stays_off = hero.klActive == false and active_desire == 0.4
+        return res""")
+    assert dict(out) == dict(mode="laning", desire=0.4, base=True, still=True, off=True, booms=5, traced=4, stays_off=True)
+
+
+def test_five_against_five_runs_clean(kind):
+    """Ten engine bots (five reference heroes a side, ratings from 600 to 8000) in three lanes' worth of creeps for 90
+    seconds: no script error, no read of hidden state, no cancelled swing or cast, and everybody did something."""
+    a = kh.Arena(kind, perfect=False, skill={"radiant": 5000, "dire": 3000, "npc_dota_hero_sniper": 8000, "npc_dota_hero_viper": 600})
+    a.run(kh.WAVES)
+    out = a.run("""
+        S.W.time = 200
+        S.W.front[LANE_MID] = Vector(0, 0, 0)
+        local names = { "sniper", "viper", "sven", "skeleton_king", "vengefulspirit" }
+        local kit = {
+            sniper = { { name = "sniper_shrapnel", behavior = "point", range = 1800, castPoint = 0.3, mana = 50, cd = 30, radius = 400, damage = 60 }, { name = "sniper_headshot", behavior = "passive" },
+                       { name = "sniper_take_aim", behavior = "none", castPoint = 0.1, mana = 30, cd = 20 }, { name = "sniper_assassinate", behavior = "target", range = 3000, castPoint = 2.0, mana = 175, cd = 20, damage = 320, ult = true } },
+            viper = { { name = "viper_poison_attack", behavior = "target", range = 575, castPoint = 0.3, mana = 25, cd = 0, damage = 20 }, { name = "viper_nethertoxin", behavior = "point", range = 900, castPoint = 0.2, mana = 70, cd = 14, radius = 380, damage = 80 },
+                      { name = "viper_corrosive_skin", behavior = "passive" }, { name = "viper_viper_strike", behavior = "target", range = 500, castPoint = 0.3, mana = 125, cd = 50, damage = 300, ult = true } },
+            sven = { { name = "sven_storm_bolt", behavior = "target", range = 600, castPoint = 0.3, mana = 110, cd = 13, damage = 240, stun = 1.8 }, { name = "sven_great_cleave", behavior = "passive" },
+                     { name = "sven_warcry", behavior = "none", castPoint = 0.2, mana = 60, cd = 20 }, { name = "sven_gods_strength", behavior = "none", castPoint = 0.3, mana = 100, cd = 100, ult = true } },
+            skeleton_king = { { name = "skeleton_king_hellfire_blast", behavior = "target", range = 525, castPoint = 0.35, mana = 95, cd = 11, damage = 100, stun = 1.7 }, { name = "skeleton_king_reincarnation", behavior = "passive", mana = 180 } },
+            vengefulspirit = { { name = "vengefulspirit_magic_missile", behavior = "target", range = 575, castPoint = 0.3, mana = 100, cd = 10, damage = 250, stun = 1.6 },
+                               { name = "vengefulspirit_wave_of_terror", behavior = "point", range = 1400, castPoint = 0.3, mana = 40, cd = 16, damage = 110 }, { name = "vengefulspirit_nether_swap", behavior = "target", range = 800, castPoint = 0.4, mana = 100, cd = 60, ult = true, targetTeam = 3, effect = function() end } },
+        }
+        local heroes = {}
+        for i, n in ipairs(names) do
+            local ranged = n == "sniper" or n == "viper" or n == "vengefulspirit"
+            for side = 0, 1 do
+                local team = side == 0 and TEAM_RADIANT or TEAM_DIRE
+                local s = side == 0 and -1 or 1
+                heroes[#heroes + 1] = S.hero({ name = "npc_dota_hero_" .. n, team = team, pid = side * 5 + i - 1, loc = { s * (500 + 60 * i), s * (500 - 40 * i) }, hp = 900, mana = 500,
+                    dmg = 60, range = ranged and 550 or 150, ap = 0.35, spa = 1.5, pos = i, level = 7, abilities = kit[n] })
+            end
+        end
+        local t0 = S.W.time
+        local nextWave = t0
+        lane_towers()
+        while S.W.time < t0 + 90 do
+            if S.W.time >= nextWave then
+                spawn_wave() nextWave = nextWave + 30
+                for _, u in ipairs(S.W.units) do if u._kind == "creep" and u._goal and S.W.time - (u._born or S.W.time) == 0 then u._born = S.W.time end end
+            end
+            S.frame(1 / 30, brain_think)
+        end
+        local res = { errors = #S.W.errors, violations = #S.W.violations, swingCancels = 0, castCancels = 0, idle = 0, casts = 0, kinds = {}, engineErrors = 0, dead = 0 }
+        for _, h in ipairs(heroes) do
+            res.swingCancels = res.swingCancels + (h._swingCancels or 0)
+            res.castCancels = res.castCancels + (h._castCancels or 0)
+            res.casts = res.casts + #(h._casts or {})
+            if (h._orders or 0) < 20 then res.idle = res.idle + 1 end
+            res.engineErrors = res.engineErrors + (h.klStats and h.klStats.errors or 0) + (h.klErrors or 0)
+            if not h._alive then res.dead = res.dead + 1 end
+        end
+        res.log = {}
+        for _, l in ipairs(S.W.log) do if l:find("cancelled") then res.log[#res.log + 1] = l end end
+        return res""")
+    assert not list(out["log"].values()), list(out["log"].values())
+    assert (out["errors"], out["violations"], out["engineErrors"], out["idle"]) == (0, 0, 0, 0), dict(out)
+    assert out["swingCancels"] == 0 and out["castCancels"] == 0 and out["casts"] >= 5, dict(out)
