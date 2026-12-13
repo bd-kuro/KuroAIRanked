@@ -689,3 +689,48 @@ def test_five_against_five_runs_clean(kind):
     assert not list(out["log"].values()), list(out["log"].values())
     assert (out["errors"], out["violations"], out["engineErrors"], out["idle"]) == (0, 0, 0, 0), dict(out)
     assert out["swingCancels"] == 0 and out["castCancels"] == 0 and out["casts"] >= 5, dict(out)
+
+
+# ------------------------------------------------------------------------------------------------ install and lineup
+def test_the_build_installs_the_engine_and_wraps_every_mode():
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    from kuroladder.dota import setup
+    dest = os.path.join(tempfile.mkdtemp(prefix="kl_build_"), "bots")
+    setup.build_pinned(dest)
+    for rel in ("kl/entry.lua", "kl/brain.lua", "kl/mech/attack.lua", "kl/heroes/generic.lua", "kl/data/abilities.lua", "kl/roles/base.lua",
+                "kl/team/init.lua", "mode_evasive_maneuvers_generic.lua", "mode_defend_ally_generic.lua"):
+        assert os.path.isfile(os.path.join(dest, rel)), rel
+    for f, name, _, _ in setup.ENGINE_MODES:
+        text = open(os.path.join(dest, f), encoding="utf-8").read()
+        assert "KLE.ModeDesire('%s'" % name in text, f
+        # the engine's wrapper is the outermost: nothing of ours wraps GetDesire after it
+        assert text.rfind("KLE.ModeDesire") > text.rfind("KuroS.Desire("), f
+    text = open(os.path.join(dest, "ability_item_usage_generic.lua"), encoding="utf-8").read()
+    assert "KLE.AbilityThink" in text and "KLE.OwnsItem" in text
+    # every engine file compiles under LuaJIT and Lua 5.1 (no goto, no 5.2+ syntax)
+    import importlib
+    for rt in kh.RUNTIMES:
+        lua = importlib.import_module("lupa." + rt).LuaRuntime()
+        check = lua.eval("function(src, name) local f, err = loadstring(src, name) return err end")
+        for base, _, files in os.walk(os.path.join(dest, "kl")):
+            for f in files:
+                assert check(open(os.path.join(base, f), encoding="utf-8").read(), f) is None, f
+    # the lineup switch
+    text = setup.render_lineup("L1", ["a"], ["b"], skill={"radiant": 4000, "dire": 4000}, engine={"npc_dota_hero_lina": "kl", "dire": "base", "x": "nonsense"})
+    assert "Customize.KuroEngine = {" in text and "['npc_dota_hero_lina'] = 'kl'" in text and "['dire'] = 'base'" in text and "nonsense" not in text
+    assert "['default'] = 'kl'" in setup.render_lineup("L1", ["a"], ["b"], engine="kl")
+    assert "KuroEngine" not in setup.render_lineup("L1", ["a"], ["b"])
+
+
+def test_frame_cost(kind):
+    """The whole loop of one laning bot, averaged over a minute of frames, stays far under a frame's budget
+    (the arena's own physics is in this number too)."""
+    import time
+    a = lane(kind, mmr=5000, perfect=False, loc=[-900, -900])
+    a.run(kh.WAVES)
+    a.run("lane_minutes(0.2)")
+    t = time.perf_counter()
+    a.run("lane_minutes(1)")
+    per_frame = (time.perf_counter() - t) / 1800
+    assert per_frame < (0.0006 if kind == "luajit21" else 0.002), per_frame
