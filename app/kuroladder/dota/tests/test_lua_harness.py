@@ -3094,7 +3094,42 @@ def test_farm_loop_walks_less(rt):
         g.bot(0).kuroCampDone = g.time - 100
         farm_pick(g, 0)
         return g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None
-    assert at_empty() != 2 and at_empty({"kfarm_see": 0}) == 2
+    assert at_empty() != 2 and at_empty({"kfarm_see": 0, "kfarm_vision": 0}) == 2
+    # the team's vision: a teammate stands by camp 2 (empty), the farmer is 2500 away and would pick it: not now
+    def seen_by_mate(knobs=None):
+        g = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        g.event("place", pid=0, x=-1300, y=-5500, seconds=999)
+        g.event("place", pid=3, x=-1900 + 200, y=-4100 + 100, seconds=999)
+        for pid in (1, 2, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        for c in list(g.W.creeps.values()):
+            if c._kind == "neutral" and abs(c._loc.x + 1900) < 300 and abs(c._loc.y + 4100) < 300:
+                c._alive, c._gone = False, True
+        g.bot(0).kuroCampDone = g.time - 100
+        farm_pick(g, 0)
+        return g.bot(0).kuroCamp.idx if g.bot(0).kuroCamp is not None else None
+    assert seen_by_mate({"kfarm_vision": 0}) == 2 and seen_by_mate() != 2
+    # a camp a teammate is walking to is its own (claim kept 20 s)
+    g = farm_game(rt, mmr=5400, minute=16)
+    g.event("place", pid=0, x=-1900 + 300, y=-4100 + 200, seconds=999)
+    for pid in (1, 2, 3, 4):
+        g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    g.bot(0).kuroCampDone = g.time - 100
+    g.F(R).Desire(g.with_bot(1), 0.3)                                 # (loads the farm state for pid 1)
+    farm_pick(g, 0)
+    first = g.bot(0).kuroCamp.idx
+    g.bot(0).kuroCamp, g.bot(0).kuroFarm = None, None
+    g.W.time = g.W.time + 15
+    g.event("place", pid=1, x=-1900 + 350, y=-4100 + 250, seconds=999)
+    quiet(g, 0)
+    no_lane_creeps(g)
+    g.bot(1).kuroCampDone = g.time - 100
+    farm_pick(g, 1)
+    assert g.bot(1).kuroCamp is None or g.bot(1).kuroCamp.idx != first
     clean(rt, "farm walks less")
 
 
