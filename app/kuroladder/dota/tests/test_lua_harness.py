@@ -3669,3 +3669,251 @@ def test_the_person_gives_orders(rt):
         g.W.time = g.W.time + 0.5
         assert all(g.desire(pid, "roshan", 0.1) >= 0.78 for pid in range(4))
     clean(rt, "orders")
+
+
+# ------------------------------------------------------------------------------------------------- herofix (script 3.0)
+def smurf_game(rt, mid=6200, rest=935, minute=14, knobs=None, dire=None):
+    """SM1/SM2: the Radiant mid (pid 1) at `mid`, the other nine at `rest` (Dire at `dire` if given)."""
+    kn = dict(FARM_ON)
+    kn.update({"kfarm_from": 0.12, "kfarm_full": 0.95, "plans": 1})
+    kn.update(knobs or {})
+    mm = [rest, mid, rest, rest, rest] + [dire or rest] * 5
+    sk = dict(zip(hz.HEROES, mm))
+    sk["radiant"], sk["dire"] = sum(mm[:5]) / 5.0, sum(mm[5:]) / 5.0
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, skill=sk, traits=hz.default_traits(),
+                knobs=kn, start_at=60 * minute)
+    for pid in range(5, 10):
+        g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=99999)
+    return g
+
+
+def test_smurf_is_relative_to_his_own_team(rt):
+    """A core far above the rest of his team (SM1/SM2: 6200 with four 935s) is a smurf (1); a 6000 core among 6000s,
+    the 935 teammates, supports and an even 600-MMR spread are not; the team's calls are made at about its own level."""
+    g = smurf_game(rt)
+    S = g.S(R)
+    assert S.Smurf(g.with_bot(1)) == pytest.approx(1.0)
+    assert all(S.Smurf(g.with_bot(p)) == 0 for p in (0, 2, 3, 4))
+    # the caller's skill is capped at the team mean + 0.15 (the mean of 6200 and four 935s is 0.39)
+    assert S.CallSkill(g.with_bot(1), 1.0) == pytest.approx((6200 / 6000.0 * 0 + 1.0 + 4 * 935 / 6000.0) / 5 + 0.15, abs=0.01)
+    g = smurf_game(rt, mid=6000, rest=6000)
+    assert S is not g.S(R)
+    assert g.S(R).Smurf(g.with_bot(1)) == 0 and g.S(R).CallSkill(g.with_bot(1), 1.0) == pytest.approx(1.0)
+    g = smurf_game(rt, mid=3400, rest=2800)                      # inside a normal lobby spread
+    assert g.S(R).Smurf(g.with_bot(1)) == 0
+    g = smurf_game(rt, knobs={"smurf": 0})
+    assert g.S(R).Smurf(g.with_bot(1)) == 0
+    clean(rt, "smurf")
+
+
+def test_smurf_farms_the_map_and_answers_only_what_matters(rt):
+    """SM2 (6200 DK mid in a 935 game): 31 creeps in 10-20 (a real Immortal mid 62), lost 41-52. The smurf now farms
+    every minute from about 8.5 and the whole game (the loop used to stop at 32 for everyone), leaves far pushes,
+    pick-offs and outer-tower defences to his team, but still answers a siege, Roshan, the base and calls near him."""
+    def farm_on(minute, mid=6200, rest=935, pid=1):
+        g = smurf_game(rt, mid=mid, rest=rest, minute=minute)
+        d, kind, _ = farm_pick(g, pid)
+        return d is not None and d >= 0.7
+    assert farm_on(9) and not farm_on(9, mid=6000, rest=6000)
+    assert farm_on(45) and not farm_on(45, mid=6000, rest=6000)
+    assert not farm_on(45, pid=0)                                  # (the 935 carry: as before)
+    # plans: over 200 far push plans the smurf joins few, an even 6000 mid nearly all; a siege he joins like anyone
+    def joins(goal, mid=6200, rest=935, near=False):
+        n = 0
+        for i in range(200):
+            g = smurf_game(rt, mid=mid, rest=rest, minute=24) if i == 0 else g
+            if near:
+                g.event("place", pid=1, x=0, y=0, seconds=999)
+            else:
+                g.event("place", pid=1, x=-6500, y=-6000, seconds=999)
+            quiet(g, 0)
+            p = g.S(R).PlanMake(g.with_bot(1), goal, hz.LANE_MID, 60, "test", True)
+            if goal == "defend":
+                p.loc = g.rt.mock.Vector(5000, 5000, 0)
+            n += 1 if g.S(R).PlanMember(g.with_bot(1)) else 0
+        return n / 200.0
+    assert joins("push") < 0.35 and joins("push", mid=6000, rest=6000) > 0.85
+    assert joins("tempo") < 0.35
+    assert joins("siege") > 0.85
+    assert joins("defend") < 0.6
+    # the outer-tower defence far from him is cut, the base and urgent ones are not
+    g = smurf_game(rt, minute=20)
+    g.event("place", pid=1, x=-6000, y=-6000, seconds=999)
+    quiet(g, 0)
+    S = g.S(R)
+    assert S.SmurfDefend(g.with_bot(1), hz.LANE_TOP, 0.6) < 0.3
+    assert S.SmurfDefend(g.with_bot(1), hz.LANE_TOP, 0.95) == pytest.approx(0.95)
+    assert S.SmurfDefend(g.with_bot(2), hz.LANE_TOP, 0.6) == pytest.approx(0.6)
+    for tid in (0, 1):                                              # top T1 and T2 of ours gone: the T3 is the base
+        g.event("tower", team=R, id=tid, gone=True)
+    quiet(g, 0)
+    assert S.SmurfDefend(g.with_bot(1), hz.LANE_TOP, 0.6) == pytest.approx(0.6)
+    # his own pushes and roams count for less; a 6000 among equals is untouched
+    g = smurf_game(rt, minute=20, knobs={"objective": 0, "plans": 0})
+    g2 = smurf_game(rt, mid=6000, rest=6000, minute=20, knobs={"objective": 0, "plans": 0})
+    assert g.desire(1, "roam", 0.5) < g2.desire(1, "roam", 0.5) - 0.15
+    clean(rt, "smurf farms")
+
+
+def ember_game(rt, mmr=6000, minute=12, level=12, mode="BOT_MODE_LANING"):
+    rad = list(hz.RADIANT)
+    rad[1] = "npc_dota_hero_ember_spirit"
+    sk = dict((h, mmr) for h in rad + hz.DIRE)
+    sk["radiant"], sk["dire"] = mmr, mmr
+    g = rt.game(seed=4, light=True, no_selection=True, set_assigned_role=True, radiant=rad, skill=sk,
+                knobs={"persona": 0, "form_spread": 0, "tilt": 0, "ganks": 0}, start_at=60 * minute)
+    no_lane_creeps(g)
+    for c in list(g.W.creeps.values()):
+        c._alive, c._gone = False, True
+    for pid in range(5, 10):
+        g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=99999)
+    g.event("place", pid=1, x=0, y=0, seconds=99999)
+    quiet(g, 0)
+    em = g.bot(1)
+    em._level, em._mana, em._maxMana, em._damage = level, 600, 600, 60
+    g.W.castable = True
+    env = g.env(R)
+    em._mode = env[mode]
+    g.with_bot(1)
+    X = env.dofile("bots/BotLib/hero_ember_spirit")
+    return g, em, X
+
+
+_SPAWN = None
+
+
+def spawn(g, kind, x, y, hp, team=D, maxhp=550, name=None):
+    global _SPAWN
+    rt = g.rt
+    if _SPAWN is None or _SPAWN[0] is not rt:
+        _SPAWN = (rt, rt.lua.eval("function(M, W, kind, name, team, x, y, hp, maxhp) local c = M.newUnit(kind, name, team, M.Vector(x, y, 0), maxhp) "
+                                  "c._hp = hp c._lane = 2 table.insert(W.creeps, c) return c end"))
+    nm = name or ("npc_dota_neutral_kobold" if kind == "neutral" else "npc_dota_creep_badguys_melee")
+    return _SPAWN[1](rt.mock, g.W, kind, nm, team, x, y, hp, maxhp)
+
+
+def cast(g, em, X):
+    em._lastAction, em._lastActionArg = None, None
+    g.with_bot(1)
+    X.SkillsComplement()
+    a = em._lastActionArg
+    name = a.GetName(a) if a is not None and hasattr(a, "GetName") else None
+    return em._lastAction, name
+
+
+def test_ember_sleight_of_fist_takes_last_hits_by_rank(rt):
+    """SM1: a 6200 Ember had 25 last hits at 10:00. Sleight of Fist on a wave where one sleight kills two creeps is
+    the better Ember's last-hitting; a low-rank one waits for three or does not, and nobody wastes it on full creeps."""
+    for mmr, want in ((6000, True), (600, False)):
+        g, em, X = ember_game(rt, mmr=mmr)
+        for i, hp in enumerate((40, 45, 500)):
+            spawn(g, "creep", 350 + 60 * i, 40 * i, hp)
+        quiet(g, 0)
+        act, name = cast(g, em, X)
+        assert (name == "ember_spirit_sleight_of_fist") == want, (mmr, act, name)
+    g, em, X = ember_game(rt)
+    for i in range(3):
+        spawn(g, "creep", 350 + 60 * i, 40 * i, 500)
+    quiet(g, 0)
+    assert cast(g, em, X)[1] != "ember_spirit_sleight_of_fist"
+    clean(rt, "ember last hits")
+
+
+def test_ember_clears_camps_and_waves_with_sleight_and_flame_guard(rt):
+    """After the lane: in the farm mode a camp of three or more goes to Sleight of Fist, and when that is on cooldown
+    Flame Guard burns a wave or camp that stands in it."""
+    g, em, X = ember_game(rt, minute=16, mode="BOT_MODE_FARM")
+    for i in range(4):
+        spawn(g, "neutral", 300 + 50 * i, 30 * i, 400)
+    quiet(g, 0)
+    assert cast(g, em, X)[1] == "ember_spirit_sleight_of_fist"
+    em._abilities.byName["ember_spirit_sleight_of_fist"]._castable = False
+    assert cast(g, em, X)[1] == "ember_spirit_flame_guard"
+    em._mana = 150                                                      # low on mana: no Flame Guard for farming
+    assert cast(g, em, X)[1] != "ember_spirit_flame_guard"
+    clean(rt, "ember farm")
+
+
+def test_ember_sleight_chains_combo(rt):
+    """Going on a hero with both up: Sleight of Fist onto him, then Searing Chains while in the sleight (Ember stands
+    next to him then, so the chains cannot go to creeps). Without the sleight, chains are not thrown into a crowd of
+    creeps around the hero."""
+    g, em, X = ember_game(rt, mode="BOT_MODE_ATTACK")
+    foe = g.bot(6)
+    g.event("place", pid=6, x=450, y=0, seconds=99999)
+    quiet(g, 0)
+    foe._hp = foe._maxHp
+    em._target = foe
+    act, name = cast(g, em, X)
+    assert act == "Action_UseAbilityOnLocation" and name == "ember_spirit_sleight_of_fist"
+    # in the sleight, next to him
+    em._mods = g.rt.table({"modifier_ember_spirit_sleight_of_fist_caster": True})
+    for i in range(4):
+        spawn(g, "creep", 450 + 40 * i, 60, 500)
+    quiet(g, 0)
+    em._loc = g.rt.mock.Vector(foe._loc.x + 80, foe._loc.y, 0)
+    assert cast(g, em, X)[1] == "ember_spirit_searing_chains"
+    # no sleight up, creeps all round him: no chains
+    em._mods = False
+    em.kuroEmberCombo = None
+    em._loc = g.rt.mock.Vector(250, 0, 0)
+    em._abilities.byName["ember_spirit_sleight_of_fist"]._castable = False
+    assert cast(g, em, X)[1] != "ember_spirit_searing_chains"
+    clean(rt, "ember combo")
+
+
+def test_ember_travels_with_fire_remnant_between_camps(rt):
+    """A camp the farm loop sends Ember to 3000 away with nobody of theirs about: a remnant goes ahead (a charge kept
+    back), and once it is there he follows it. A low-rank Ember walks."""
+    for mmr, want in ((6000, True), (1200, False)):
+        g, em, X = ember_game(rt, mmr=mmr, minute=18, mode="BOT_MODE_FARM")
+        em.kuroFarm = g.rt.table({"kind": "camp", "loc": g.rt.mock.Vector(3000, 0, 0)})
+        em._abilities.byName["ember_spirit_sleight_of_fist"]._castable = False
+        em._abilities.byName["ember_spirit_fire_remnant"]._charges = 3
+        act, name = cast(g, em, X)
+        assert (name == "ember_spirit_fire_remnant") == want, (mmr, act, name)
+        if want:
+            assert em.kuroEmberTrip is not None
+            g.W.time = g.W.time + 5
+            assert cast(g, em, X)[1] == "ember_spirit_activate_fire_remnant"
+    g, em, X = ember_game(rt, minute=18, mode="BOT_MODE_FARM")
+    em.kuroFarm = g.rt.table({"kind": "camp", "loc": g.rt.mock.Vector(3000, 0, 0)})
+    em._abilities.byName["ember_spirit_sleight_of_fist"]._castable = False
+    em._abilities.byName["ember_spirit_fire_remnant"]._charges = 1          # the last charge is for getting out
+    assert cast(g, em, X)[1] != "ember_spirit_fire_remnant"
+    clean(rt, "ember remnant")
+
+
+def test_dragon_knight_farms_in_dragon_form(rt):
+    """S6/SM2: a 6200 DK took 25-31 creeps in minutes 10-20. From level 2 of Elder Dragon Form a good DK farms a big
+    wave or camp in it with nobody of theirs in sight; a low-rank one does not, and nobody does with an enemy there."""
+    def edf(mmr, foe=False):
+        rad = list(hz.RADIANT)
+        rad[1] = "npc_dota_hero_dragon_knight"
+        sk = dict((h, mmr) for h in rad + hz.DIRE)
+        sk["radiant"], sk["dire"] = mmr, mmr
+        g = rt.game(seed=4, light=True, no_selection=True, set_assigned_role=True, radiant=rad, skill=sk,
+                    knobs={"persona": 0, "form_spread": 0, "tilt": 0, "ganks": 0}, start_at=60 * 20)
+        for c in list(g.W.creeps.values()):
+            c._alive, c._gone = False, True
+        for pid in range(5, 10):
+            g.event("place", pid=pid, x=6800 - 100 * pid, y=6300, seconds=99999)
+        g.event("place", pid=1, x=0, y=0, seconds=99999)
+        if foe:
+            g.event("place", pid=6, x=700, y=0, seconds=99999)
+        quiet(g, 0)
+        dk = g.bot(1)
+        dk._level, dk._mana, dk._maxMana = 13, 600, 600
+        g.W.castable = True
+        dk._mode = g.env(R)["BOT_MODE_FARM"]
+        cs = [spawn(g, "neutral", 200 + 60 * i, 40 * i, 600) for i in range(5)]
+        quiet(g, 0)
+        dk._attackTarget = cs[0]
+        g.with_bot(1)
+        X = g.env(R).dofile("bots/BotLib/hero_dragon_knight")
+        dk._lastActionArg = None
+        X.SkillsComplement()
+        a = dk._lastActionArg
+        return a is not None and hasattr(a, "GetName") and a.GetName(a) == "dragon_knight_elder_dragon_form"
+    assert edf(6000) and not edf(1000) and not edf(6000, foe=True)
+    clean(rt, "dk dragon form")

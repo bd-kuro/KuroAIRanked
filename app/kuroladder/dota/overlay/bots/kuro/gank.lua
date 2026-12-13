@@ -26,6 +26,12 @@ local function skillOf(bot)
 	if ok and type(s) == "number" then return s end
 	return nil
 end
+local function smurfOf(bot)
+	if not (okS and S and S.Smurf) then return 0 end
+	local ok, f = pcall(S.Smurf, bot)
+	if ok and type(f) == "number" then return f end
+	return 0
+end
 local function posOf(bot)
 	local ok, p = pcall(S.Position, bot)
 	if ok and p ~= nil then return p end
@@ -144,6 +150,8 @@ local function scan(bot, r, s)
 	local pos = posOf(bot)
 	if not smoke and (pos < 2 or pos > 4) then return end
 	local reach = smoke and knob("smoke_reach", 6500) or knob("gank_reach", 4000)
+	-- a smurf core goes for a pick-off he is close to, not one across the map (his farm is worth more to his team)
+	if not smoke then reach = reach * (1 - knob("smurf_gank_cut", 0.6) * smurfOf(bot)) end
 	local foes = visibleFoes()
 	local towerR = slope("gank_tower", 900, 1400, s)
 	if mis == "over" then towerR = knob("gank_tower_over", 450) end
@@ -215,7 +223,7 @@ local function scan(bot, r, s)
 			local d, mp = GetUnitToLocationDistance(m, loc), posOf(m)
 			local ok
 			if smoke then ok = m == lead or GetUnitToUnitDistance(m, lead) < knob("smoke_group_range", 1100) + 200
-			else ok = (mp >= 2 and mp <= 4 and d < reach) or d < knob("gank_join", 1500) end
+			else ok = (mp >= 2 and mp <= 4 and d < reach * (1 - knob("smurf_gank_cut", 0.6) * smurfOf(m))) or d < knob("gank_join", 1500) end
 			-- some do their own thing instead of answering the call
 			if ok and m ~= lead then
 				if plan ~= nil then

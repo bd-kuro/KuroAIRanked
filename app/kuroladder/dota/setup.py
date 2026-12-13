@@ -319,6 +319,16 @@ end
 _BUY_HOOK = ("local okKuroBuy, KuroBuyB = pcall(require, GetScriptDirectory()..'/kuro/builds')\n"
              "local function KuroBuy(kind) if okKuroBuy and type(KuroBuyB) == 'table' and KuroBuyB.Allow then return KuroBuyB.Allow(GetBot(), kind) end return true end"
              " -- KuroLadder: Town Portal Scrolls, wards and dust by skill\n")
+_DEFEND_HOOK = """
+-- KuroLadder: a smurf core leaves an outer tower far from him to his team (kuro/skill.lua SmurfDefend)
+do
+	local okKuro, KuroS = pcall(require, GetScriptDirectory()..'/kuro/skill')
+	if okKuro and KuroS and KuroS.SmurfDefend and GetDesire then
+		local kuroDef = GetDesire
+		function GetDesire() return KuroS.SmurfDefend(GetBot(), %s, kuroDef()) end
+	end
+end
+"""
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
     ("mode_push_tower_top_generic.lua", None, _DESIRE_HOOK % "push_top"),
@@ -334,6 +344,9 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("mode_retreat_generic.lua", "\nreturn X", _DESIRE_HOOK % "retreat"),      # this file ends in "return X": the addition has to go before it
     ("mode_ward_generic.lua", None, _DESIRE_HOOK % "ward"),
     ("mode_team_roam_generic.lua", "X.GetDesire = GetDesire", _DESIRE_HOOK % "fight"),
+    ("mode_defend_tower_top_generic.lua", None, _DEFEND_HOOK % "LANE_TOP"),
+    ("mode_defend_tower_mid_generic.lua", None, _DEFEND_HOOK % "LANE_MID"),
+    ("mode_defend_tower_bot_generic.lua", None, _DEFEND_HOOK % "LANE_BOT"),
     # a weaker player misses last hits: the timed last hit is skipped for a creep that fails its roll
     ("mode_team_roam_generic.lua", "hTargetCreep = X.GetLastHitCreep()", "hTargetCreep = KuroLastHit(X.GetLastHitCreep())", "replace"),
     ("mode_team_roam_generic.lua", "", "local okKuroL, KuroLS = pcall(require, GetScriptDirectory()..'/kuro/skill')\nlocal function KuroLastHit(c) if okKuroL and KuroLS ~= nil and c ~= nil then return KuroLS.TakeLastHit(GetBot(), c) end return c end -- KuroLadder: missed last hits\n", "prepend"),

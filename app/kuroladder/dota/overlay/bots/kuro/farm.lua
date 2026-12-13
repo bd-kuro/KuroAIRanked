@@ -6,6 +6,13 @@ local F = {}
 local okS, S = pcall(require, GetScriptDirectory() .. '/kuro/skill')
 local okZ, Zn = pcall(require, GetScriptDirectory() .. '/kuro/positions')
 if not okZ or type(Zn) ~= "table" then Zn = nil end
+-- How much of a smurf this bot is (kuro/skill.lua M.Smurf): 0 = none.
+local function smurf(bot)
+	if not (okS and S and S.Smurf) then return 0 end
+	local ok, f = pcall(S.Smurf, bot)
+	if ok and type(f) == "number" then return f end
+	return 0
+end
 -- a place in the zone this bot means to be in (kuro/positions.lua, real players' positions) counts as nearer
 local function pull(bot, loc)
 	local m = 1
@@ -20,7 +27,7 @@ local function pull(bot, loc)
 			local dx, dy = loc.x - o.loc.x, loc.y - o.loc.y
 			if math.sqrt(dx * dx + dy * dy) < S.Knob("obj_farm_near", 4000) then
 				local okF, f = pcall(S.ObjFocus, bot)
-				if okF and type(f) == "number" then m = m * (1 - S.Knob("obj_farm_pull", 0.6) * f) end
+				if okF and type(f) == "number" then m = m * (1 - S.Knob("obj_farm_pull", 0.6) * f * (1 - smurf(bot))) end
 			end
 		end
 	end
@@ -115,6 +122,7 @@ end
 local campClaim = {}
 local function laneTaken(bot, loc)
 	if knob("kfarm_share", 1) ~= 1 then return false end
+	if smurf(bot) >= knob("smurf_own_lanes", 0.5) then return false end      -- a smurf farms the wave wherever it is
 	local mine = bot.assignedRole or 1
 	for i = 1, 5 do
 		local m = GetTeamMember(i)
@@ -240,6 +248,8 @@ local function pick(bot)
 	end
 	local pos = bot.assignedRole or 1
 	local cycle = pos == 1 and knob("kfarm_cycle1", 30) or pos == 2 and knob("kfarm_cycle2", 50) or knob("kfarm_cycle3", 75)
+	local f = smurf(bot)
+	if f > 0 then cycle = cycle + (knob("kfarm_cycle1", 30) - cycle) * f end       -- a smurf takes camps on the carry's rhythm
 	local due = t - (bot.kuroCampDone or 0) > cycle
 	local creeps = farmableCreeps(bot)
 	if knob("kfarm_fix", 1) ~= 1 then                                     -- the older rule, for comparison in a test game
@@ -299,6 +309,9 @@ local function onNow(bot, s)
 	p2, p3 = p2 + (1 - p2) * knob("kfarm_pos_gain", 0.5) * s, p3 + (1 - p3) * knob("kfarm_pos_gain", 0.5) * s
 	share = share * (pos == 1 and 1 or pos == 2 and p2 or p3)
 	if S.Learned then share = share * S.Learned("farm_mult", s, 1) end
+	-- a smurf farms every minute he is not needed (SM2: the 6200 mid's 10-20 was 31 creeps, a real Immortal mid 62)
+	local f = smurf(bot)
+	if f > 0 then share = math.max(share, math.min(1, f * knob("smurf_farm_share", 2))) end
 	if share >= 1 then return true end
 	if share <= 0 then return false end
 	local minute = math.floor(DotaTime() / 60)
@@ -382,14 +395,23 @@ function F.Desire(bot, base)
 		hi = knob("kfarm_start" .. role .. "_hi", role == 1 and 8 or role == 2 and 11 or 9)
 	end
 	local start = lo + (hi - lo) * s
-	if t < 60 * start or t > 60 * knob("kfarm_end", 32) then return nil end
+	-- A smurf has his lane won early and takes the camps beside it from smurf_start minutes, and he keeps farming
+	-- the map between fights for the whole game (the loop hands over to Open Hyper AI at kfarm_end for everyone
+	-- else); his team's plans, the close-out and Roshan still come first (see F.Desire above).
+	local f = smurf(bot)
+	local stop = knob("kfarm_end", 32)
+	if f > 0 then
+		start = math.min(start, start + (knob("smurf_start", 8.5) - start) * f)
+		stop = stop + knob("smurf_end_add", 45) * f
+	end
+	if t < 60 * start or t > 60 * stop then return nil end
 	if not safe(bot) then return nil end
 	local target = pick(bot)
 	if target == nil then return nil end
 	bot.kuroFarm = target
 	-- committed: on its way to a camp it set off for, a bot keeps going unless something more pressing comes up
 	if target.kind == "camp" and bot.kuroCamp ~= nil and bot.kuroCamp.arrived == nil then return knob("kfarm_commit", 0.78) end
-	return knob("kfarm_desire", 0.7)
+	return knob("kfarm_desire", 0.7) + knob("smurf_farm_want", 0.08) * f
 end
 
 function F.Active(bot)

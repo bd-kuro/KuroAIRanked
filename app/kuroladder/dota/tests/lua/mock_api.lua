@@ -276,6 +276,9 @@ local HEROES = {
 	npc_dota_hero_axe = { 150, 0, { "axe_berserkers_call", "axe_battle_hunger", "axe_counter_helix", "generic_hidden", "generic_hidden", "axe_culling_blade" } },
 	npc_dota_hero_witch_doctor = { 600, 2, { "witch_doctor_paralyzing_cask", "witch_doctor_voodoo_restoration", "witch_doctor_maledict", "generic_hidden", "generic_hidden", "witch_doctor_death_ward" } },
 	npc_dota_hero_lich = { 550, 2, { "lich_frost_nova", "lich_frost_shield", "lich_sinister_gaze", "generic_hidden", "generic_hidden", "lich_chain_frost" } },
+	-- mids whose hero files are ours (tests of their spell logic)
+	npc_dota_hero_ember_spirit = { 150, 1, { "ember_spirit_searing_chains", "ember_spirit_sleight_of_fist", "ember_spirit_flame_guard", "ember_spirit_activate_fire_remnant", "generic_hidden", "ember_spirit_fire_remnant" } },
+	npc_dota_hero_dragon_knight = { 150, 0, { "dragon_knight_breathe_fire", "dragon_knight_dragon_tail", "dragon_knight_dragon_blood", "generic_hidden", "generic_hidden", "dragon_knight_elder_dragon_form" } },
 }
 Mock.HEROES = HEROES
 local RESPAWN = { 12, 15, 18, 21, 24, 26, 28, 30, 32, 34, 36, 44, 46, 48, 50, 52, 54, 65, 70, 75, 80, 85, 90, 95, 100, 100, 100, 100, 100, 100 }
@@ -315,13 +318,24 @@ end
 function Ability:IsTrained() return self:GetLevel() > 0 end
 function Ability:GetMaxLevel() return self._slot == 5 and 3 or 4 end
 function Ability:CanAbilityBeUpgraded() return false end
-function Ability:IsFullyCastable() return World.castable == true and self:GetLevel() > 0 and self._owner._alive end
+function Ability:IsFullyCastable()
+	if self._castable ~= nil then return self._castable == true and self:GetLevel() > 0 and self._owner._alive end
+	return World.castable == true and self:GetLevel() > 0 and self._owner._alive
+end
 function Ability:IsCooldownReady() return World.castable == true end
 function Ability:GetCooldownTimeRemaining() return World.castable and 0 or 5 end
+-- Values a test can set per ability (_special[key], _castRange, _manaCost, _castPoint, _charges, _castable); unset
+-- they answer what the constants answered before (0, 600, 80, 0.3, 1), so upstream code sees no change.
+function Ability:GetSpecialValueInt(key) local t = self._special return (t ~= nil and tonumber(t[key])) or 0 end
+function Ability:GetSpecialValueFloat(key) local t = self._special return (t ~= nil and tonumber(t[key])) or 0 end
+function Ability:GetCastRange() return self._castRange or 600 end
+function Ability:GetManaCost() return self._manaCost or 80 end
+function Ability:GetCastPoint() return self._castPoint or 0.3 end
+function Ability:GetCurrentCharges() return self._charges or 1 end
 local ABILITY_CONSTANTS = {
-	GetCastRange = 600, GetCastPoint = 0.3, GetManaCost = 80, GetCooldown = 10, GetBehavior = 0, GetDamageType = 2,
-	GetTargetTeam = 2, GetTargetType = 1, GetTargetFlags = 0, GetSpecialValueInt = 0, GetSpecialValueFloat = 0,
-	GetAbilityDamage = 100, GetChannelTime = 0, GetDuration = 0, GetCurrentCharges = 1, GetInitialCharges = 1,
+	GetCooldown = 10, GetBehavior = 0, GetDamageType = 2,
+	GetTargetTeam = 2, GetTargetType = 1, GetTargetFlags = 0,
+	GetAbilityDamage = 100, GetChannelTime = 0, GetDuration = 0, GetInitialCharges = 1,
 	GetSecondaryCharges = 0, GetToggleState = false, GetAutoCastState = false, IsActivated = true, IsToggle = false,
 	IsStolen = false, IsOwnersManaEnough = true, IsInAbilityPhase = false, IsChanneling = false,
 	IsCombineLocked = false, IsAttributeBonus = false, GetEstimatedDamageToTarget = 0, GetAOERadius = 0,
@@ -573,6 +587,12 @@ function Unit:GetSecondsPerAttack() return self._attackTime or 1.3 end
 function Unit:GetAttackPoint() return self._attackPoint or 0.4 end
 function Unit:GetActualIncomingDamage(d) return type(d) == "number" and d or 0 end      -- no armour in the mock
 function Unit:GetCourierValue() return self._courierValue or 0 end
+-- where a unit will be in t seconds: units move only by the test's hand here (_vel, a Vector per second, if set)
+function Unit:GetExtrapolatedLocation(t)
+	local v = self._vel
+	if v == nil or type(t) ~= "number" then return self._loc end
+	return Vector(self._loc.x + v.x * t, self._loc.y + v.y * t, self._loc.z or 0)
+end
 
 -- real unit API names this mock answers with a constant of the right type (every call is counted)
 local UNIT_CONSTANTS = {
@@ -597,7 +617,7 @@ local UNIT_CONSTANTS = {
 	IsDeniable = false, IsCastingAbility = false, IsUsingAbility = false, IsInAbilityPhase = false, HasScepter = false,
 	HasInvisibility = false, HasSilence = false, HasBlink = false, HasMinistunOnAttack = false, IsMinion = false,
 	IsIdle = false, IsFacingLocation = true, IsLocationInRange = false, UsingItemBreaksInvisibility = false,
-	CanBeSeenByEnemy = true, GetVelocity = "vec", GetExtrapolatedLocation = "loc", GetExtrapolatedXYLocation = "loc",
+	CanBeSeenByEnemy = true, GetVelocity = "vec", GetExtrapolatedXYLocation = "loc",
 	GetMovementDirectionStabilityRaw = 1, FindAoELocation = "aoe", GetGroundHeight = 128,
 	GetAnimSequence = 0, IsDisabled = false, IsImmobile = false, GetNearbyTreesCount = 0, GetAttackCapability = 1,
 	GetHealthDeficit = 0, IsStrongIllusion = false, IsClone = false, IsTempestDouble = false, IsSummoned = false,

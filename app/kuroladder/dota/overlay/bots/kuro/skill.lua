@@ -148,6 +148,66 @@ function M.Skill(bot)
 	return math.max(0, math.min(1, s))
 end
 
+-- The bot's rating alone (0..1, no form or tilt): what its teammates know of it from the lobby.
+local function rated(bot)
+	local m = M.MMR(bot)
+	if m == nil then return nil end
+	return math.max(0, math.min(1, m / 6000))
+end
+-- How good this bot's team is: the mean rating of the five (SM1/SM2: a 6200 mid with four 935s is a 1990 team, and
+-- the team's calls are that team's calls, not an Immortal team's).
+function M.TeamSkill(bot)
+	local sum, n = 0, 0
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and not m:IsNull() then
+			local v = rated(m)
+			if v ~= nil then sum, n = sum + v, n + 1 end
+		end
+	end
+	if n == 0 then return nil end
+	return sum / n
+end
+-- The skill a team's call is made with: the caller's own, but no more than smurf_call_over above the team's mean.
+-- A smurf can call the shots; the four who carry them out are still who they are.
+function M.CallSkill(bot, s)
+	if knob("smurf", 1) ~= 1 then return s end
+	local okT, ts = pcall(M.TeamSkill, bot)
+	if not okT or ts == nil then return s end
+	return math.min(s, ts + knob("smurf_call_over", 0.15))
+end
+-- Smurf: how far a core is above the rest of its team (0 = no more than smurf_from above the others' mean,
+-- 1 = smurf_from + smurf_span or more). A player like that in a weak game farms the map and takes the space the
+-- game gives him, and joins his team only for what decides the game (SM1/SM2: a 6200 mid with four 935s ended
+-- with 184-194 last hits at 47-57 minutes, a real one has 400+). Supports are never smurfs here. Worked out once
+-- every 5 s per bot from the lineup's ratings (which every player knows from the lobby).
+function M.Smurf(bot)
+	if knob("smurf", 1) ~= 1 then return 0 end
+	local t = DotaTime()
+	if bot.kuroSmurfAt ~= nil and t - bot.kuroSmurfAt < 5 and t >= bot.kuroSmurfAt then return bot.kuroSmurf end
+	bot.kuroSmurfAt = t
+	bot.kuroSmurf = 0
+	local me = rated(bot)
+	if me == nil then return 0 end
+	local sum, n = 0, 0
+	for i = 1, 5 do
+		local m = GetTeamMember(i)
+		if m ~= nil and not m:IsNull() and m ~= bot then
+			local v = rated(m)
+			if v ~= nil then sum, n = sum + v, n + 1 end
+		end
+	end
+	if n == 0 then return 0 end
+	local edge = me - sum / n
+	local f = (edge - knob("smurf_from", 0.15)) / math.max(0.01, knob("smurf_span", 0.35))
+	if f <= 0 then return 0 end
+	local okP, pos = pcall(M.Position, bot)
+	pos = (okP and pos) or tonumber(bot.assignedRole) or 1
+	if pos > 3 then return 0 end
+	bot.kuroSmurf = math.min(1, f)
+	return bot.kuroSmurf
+end
+
 -- A misread: for a short while the bot judges the situation wrongly. "over" = it thinks things are better than
 -- they are (stays in a lost fight, pushes without the numbers, starts Roshan with enemies about); "under" = it
 -- hangs back from something that was there to take. Everyone has them, the best players too, only less often:
@@ -1171,7 +1231,26 @@ function M.PlanMember(bot, goal)
 		-- together 44% of 30-40 and 57% after 40, real 22-23%)
 		if p.goal == "siege" then lo, hi = knob("plan_join_siege_lo", 0.55), knob("plan_join_siege_hi", 0.8) end
 		local chance = lo + (hi - lo) * sk + ((per and per.team or 0.5) - 0.5) * knob("plan_join_team", 0.4)
-		m = { on = RandomFloat(0, 1) < math.max(knob("plan_join_min", 0.35), math.min(1, chance)), at = DotaTime() }
+		chance = math.max(knob("plan_join_min", 0.35), math.min(1, chance))
+		-- A smurf core answers what decides the game (a siege, Roshan, a defence of the base or one he is near) and
+		-- the calls on his doorstep; the rest of the time he farms and the team plays its own game.
+		local okF, f = pcall(M.Smurf, bot)
+		if okF and type(f) == "number" and f > 0 and (p.goal == "siege" or p.goal == "roshan") then
+			chance = chance + (1 - chance) * knob("smurf_big_join", 0.7) * f        -- the fights that decide it: he is there
+		elseif okF and type(f) == "number" and f > 0 then
+			local where = p.loc
+			if where == nil and p.lane ~= nil then where = GetLaneFrontLocation(bot:GetTeam(), p.lane, 0) end
+			local d = where ~= nil and GetUnitToLocationDistance(bot, where) or 1e9
+			local near = d < knob("smurf_join_near", 3000)
+			if p.goal == "defend" then
+				local anc = GetAncient(bot:GetTeam())
+				local base = where ~= nil and anc ~= nil and GetUnitToLocationDistance(anc, where) < knob("smurf_def_base", 4500)
+				if not (near or base) and d > knob("smurf_def_far", 5000) then chance = chance * (1 - knob("smurf_def_skip", 0.7) * f) end
+			elseif not near then
+				chance = chance * (1 - knob("smurf_skip", 0.85) * f)
+			end
+		end
+		m = { on = RandomFloat(0, 1) < chance, at = DotaTime() }
 		p.members[pid] = m
 	end
 	if m.on and DotaTime() - m.at >= 60 then
@@ -1280,6 +1359,7 @@ function M.Objective(bot)
 	if t < 60 * knob("obj_from", 10) then return nil end
 	local okS, s = pcall(M.Skill, bot)
 	s = (okS and type(s) == "number") and s or 0.5
+	s = M.CallSkill(bot, s)                -- the team's objective is the team's, whoever works it out
 	local kind, lane, loc, why
 	local dl, dloc = threatened(bot)
 	-- a defence is called once they have stayed at the building obj_def_wait s (heroes walking past a tower are not
@@ -1381,6 +1461,7 @@ function M.PlanThink(bot)
 	planLook[team] = t
 	local okS, s = pcall(M.Skill, bot)
 	s = (okS and type(s) == "number") and s or 0.5
+	s = M.CallSkill(bot, s)                -- a smurf caller: the plan still has to suit the four who carry it out
 	local p = M.PlanOf(bot)
 	local r = roshRec(bot)
 	-- a siege (the old group rule) holds while its conditions do
@@ -1615,6 +1696,13 @@ local function objective(kind, bot, d, s)
 	-- team's lane (M.TeamLane) instead.
 	-- with plans on, going together is the team plan's (M.PlanThink): a follower takes the plan's lane only, the
 	-- others push as before, each on its own lane, and only with the lead
+	-- a smurf core does not leave his farm for a push he is not near (his team's plans still have him for a siege)
+	if not aegis and knob("smurf", 1) == 1 then
+		local okF, fS = pcall(M.Smurf, bot)
+		if okF and type(fS) == "number" and fS > 0
+		and GetUnitToLocationDistance(bot, GetLaneFrontLocation(bot:GetTeam(), lane, 0)) > knob("smurf_join_near", 3000)
+		and ((minuteNow * 5113 + bot:GetPlayerID() * 3301 + 17) % 100) / 100 < knob("smurf_skip", 0.85) * fS then return d end
+	end
 	if knob("plans", 1) == 1 then
 		if tempo then return d end
 		if bot.laneToPush ~= nil and bot.laneToPush ~= lane then return d end
@@ -2062,6 +2150,12 @@ function M.Desire(kind, bot, d)
 			local lean = LEAN[base]
 			local okP, p = pcall(M.Persona, bot)
 			if lean and okP and type(p) == "table" then mult = mult * (1 + (p[lean[1]] - 0.5) * 2 * lean[2] * knob("lean", 1)) end
+			if base == "push" or base == "roam" then
+				-- a smurf core's own pushes and roams give way to his farm (the plans, the close-out and the objective
+				-- below still bring him for what matters)
+				local okF, fS = pcall(M.Smurf, bot)
+				if okF and type(fS) == "number" and fS > 0 then mult = mult * (1 - (base == "push" and knob("smurf_push_cut", 0.35) or knob("smurf_roam_cut", 0.5)) * fS) end
+			end
 			if base == "fight" or base == "roam" then
 				local okM, mis = pcall(M.Misread, bot, s)
 				if okM and mis == "over" then mult = mult * knob("over_fight", 1.35) end
@@ -2107,6 +2201,25 @@ function M.LaneEnd(bot)
 	local s = M.Skill(bot)
 	if s == nil or knob("lane_end_lo", nil) == nil then return nil end
 	return 60 * slope("lane_end", 14, 10, s)
+end
+
+-- Defending a lane (Open Hyper AI's mode_defend_tower_*): a smurf core far from the lane leaves an outer tower to his
+-- team (a tier-1 nearly always, a tier-2 often) and keeps farming; the high ground, the base and anything the base
+-- script calls urgent (0.9 and up) he answers like everyone else. Not a smurf: unchanged.
+function M.SmurfDefend(bot, lane, d)
+	if type(d) ~= "number" or d <= 0 or d >= 0.9 then return d end
+	local okF, f = pcall(M.Smurf, bot)
+	if not okF or type(f) ~= "number" or f <= 0 or not bot:IsAlive() then return d end
+	local ids = (laneTables()[lane]) or {}
+	local tier, at = nil, nil
+	for k = 1, 3 do
+		local tw = ids[k] ~= nil and GetTower(bot:GetTeam(), ids[k]) or nil
+		if standing(tw) then tier, at = k, tw break end
+	end
+	if tier == nil or tier >= 3 then return d end
+	if GetUnitToUnitDistance(bot, at) < knob("smurf_def_far", 5000) then return d end
+	local cut = tier == 1 and knob("smurf_def_t1", 0.8) or knob("smurf_def_t2", 0.5)
+	return d * (1 - cut * f)
 end
 
 -- Lapses: the share of the time a bot uses no spell or item at all, in short stretches.
