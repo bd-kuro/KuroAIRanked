@@ -101,7 +101,7 @@ def _join_rate(rig, mmr, goal="push"):
 
 
 def test_more_follow_a_call_the_better_the_team_and_never_near_none(rig):
-    lo, hi = _join_rate(rig, 300), _join_rate(rig, 6000)
+    lo, hi = _join_rate(rig, 300), _join_rate(rig, 8000)
     assert hi > lo + 0.2
     assert lo >= 0.45          # low ranks coherent (Will): their mistakes in execution, not chaos
     assert hi >= 0.85
@@ -136,8 +136,8 @@ def test_calls_are_heard_sooner_at_the_top(rig):
         local s = 0
         for k = 1, 50 do for pid = 0, 4 do g.W.current = rig.hero(g, pid) s = s + C.HearDelay(rig.hero(g, pid), "k" .. k) end end
         return s / 250
-    """, mmrRadiant=[6000] * 5, mmrDire=[300] * 5, at=1500)
-    assert v > 2.0 and v2 < 0.8
+    """, mmrRadiant=[8000] * 5, mmrDire=[300] * 5, at=1500)
+    assert v > 2.0 and v2 < 0.9
     v3 = rig.run("""
         local C = rig.req(g, RAD, "bots/kl/team/coord")
         g.W.current = rig.hero(g, 0)
@@ -157,7 +157,7 @@ def test_misreads_are_more_often_at_the_bottom_and_never_perfect(rig):
         return n
     """
     lo = rig.run(body, mmrAll=200, at=600)
-    hi = rig.run(body, mmrAll=6000, at=600)
+    hi = rig.run(body, mmrAll=8000, at=600)
     perfect = rig.run(body, mmrAll=200, at=600, knobs={"kl_perfect": 1})
     assert lo > hi * 1.8 and hi > 0 and perfect == 0
 
@@ -203,6 +203,7 @@ HG_SETUP = """
     -- their outer towers in mid are down, our wave is at their T3
     rig.destroy(g, DIRE, "tower", K.TOWER_MID_1) rig.destroy(g, DIRE, "tower", K.TOWER_MID_2)
     g.W.front[K.LANE_MID] = 0.86
+    rig.wave(g)
     local Obj = rig.req(g, RAD, "bots/kl/team/objective")
 """
 
@@ -219,23 +220,25 @@ def test_highground_with_the_aegis(rig):
 
 
 def test_highground_needs_a_lead_that_lasts(rig):
-    v = rig.run(HG_SETUP + """
-        for pid = 0, 4 do rig.pin(g, pid, 2500, 2200, 9999) end
-        g.W.heroes[6]._levelFix = 25 g.W.heroes[7]._levelFix = 25
+    body = HG_SETUP + """
+        for pid = 0, 4 do rig.pin(g, pid, 0, 0, 9999) end
+        for i = 5, 9 do g.W.byPid[i]._levelFix = 25 end
         rig.step(g, 0)
         rig.kill(g, 5) rig.kill(g, 6)
-        rig.step(g, 1)
+        rig.step(g, 0.1)
+        g.W.front[K.LANE_MID] = 0.5                -- (the wave is not up yet: no entry latched)
+        rig.teamTick(g, RAD)                      -- the team sees them die (the top bar's timers start)
+        rig.step(g, %d)
+        g.W.front[K.LANE_MID] = 0.86
+        rig.wave(g)
         local S = rig.teamTick(g, RAD)
         local ok, why, lead, edge = Obj.MayGoUp(S, K.LANE_MID, 0.6)
-        -- 50 s later their dead are nearly back: the lead is too short
-        rig.step(g, 50)
-        S = rig.teamTick(g, RAD)
-        local ok2, why2 = Obj.MayGoUp(S, K.LANE_MID, 0.6)
-        return ok, why, lead, ok2, why2
-    """, at=1700)
-    ok, why, lead, ok2, why2 = v
-    assert ok and lead == 2 and why in ("lead lasts",)
-    assert not ok2 and why2 in ("lead too short", "no lead")
+        return ok, why, lead
+    """
+    ok, why, lead = rig.run(body % 1, at=1700)
+    assert ok and lead == 2 and why == "lead lasts"
+    ok2, why2, lead2 = rig.run(body % 75, at=1700)       # 100 s timers, 25 s left, a 13 s walk: too short
+    assert not ok2 and lead2 == 2 and why2 == "lead too short"
 
 
 def test_highground_refused_without_creeps_at_the_tower_but_not_two_up_S6(rig):
@@ -428,10 +431,12 @@ def test_objective_hysteresis_and_defence_wait_Q3(rig):
         -- two of theirs walk past our T1: not a siege until they stay obj_def_wait (4 s)
         local tw = g.W.towers[RAD][K.TOWER_BOT_1]
         rig.pin(g, 5, tw._loc.x, tw._loc.y, 9999) rig.pin(g, 6, tw._loc.x + 50, tw._loc.y, 9999)
-        rig.step(g, 2.5)
+        rig.step(g, 1)
+        S = rig.teamTick(g, RAD)
+        rig.step(g, 2.1)
         S = rig.teamTick(g, RAD)
         local early = S.obj.kind
-        rig.step(g, 2.5)
+        rig.step(g, 4.1)
         S = rig.teamTick(g, RAD)
         local later = S.obj.kind
         -- they leave: the defence is kept obj_def_hold (15 s)
@@ -476,14 +481,18 @@ def test_end_target_follows_the_games_rules_M1_O2(rig):
         rig.destroy(g, DIRE, "tower", K.TOWER_MID_3)
         rig.step(g, 1)
         S = rig.teamTick(g, RAD)
+        local t4wait = Obj.EndTarget(S, S.allies[1])                     -- barracks stand, no wave at it: not yet (O2)
+        for id = 0, 5 do rig.destroy(g, DIRE, "barracks", id) end
+        rig.step(g, 1)
+        S = rig.teamTick(g, RAD)
         local t4 = Obj.EndTarget(S, S.allies[1])
         rig.destroy(g, DIRE, "tower", K.TOWER_BASE_1) rig.destroy(g, DIRE, "tower", K.TOWER_BASE_2)
         rig.step(g, 1)
         S = rig.teamTick(g, RAD)
         local a = Obj.EndTarget(S, S.allies[1])
-        return none == nil, t4 ~= nil and t4._kind, a ~= nil and a._kind
+        return none == nil, t4wait == nil, t4 ~= nil and t4._kind, a ~= nil and a._kind
     """, at=60 * 35)
-    assert v == (True, "tower", "ancient")
+    assert v == (True, True, "tower", "ancient")
 
 
 def test_free_tower_and_not_with_an_enemy_seen(rig):

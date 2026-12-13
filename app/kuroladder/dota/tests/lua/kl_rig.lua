@@ -148,6 +148,8 @@ function R.pin(game, pid, x, y, secs, hpFrac)
 	if hpFrac ~= nil then h._hpFrac, h._hpFracUntil = hpFrac, game.W.time + (secs or 9999) h._hp = math.max(1, math.floor(h._maxHp * hpFrac)) end
 	return h
 end
+-- a new creep wave now, at the lane fronts as they stand (W.front)
+function R.wave(game) game.W.waveAt = -1000 Mock.step(game.W, 0) end
 function R.kill(game, pid, byPid) Mock.kill(game.W, game.W.byPid[pid], byPid and game.W.byPid[byPid] or nil) end
 function R.aegis(game, pid) Mock.giveAegis(game.W, game.W.byPid[pid]) end
 function R.destroy(game, team, kind, id)
