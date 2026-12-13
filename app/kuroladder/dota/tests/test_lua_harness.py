@@ -1932,6 +1932,60 @@ def test_wards_go_ahead_of_the_objective(rt):
     clean(rt, "wards ahead")
 
 
+def test_late_game_closes_p2(rt):
+    """P2 (4600 on 2.1, 92 minutes): (a) the objective's lane flipped every few seconds as the team moved; (b) "no
+    creeps at it" flipped as waves came and died, which cut entries and sieges under way; (c) with all barracks down
+    a T4 needed our creeps at it, which megacreeps rarely managed. Now the objective keeps its lane while that lane's
+    outer tower stands; a wave seen at the target in the last 25 s counts and an entry under way is not cut by the
+    wave; a siege that loses its lane is held a few seconds; the T4 rule only holds while a barracks stands."""
+    S = lambda g: g.S(R)
+    # (a)
+    g = plan_game(rt, 4600, 20, knobs={"roshan": 0})
+    o = S(g).Objective(g.with_bot(0))
+    lane0 = o.lane
+    other = [l for l in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT) if l != lane0][0]
+    f = g.env(R).GetLaneFrontLocation(R, other, 0)
+    for pid in range(5):
+        g.event("place", pid=pid, x=f.x - 100 * pid, y=f.y - 300, seconds=999)
+    quiet(g, 0)
+    g.W.time = g.W.time + 3
+    assert S(g).Objective(g.with_bot(0)).lane == lane0
+    # (b) and the entry: Aegis, minute 50, a creep at their top T3 for a moment
+    kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0, "group": 0}
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4600), knobs=kn)
+    g.set_time(50 * 60)
+    for lane in (hz.LANE_TOP, hz.LANE_MID, hz.LANE_BOT):
+        g.event("front", lane=lane, amount=0.85)
+    g.event("aegis", pid=0)
+    quiet(g, 0)
+    t3 = g.W.towers[D][2]._loc
+    c = [u for u in g.W.creeps.values() if u._kind == "creep" and u._team == R][0]
+    c._loc, c._alive = g.env(R).Vector(t3.x - 300, t3.y - 300, 0), True
+    assert S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[0]
+    c._alive, c._gone = False, True
+    g.W.time = g.W.time + 10                                         # the wave died 10 s ago: still counts
+    assert S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[0]
+    g.W.time = g.W.time + 40                                         # 50 s: an entry under way is not cut by it
+    ok, why = S(g).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.7)[:2]
+    assert ok, why
+    # (c) every barracks down, both T4s up, no creep at them, three of theirs dead: the T4
+    g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4600),
+                knobs={"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0})
+    g.set_time(70 * 60)
+    for tid in (2, 5, 8):
+        g.event("tower", team=D, id=tid, gone=True)
+    for b in g.W.barracks[D].values():
+        b._alive = False
+    anc = g.W.ancient[D]._loc
+    g.event("place", pid=0, x=anc.x - 1500, y=anc.y - 1500, seconds=999)
+    for pid in (7, 8, 9):
+        g.event("dead_for", pid=pid, seconds=60)
+    quiet(g, 0)
+    u = S(g).EndTarget(g.with_bot(0))
+    assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
+    clean(rt, "late game P2")
+
+
 def test_plans_are_events_not_states(rt):
     """O2 (6000 on 1.8): the leading team was four together 44% of 30-40 and 57% after 40 (real 22-23%); the
     trailing team's push plans had a median of one hero and lasted 12 s. Now a siege lasts 75 s and the next waits
