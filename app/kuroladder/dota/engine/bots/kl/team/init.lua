@@ -189,7 +189,9 @@ function T.Assign(ctx, out)
 	local p = S.plan
 	local member = p ~= nil and Coord.Joins(bot, p) and (p.all or Coord.Heard(bot, "plan" .. p.id, p.made) or (p.members[ctx.pid] and p.members[ctx.pid].at == p.made))
 	-- 3. a Roshan call: healthy followers go, whatever they see from where they stand
-	if p ~= nil and p.goal == "roshan" and rr.latch == nil and S.close == nil and member and Rosh.Answers(a) then
+	-- (while he is being killed the ones far from the pit who follow the call still come: nobody healthy leaves)
+	local farFromLatch = rr.latch ~= nil and (rr.loc == nil or U.dist(ctx.me.loc, rr.loc) >= knob("rosh_pit", 1300) + 1500)
+	if p ~= nil and p.goal == "roshan" and (rr.latch == nil or farFromLatch) and S.close == nil and member and Rosh.Answers(a) then
 		local want = max(slope("roshan", 0.4, 0.84, s), knob("rosh_call_want", 0.78), knob("rosh_called_want", 0.86))
 		add({ kind = "custom", score = want, ttl = 1.5, loc = Rosh.Pit(S), act = roshanAct, why = "roshan: called", modeKind = "roam" }, 3)
 		gate(3, knob("rosh_call_other", 0.6), nil, 0.9)
@@ -272,8 +274,11 @@ function T.Assign(ctx, out)
 	-- the map
 	local mm = Map.Missing(ctx, S)
 	if mm ~= nil and S.close == nil and rr.latch == nil and not (p ~= nil and member and (p.goal == "siege" or p.goal == "roshan" or p.goal == "base")) then add(mm, 0) end
-	local wd = Map.Ward(ctx, S)
-	if wd ~= nil then add(wd, 0) end
+	if ctx.pos >= 4 and (tm.wardLook == nil or t - tm.wardLook >= 3 or t < tm.wardLook) then
+		tm.wardLook = t
+		tm.ward = Map.Ward(ctx, S)
+	end
+	if tm.ward ~= nil and t - tm.wardLook < 3 then add(tm.ward, 0) end
 	-- gates on pushes and chases (Weigh reads these)
 	tm.outnumbered = knob("hold_outnumbered", 1) == 1 and t > 60 * knob("hold_from", 15) and S.mine < S.theirs and not S.aegis
 	tm.hgHold = {}

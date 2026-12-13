@@ -89,7 +89,8 @@ function M.Join(ctx, S)
 	local s = Coord.Skill(bot)
 	-- turned round: the ones on their way or at its edge pull back with the caller
 	if c.back ~= nil then
-		if d < knob("call_back_range", 2200) and Coord.Heard(bot, "fb" .. c.id, c.back) and c.members[ctx.pid] ~= nil then
+		local mine = c.members[ctx.pid]
+		if d < knob("call_back_range", 2200) and Coord.Heard(bot, "fb" .. c.id, c.back) and mine ~= nil and mine.on then
 			return { kind = "retreat", score = knob("call_back_want", 0.8), src = "team", ttl = 1.5, why = "team: back from the fight" }
 		end
 		return nil
@@ -102,8 +103,13 @@ function M.Join(ctx, S)
 	local f = Coord.Smurf(bot)
 	if f > 0 and t < 60 * knob("smurf_fight_from", 16) and d > knob("smurf_join_near", 3000) then return nil end
 	if not Coord.Joins(bot, c) then return nil end
-	-- its own read of the fight there, itself counted in
-	local Fd = Fight().Read(ctx, c.loc, 1400)
+	-- its own read of the fight there, itself counted in (read again at most every half second)
+	local tm = ctx.mem.team or {}
+	local Fd = tm.joinRead
+	if Fd == nil or tm.joinId ~= c.id or t - (tm.joinAt or -9) >= knob("call_read_every", 0.5) or t < (tm.joinAt or 0) then
+		Fd = Fight().Read(ctx, c.loc, 1400)
+		tm.joinRead, tm.joinId, tm.joinAt = Fd, c.id, t
+	end
 	local need = knob("call_join_odds", 0.55) - (f > 0 and knob("smurf_fight_gain", 0.3) * f * 0.2 or 0)
 	if Fd.odds < need then return nil end
 	c.members[ctx.pid] = c.members[ctx.pid] or { on = true, at = t }
