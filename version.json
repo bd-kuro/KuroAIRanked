@@ -1,7 +1,7 @@
 {
- "version": "1.9.7",
- "notes": "Grandmaster now shows only on the race that earned it: if your best race is a Grandmaster, your other races show their own league instead of \"(GM) Diamond\".\nThe shared ladder has 3,000 players, and anyone still in placements plays right away until they are ranked, whatever their time zone. Everyone is busier at every hour.\nClans: start a clan with a name and tag, invite friends, and climb the clan ladder. Bots found, join and leave clans over the season too, so the list fills up on its own. A clan needs 3 rated members for a place on the clan ladder.\nAlso in 1.9: StarCraft II chat and bot friends with conversations written from real game knowledge, Attack timings in Learn, Grandmaster members, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
+ "version": "1.9.8",
+ "notes": "Grandmaster seats that are empty are filled as soon as someone reaches Masters, instead of waiting for the next day's draw.\nLadder standings refresh every minute.\nGrandmaster now shows only on the race that earned it: if your best race is a Grandmaster, your other races show their own league instead of \"(GM) Diamond\".\nThe shared ladder has 3,000 players, and anyone still in placements plays right away until they are ranked, whatever their time zone. Everyone is busier at every hour.\nClans: start a clan with a name and tag, invite friends, and climb the clan ladder. Bots found, join and leave clans over the season too, so the list fills up on its own. A clan needs 3 rated members for a place on the clan ladder.\nAlso in 1.9: StarCraft II chat and bot friends with conversations written from real game knowledge, Attack timings in Learn, Grandmaster members, orgs that scout the ladder, a bigger and busier ladder with a China server, and a left menu that scrolls and folds.",
  "file": "update/KuroLadder_update.zip",
- "size": 677068,
- "sha256": "33d3a2919b1d2f86e62932480ba484e4be7a88ef13a7fcad71af0ee184e7e194"
+ "size": 677401,
+ "sha256": "e8b7602115cc8ceab689bdccb06b1a7613cbf1c22ecc55c03227ad9c4a2c6af3"
 }
