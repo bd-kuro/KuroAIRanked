@@ -78,10 +78,14 @@ def game(s, bid, won, mins=11, map_key="PylonLE"):
     return s.dm_after_game(s.bots[bid], won)
 
 
-def test_smart_replies_on_by_default():
+def test_smart_replies_on_by_default(monkeypatch):
+    from kuroladder import server as _srv
     with tempfile.TemporaryDirectory() as tmp:
         s = Fake(os.path.join(tmp, "a.db"))
-        assert s.smart_on(), "a save that never touched the box: on"
+        monkeypatch.setattr(_srv, "dev_cfg", lambda: {"dota": True})
+        assert s.smart_on(), "the owner's copy, a save that never touched the box: on"
+        monkeypatch.setattr(_srv, "dev_cfg", lambda: {})
+        assert not s.smart_on(), "a friend's copy: off until ticked"
         s.set_smart(False)
         assert not s.smart_on()
         s.set_smart(True)

@@ -96,7 +96,15 @@ class Whispers:
     def smart_on(self):
         """On unless switched off: a save that never touched the box (None) is on."""
         v = self.kv(self.SMART_KEY)
-        return True if v is None else bool(v)
+        if v is None:
+            # (on by default only on the owner's copy, which has dev.json: Will asked for it on 13 Dec; a friend's copy
+            # keeps the old promise that nothing typed leaves the PC until they tick the box)
+            try:
+                from .server import dev_cfg
+                return bool(dev_cfg())
+            except Exception:
+                return False
+        return bool(v)
 
     def set_smart(self, on):
         self.set_kv(self.SMART_KEY, bool(on))
