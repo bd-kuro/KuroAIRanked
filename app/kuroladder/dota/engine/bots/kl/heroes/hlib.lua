@@ -92,8 +92,9 @@ end
 -- visible state of an enemy (what a player sees on the unit: stun, hex, root, channel, BKB)
 function L.Disabled(v)
 	if v == nil then return false end
-	if v.stunned then return true end
-	local u = v.unit or (not (type(v) == "table" and v.enemy) and v) or nil
+	if U.isRec(v) and v.stunned then return true end
+	local u
+	if U.isRec(v) then u = v.unit else u = v end
 	if u ~= nil and U.seen(u) then
 		local ok1, s = pcall(u.IsStunned, u)
 		local ok2, h = pcall(u.IsHexed, u)
@@ -178,12 +179,12 @@ function L.Blockers(a, b, w, units, skip)
 	local n, first, firstF = 0, nil, nil
 	for i = 1, #units do
 		local u = units[i]
-		if u ~= skip and (skip == nil or type(skip) ~= "table" or skip.unit ~= u) then
+		if u ~= skip and not (U.isRec(skip) and skip.unit == u) then
 			local p = locOf(u)
 			if p ~= nil then
 				local d, f = L.SegDist(a, b, p)
 				local hull = 24
-				if type(u) ~= "table" or not (u.enemy or u.ally) then hull = U.hull(u) end
+				if not U.isRec(u) then hull = U.hull(u) end
 				if f > 0.02 and f < 0.98 and d <= w + hull then
 					n = n + 1
 					if firstF == nil or f < firstF then first, firstF = u, f end
