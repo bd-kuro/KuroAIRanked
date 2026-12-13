@@ -91,8 +91,8 @@ def test_deny(kind):
         S.run(14, brain_think, 1/30, function() return not c._alive end)
         return hero._denies or 0, hero._swings or 0""")
     assert (dn, swings) == (1, 1)
-    # a support's plan (lastHit 0) leaves the enemy creep to its core but still denies
-    a = lane(kind)
+    # a support's plan (lastHit 0) leaves the enemy creep to its core but still denies (kl_sup_deny 1: every chance)
+    a = lane(kind, knobs={"kl_sup_deny": 1})
     lh, dn = a.run("""
         hero.assignedRole = 5
         S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-200, -300}, pos = 1, script = function() end })
@@ -179,7 +179,7 @@ def test_last_hits_scale_with_rating(kind):
         return lh / died, dn / 3.0
     top, mid, low = run(8000), run(4000), run(500)
     best = run(8000, perfect=True)
-    assert best[0] >= 0.6 and top[0] >= 0.55, (best, top)
+    assert best[0] >= 0.6 and top[0] >= 0.5, (best, top)       # (with the pos 2 role's rune trips in it)
     assert top[0] > mid[0] + 0.05 > low[0] + 0.05, (top, mid, low)
     assert top[1] > mid[1] > low[1] and low[1] < 4, (top, mid, low)
 

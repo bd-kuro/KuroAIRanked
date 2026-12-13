@@ -30,6 +30,17 @@ local function backswing(ctx)
 	return min(0.5, max(0.1, 0.3 * ctx.me.aps))
 end
 
+-- The game's own word on whether the bot is inside an attack animation before its attack point (activity 1503 /
+-- 1504 with the cycle under the attack point: what the old base reads). nil = the game does not say.
+function M.LiveSwing(ctx)
+	local bot = ctx.bot
+	local okA, act = pcall(bot.GetAnimActivity, bot)
+	local okC, cyc = pcall(bot.GetAnimCycle, bot)
+	if not okA or not okC or type(act) ~= "number" or type(cyc) ~= "number" then return nil end
+	if act ~= 1503 and act ~= 1504 then return false end
+	return cyc < bot:GetAttackPoint()
+end
+
 -- The swing in progress, if its animation has begun and its attack point has not passed. While this is true the
 -- bot must not be given any order: any order during the attack point cancels the hit.
 -- (Walking up to the target after the order is not a commitment: s.animAt is set once the bot stands in reach,
@@ -57,6 +68,11 @@ function M.Committed(ctx)
 	if s.fired then return false end
 	if not U.seen(s.target) then s.target = nil return false end
 	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then s.target = nil return false end
+	-- the animation itself says a swing is under way: committed whatever the bookkeeping thinks
+	if M.LiveSwing(ctx) == true then
+		if s.animAt == nil then s.animAt = t end
+		return true
+	end
 	if s.animAt == nil then
 		-- in reach with the attack (about) ready: from here the turn and the swing belong to the hit
 		local tl = s.target:GetLocation()
