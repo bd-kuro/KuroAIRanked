@@ -188,7 +188,7 @@ end
 
 function R.Propose(ctx, out)
 	local r = CC.mem(ctx)
-	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) end
+	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end
 	if R.InLane(ctx) then
 		if laneRules(ctx, out) then return end
 	end

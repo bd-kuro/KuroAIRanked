@@ -416,6 +416,28 @@ function M.SeeCamps(ctx)
 	end
 end
 
+-- Lane fronts this bot reached with no enemy creeps there: that wave is gone; the next one is ~30 s away.
+function M.SeeWaves(ctx)
+	local r = M.mem(ctx)
+	r.waveGone = r.waveGone or {}
+	local t = ctx.t or DotaTime()
+	for _, lane in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local f = M.Front(ctx, lane)
+		if f ~= nil and U.dist(f, ctx.me.loc) < U.knob("rc_wave_see", 700) then
+			local any = false
+			for _, c in ipairs(ctx.creeps.enemy or {}) do
+				if U.valid(c) and U.dist(c:GetLocation(), f) < 1100 then any = true break end
+			end
+			if not any then r.waveGone[lane] = t elseif r.waveGone[lane] ~= nil and t - r.waveGone[lane] > 3 then r.waveGone[lane] = nil end
+		end
+	end
+end
+function M.WaveThere(ctx, lane)
+	local r = M.mem(ctx)
+	local g = r.waveGone and r.waveGone[lane]
+	return g == nil or (ctx.t or DotaTime()) - g > U.knob("rc_wave_gone", 20)
+end
+
 -- A camp's state as this bot believes it: alive (bool), stacks (n).
 function M.CampState(ctx, c)
 	local r = M.mem(ctx)
@@ -450,7 +472,7 @@ function M.Route(ctx, opt)
 	local cands = {}
 	for _, lane in ipairs(opt.lanes or {}) do
 		local f = M.Front(ctx, lane)
-		if f ~= nil then
+		if f ~= nil and M.WaveThere(ctx, lane) then
 			if M.FrontAmount(ctx, lane) < (opt.maxWaveDepth or 0.62) then
 				local value = U.knob("rc_wave_gold", 175) * (1 + floor(max(0, t) / 450) * 0.02)
 				cands[#cands + 1] = { kind = "wave", loc = f, lane = lane, value = value, clear = 8 + 1200 / max(60, M.FarmKit(ctx).dps * (1 + M.FarmKit(ctx).aoe)) }

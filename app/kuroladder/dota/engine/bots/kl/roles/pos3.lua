@@ -244,7 +244,7 @@ function R.FarmRoute(ctx)
 end
 
 function R.Propose(ctx, out)
-	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) end
+	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end
 	CC.Spike(ctx)
 	local t = ctx.t
 	local inLane = R.InLane(ctx)
