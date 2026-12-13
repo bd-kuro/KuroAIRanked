@@ -143,14 +143,21 @@ local function skill()
 end
 U.skill = skill
 U.PING = { lh_seen = 16, lh_tried = 17, lh_miss = 18, deny_chances = 19, denies = 20, fights_joined = 21, fights_won = 22, intent = 23, engine_error = 24 }
-function U.note(bot, text, kind, value)
+-- An engine event as a map ping a replay keeps (knob trace_ping = 1). Kinds 16..24 use the columns of kuro/skill's
+-- kinds 1..9, half a row higher (tools/replay_trace.py ENGINE_KINDS), and go through the same one-ping-a-second queue.
+function U.code(bot, kind, value)
+	if U.knob("trace_ping", 0) ~= 1 or kind == nil then return end
+	local v = math.max(0, math.min(599, math.floor((tonumber(value) or 0) + 0.5)))
+	local q = bot.kuroPingQ
+	if q == nil then q = {} bot.kuroPingQ = q end
+	if #q >= 60 then table.remove(q, 1) end
+	q[#q + 1] = { -8200 + 50 * (kind - 15), -8200 + 25 * v + 12, false }
 	local S = skill()
-	if S and S.Note then
-		S.PING = S.PING or {}
-		pcall(S.Note, bot, text, kind, value)
-		return
-	end
+	if S and S.FlushPings then S.FlushPings(bot) end
+end
+function U.note(bot, text, kind, value)
 	if U.knob("trace", 0) == 1 then pcall(bot.ActionImmediate_Chat, bot, text, true) end
+	U.code(bot, kind, value)
 end
 
 -- Is x one of the engine's hero records (an enemy view record or an ally record) rather than a unit handle?

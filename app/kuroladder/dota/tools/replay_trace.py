@@ -27,8 +27,19 @@ LANES = {1: "top", 2: "mid", 3: "bot"}
 X0, Y0, DX, DY = -8200, -8200, 50, 25
 
 
+# The engine's own events (bots/kl/util.lua U.code): kinds 16..24 share the columns of kinds 1..9 and sit half a row
+# higher (y = -8200 + 25 x value + 12), so they stay off the map and the older kinds decode as before.
+ENGINE_KINDS = {16: "kl_lh_seen", 17: "kl_lh_tried", 18: "kl_lh_miss", 19: "kl_deny_chances", 20: "kl_denies", 21: "kl_fights_joined",
+                22: "kl_fights_won", 23: "kl_intent", 24: "kl_engine_error"}
+ENGINE_DY = 12
+
+
 def decode(x, y):
     """(kind name, value) for a trace ping, or None for an ordinary ping."""
+    col = int(round((x - X0) / float(DX)))
+    row = int(round((y - Y0 - ENGINE_DY) / float(DY)))
+    if 1 <= col <= 9 and 0 <= row <= 599 and abs((x - X0) - col * DX) <= 2 and abs((y - Y0 - ENGINE_DY) - row * DY) <= 2:
+        return ENGINE_KINDS[col + 15], row
     if x > X0 + DX * 15 + DX / 2 or x < X0 + DX / 2:
         return None
     kind = int(round((x - X0) / float(DX)))
