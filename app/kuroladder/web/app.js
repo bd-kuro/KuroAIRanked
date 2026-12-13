@@ -1345,7 +1345,7 @@ async function pageChat(G, arg) {
   if (arg) G.channel = decodeURIComponent(arg);
   if (G.channel === "party" && !G.party) G.channel = "general";
   const v = await api(G.api + "?channel=" + encodeURIComponent(G.channel));
-  const line = (m) => `<div class="cl ${m.sender === 0 ? "mine" : ""}"><span class="ct">${new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> ${m.sender === 0 ? `<b class="cn me">${esc(m.name)}</b>` : `<a class="cn" href="#/${G.prof}${m.sender}">${esc(m.name)}</a>`}: ${esc(m.text)}</div>`;
+  const line = (m) => `<div class="cl ${m.sender === 0 ? "mine" : ""}"><span class="ct">${new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> ${m.sender === 0 ? `<b class="cn me">${esc(m.name)}</b>` : `<a class="cn" href="#/${G.prof}${m.sender}">${esc(m.name)}</a>${m.tag ? ` <span class="small muted">(${esc(m.tag)})</span>` : ""}`}: ${esc(m.text)}</div>`;
   const th = v.threads.find((t) => t.channel === G.channel);
   const friend = G.channel.startsWith("w:") ? v.friends.find((f) => "w:" + f.id === G.channel) : null;
   const title = G.channel === "general" ? `General <span class="small muted">${v.online} online</span>` : G.channel === "party" ? `Party <span class="small muted">${v.party.length ? v.party.map((p) => esc(p.name)).join(", ") : "nobody yet"}</span>`

@@ -113,6 +113,16 @@ class Sc2Social(SocialBase):
         return dict(race=race, opp_race=opp, matchup="%sv%s" % (race[0], opp[0]), league=self.label(b) if b else "", map=self.rng.choice(maps or ["this map"]),
                     region=b.get("region") or "NA", medal=self.label(b) if b else "", games=b.get("s_wins", 0) + b.get("s_losses", 0), role=race, pos=1, hero=race, other="EU")
 
+    # who plays a part of a downloaded conversation, and the tag next to a name in general chat
+    def _convo_traits(self, b):
+        return (b.get("race"), self.label(b).replace("(GM) ", "").split(" ")[0].lower())
+
+    def _convo_want(self, spec):
+        return (spec.get("race"), str(spec.get("league") or "").split(" ")[0].lower())
+
+    def chat_tag(self, b):
+        return "%s, %s" % (RACE.get(b.get("race"), "Random"), self.label(b))
+
     def mins_left(self, bid):
         g = self.L.sim.in_game(bid)
         return max(1, int(12 - (time.time() - (g.get("start") or time.time())) / 60)) if g else 0

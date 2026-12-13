@@ -97,6 +97,18 @@ class Social(SocialBase):
                     medal=medal_label(b.get("mmr", 0)) if b and self.is_ranked(b) else "uncalibrated",
                     other=self.rng.choice([r for r in ("NA", "EU", "CN", "KR") if r != b.get("region")]))
 
+    # who plays a part of a downloaded conversation (a role and a medal), and the tag next to a name in general chat
+    def _convo_traits(self, b):
+        from .ladder import medal_label
+        return (b.get("role"), medal_label(b.get("mmr", 0)).split(" ")[0].lower() if self.is_ranked(b) else "")
+
+    def _convo_want(self, spec):
+        return (spec.get("role"), str(spec.get("medal") or "").split(" ")[0].lower())
+
+    def chat_tag(self, b):
+        from .ladder import medal_label
+        return "%s, pos %s" % (medal_label(b.get("mmr", 0)) if self.is_ranked(b) else "Uncalibrated", b.get("role") or "?")
+
     def mins_left(self, bid):
         for g in self.L.sim.live:
             if bid in g["r"] or bid in g["d"]:
