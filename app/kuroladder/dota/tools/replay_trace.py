@@ -60,6 +60,9 @@ def explain(kind, value):
         return "group up %s" % LANES.get(value, "?")
     if kind in ("lh10", "lh20", "lh30"):
         return "last hits at %s:00: %d" % (kind[2:], value)
+    if kind == "plan" and value >= 110:
+        goal = {11: "tower", 12: "highground", 13: "roshan", 14: "defend", 15: "farm"}.get(value // 10, "?")
+        return "team objective: %s%s" % (goal, (" " + LANES.get(value % 10, "?")) if value % 10 else "")
     if kind == "plan":
         goal = {1: "roshan", 2: "push", 3: "tempo", 4: "siege", 5: "gank", 6: "smoke", 7: "defend"}.get(value // 10, "?")
         return "team plan: %s%s" % (goal, (" " + LANES.get(value % 10, "?")) if value % 10 else "")

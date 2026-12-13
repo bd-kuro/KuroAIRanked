@@ -1818,6 +1818,53 @@ def test_team_plans(rt):
     clean(rt, "plans")
 
 
+def test_the_team_always_has_an_objective(rt):
+    """Will, after a pro game: every action serves the next objective. The team's objective: defend when two of
+    theirs are at our building; high ground with the Aegis; Roshan from the rank's minute when not behind; a farm
+    phase when behind on the board; otherwise the next tower (M.PickLane). Kept at least 45 s unless a defence or the
+    Aegis comes up. Push plans go to its lane."""
+    O = lambda g, pid=0: g.S(R).Objective(g.with_bot(pid))
+    kn = {"roshan_start_lo": 31, "roshan_start_hi": 26}
+    g = plan_game(rt, 4800, 20, knobs=kn)
+    o = O(g)
+    assert o.kind == "tower" and o.lane is not None
+    assert any("KLO tower" in c for c in rt.diag()["chat"])
+    # Roshan's minute at 4800 is 27: a tower objective made at 26:50 is kept 45 s, then Roshan
+    g = plan_game(rt, 4800, 26, knobs=kn)
+    g.W.time = 26 * 60 + 50
+    assert O(g).kind == "tower"
+    g.W.time = 27 * 60 + 20
+    assert O(g).kind == "tower"
+    g.W.time = 27 * 60 + 40
+    assert O(g).kind == "roshan"
+    # the Aegis: high ground at once
+    g.event("aegis", pid=1)
+    g.W.time = g.W.time + 3
+    assert O(g).kind == "highground"
+    # behind on the board: a farm phase
+    h = plan_game(rt, 4800, 22, knobs=kn)
+    h.event("kills", pid=6, n=12)
+    quiet(h, 0)
+    assert O(h).kind == "farm"
+    # two of theirs at our mid tier-1: defend, at once
+    h = plan_game(rt, 4800, 20, knobs=kn)
+    O(h)
+    tw = h.W.towers[R][3]._loc
+    for i, pid in enumerate((5, 6)):
+        h.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
+    quiet(h, 0)
+    h.W.time = h.W.time + 3
+    o = O(h)
+    assert o.kind == "defend" and o.lane == hz.LANE_MID
+    # a push plan after a pick goes to the objective's lane
+    g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
+    for pid in range(5):
+        g.desire(pid, "push_mid", 0.3)
+    pl = g.S(R).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "push" and pl.lane == O(g).lane
+    clean(rt, "objective")
+
+
 def test_plans_are_events_not_states(rt):
     """O2 (6000 on 1.8): the leading team was four together 44% of 30-40 and 57% after 40 (real 22-23%); the
     trailing team's push plans had a median of one hero and lasted 12 s. Now a siege lasts 75 s and the next waits
@@ -3065,7 +3112,7 @@ def test_trace_pings_round_trip(jit):
     nothing with the knob off; the ping table in skill.lua matches the reader's."""
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
     import replay_trace as RT
-    g = rosh_game(jit, knobs={"trace_ping": 1})
+    g = rosh_game(jit, knobs={"trace_ping": 1, "objective": 0})    # (the objective's own ping has its test)
     jit.reset()
     g.desire(0, "roshan", 0.1)
     pings = jit.diag()["pings"]

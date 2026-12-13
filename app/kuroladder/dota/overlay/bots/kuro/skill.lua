@@ -1136,11 +1136,11 @@ local function pushWanted(bot, s)
 	-- and lasted 12 s)
 	local least = knob("obj_team_numbers", 1)
 	if M.Behind(bot) then least = math.max(least, knob("obj_team_behind", 2)) end
-	if lead >= need and knob("obj_team", 1) == 1 and numbers >= least then return M.TeamLane(bot), "push" end
+	if lead >= need and knob("obj_team", 1) == 1 and numbers >= least then return M.ObjLane(bot), "push" end
 	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
 	and aliveCount(bot:GetTeam()) >= 4 then
 		local m = math.floor(t)
-		if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.TeamLane(bot)) ~= nil then return M.TeamLane(bot), "tempo" end
+		if ((m * 2909 + bot:GetTeam() * 61 + 5) % 100) / 100 < slope("tempo", 0, 0.3, s) and outerTower(M.ObjLane(bot)) ~= nil then return M.ObjLane(bot), "tempo" end
 	end
 	return nil
 end
@@ -1175,6 +1175,66 @@ local function threatened(bot)
 	if best == nil or bestN < knob("def_min", 2) or aliveCount(team) < bestN then return nil end
 	return bestLane, best:GetLocation(), bestN
 end
+
+
+-- The team's objective (knob objective 1): what every action is weighed against. One per team, set every 2 s,
+-- kept at least obj_hold seconds unless a defence, the Aegis or Roshan's death changes it:
+--   defend <lane>      two or more of theirs at one of our buildings
+--   highground <lane>  the Aegis, or a barracks lane open while not behind
+--   roshan             from the rank's Roshan minute, not behind on heroes, Roshan up, no Aegis
+--   farm               behind on the board with no numbers lead: farm our half, defend, wait for a pick
+--   tower <lane>       otherwise: the next building (M.PickLane)
+local objs = {}
+local OBJ_CODE = { tower = 11, highground = 12, roshan = 13, defend = 14, farm = 15 }
+function M.Objective(bot)
+	if knob("objective", 1) ~= 1 then return nil end
+	local team, t = bot:GetTeam(), DotaTime()
+	local o = objs[team]
+	if o ~= nil and t - o.at < 2 and t >= o.at then return o end
+	if t < 60 * knob("obj_from", 10) then return nil end
+	local okS, s = pcall(M.Skill, bot)
+	s = (okS and type(s) == "number") and s or 0.5
+	local kind, lane, loc, why
+	local dl, dloc = threatened(bot)
+	local aegis = M.TeamHasAegis(bot)
+	local mine, theirs = aliveCount(team), aliveCount(GetOpposingTeam())
+	local behind = M.Behind(bot)
+	if dl ~= nil and knob("defend", 1) == 1 then
+		kind, lane, loc, why = "defend", dl, dloc, "they are at our building"
+	elseif aegis or (anyRaxOpen() and not behind and mine >= theirs) then
+		local okP, pl = pcall(M.PickLane, bot, s)
+		lane = (okP and pl) or M.TeamLane(bot)
+		kind, loc, why = "highground", GetLaneFrontLocation(team, lane, 0), aegis and "the Aegis" or "a barracks is down"
+	elseif not roshanDead() and t >= 60 * math.max(knob("roshan_from", 18), slope("roshan_start", 31, 26, s)) and mine >= theirs and not behind
+	and knob("roshan", 1) == 1 and not (roshRec(bot).never) then
+		kind, loc, why = "roshan", pitLoc(roshRec(bot)), "Roshan is up"
+	elseif behind and mine - theirs < 1 then
+		kind, why = "farm", "behind: farm and wait for a pick"
+	else
+		local okP, pl = pcall(M.PickLane, bot, s)
+		lane = (okP and pl) or M.TeamLane(bot)
+		local tw = lane and outerTower(lane) or nil
+		kind, loc, why = "tower", tw and tw:GetLocation() or (lane and GetLaneFrontLocation(team, lane, 0)), tw and "next tower" or "next building"
+	end
+	-- hysteresis: the old one is kept for a while, unless something that cannot wait came up
+	if o ~= nil and o.kind ~= kind and t - o.since < knob("obj_hold", 45) and kind ~= "defend" and not (kind == "highground" and aegis)
+	and not (o.kind == "roshan" and roshanDead()) and not (o.kind == "defend") then
+		o.at = t
+		return o
+	end
+	local changed = o == nil or o.kind ~= kind or o.lane ~= lane
+	o = { kind = kind, lane = lane, loc = loc, why = why, at = t, since = (changed or o == nil) and t or o.since }
+	objs[team] = o
+	if changed then note(bot, "KLO " .. kind .. (lane and (" " .. (LANE_NAME[lane] or "?")) or "") .. ": " .. why, M.PING.plan, OBJ_CODE[kind] * 10 + (lane or 0)) end
+	return o
+end
+-- The objective's lane for a team push, or the old team lane.
+local function objLane(bot)
+	local okO, o = pcall(M.Objective, bot)
+	if okO and o ~= nil and o.lane ~= nil and (o.kind == "tower" or o.kind == "highground") then return o.lane end
+	return M.TeamLane(bot)
+end
+M.ObjLane = objLane
 
 -- The caller looks once a second: drops a plan that has gone (with a delay that is longer for weaker callers), and
 -- makes the next one. Roshan calls are made in roshan() (by the caller only, with plans on).
@@ -1280,6 +1340,10 @@ local function roshan(bot, d, s)
 		return d
 	end
 	if r.restAt ~= nil and t < r.restAt then return wait("resting after the last try") end
+	do
+		local okO, o = pcall(M.Objective, bot)
+		if okO and o ~= nil and o.kind == "defend" then return wait("defending") end
+	end
 	-- with plans on, any healthy bot that follows the team's current plan (or any bot, with none on) may call it;
 	-- the planner still holds one plan. Not in the middle of a pick-off or a defence.
 	if knob("plans", 1) == 1 then
