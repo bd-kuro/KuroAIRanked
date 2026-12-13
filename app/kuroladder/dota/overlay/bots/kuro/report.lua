@@ -67,7 +67,17 @@ local function onChat(c)
 		-- anything else the person on this team types may be an order to the bots (kuro/skill.lua M.HumanChat)
 		if safe(GetTeamForPlayer, pid) == GetTeam() then
 			local okS, S = pcall(require, GetScriptDirectory() .. "/kuro/skill")
-			if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) end
+			local heard = false
+			if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) heard = true end
+			-- the engine's team brain (kl/team/orders.lua) parses it itself when kuro/skill.lua is not there, or when
+			-- the lineup says so (knob kl_orders_own); otherwise it reads kuro/skill's order
+			local own = false
+			local okC, C = pcall(require, "game/Customize/general")
+			if okC and type(C) == "table" and type(C.KuroKnobs) == "table" and tonumber(C.KuroKnobs.kl_orders_own) == 1 then own = true end
+			if not heard or own then
+				local okK, O = pcall(require, GetScriptDirectory() .. "/kl/team/orders")
+				if okK and type(O) == "table" and type(O.HumanChat) == "function" then pcall(O.HumanChat, text) end
+			end
 		end
 		return
 	end

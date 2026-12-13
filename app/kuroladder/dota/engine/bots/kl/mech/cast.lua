@@ -394,6 +394,8 @@ function M.Issue(ctx, order)
 	else
 		bot:Action_UseAbility(ab)
 	end
+	local swing = ctx.mem.sw
+	if swing ~= nil and swing.target ~= nil and not swing.fired then swing.target, swing.animAt = nil, nil end     -- the cast replaced an attack order not yet begun
 	local cp = M.CastPoint(ctx, name)
 	local hold = order.hold
 	local channel = false

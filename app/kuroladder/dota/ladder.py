@@ -16,7 +16,7 @@ import time
 
 from ..core import SOFT_PULL, data_dir, hard_act, season_name
 from ..roster import make_name
-from . import SCRIPT_VERSION, setup, sim as dsim, tune, watch
+from . import SCRIPT_VERSION, draft, setup, sim as dsim, tune, watch
 from ..social import DB as _DB
 from .social import Social
 from .cup import Cups
@@ -463,20 +463,25 @@ class DotaLadder:
                 b = seats.get(role) if side is team else eseats.get(role)
                 b = b or self._bots_near(mmr + rng.gauss(0, 120), role, 1, used, rng)[0]
                 used.add(b["id"])
-                pool = [h for h in b["pool"] if h not in heroes] or \
-                       [h for h, d in HEROES.items() if d["pos"][role - 1] >= 30 and not d["weak"] and h not in heroes and h not in setup.BLOCKED_HEROES]
-                # a small pool with a main: the first hero of a bot's pool is its signature pick about half the time,
-                # the second a quarter, and so on (only among the ones still free)
-                own = [h for h in b["pool"] if h in pool]
-                hero = rng.choices(own, weights=[POOL_WEIGHTS[min(b["pool"].index(h), len(POOL_WEIGHTS) - 1)] for h in own])[0] if own else rng.choice(pool)
-                heroes.add(hero)
-                side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=hero,
-                                 habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party))
+                side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=None,
+                                 habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party,
+                                 _pool=list(b["pool"])))
             for role in sorted(ROLES):
                 if role != p.get("role", 2):
                     pick(role, team)
             for role in sorted(ROLES):
                 pick(role, enemy)
+            # the draft (draft.py): each bot picks from its own pool (its signature about half the time), and the better
+            # it is the more it picks for its team's line-up and against theirs; supports first, cores last
+            picks = draft.draft([dict(role=x["role"], mmr=x["skill"], pool=x["_pool"]) for x in team],
+                                [dict(role=x["role"], mmr=x["skill"], pool=x["_pool"]) for x in enemy],
+                                rng, taken=heroes, blocked=setup.BLOCKED_HEROES)
+            for side, key in ((team, "ours"), (enemy, "theirs")):
+                for x in side:
+                    pool = x.pop("_pool")
+                    x["hero"] = picks.get((key, x["role"])) or next((h for h in pool if h not in heroes), None) or \
+                        rng.choice([h for h, d in HEROES.items() if d["pos"][x["role"] - 1] >= 30 and not d["weak"] and h not in heroes and h not in setup.BLOCKED_HEROES])
+                    heroes.add(x["hero"])
             avg_enemy = sum(b["mmr"] for b in enemy) / 5
             enemy_skill = sum(b["skill"] for b in enemy) / 5
             self.current = dict(phase="found", lineup_id="KL-" + secrets.token_hex(4), ts=time.time(), team=team, enemy=enemy,

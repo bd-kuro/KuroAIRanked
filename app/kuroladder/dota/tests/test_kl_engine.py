@@ -601,37 +601,52 @@ def test_modes_mirror_the_engine(kind):
     a = fight(kind, allies=[[-100, 100]], foes=[[350, 0]])
     a.run(MODES)
     assert a.run("S.run(2, mode_think) return active_mode") == "attack"
-    a = fight(kind, time=1500)
+    # (one hero a side: the team brain would call a push "after a pick"; its plans are off for this part)
+    a = fight(kind, time=1500, knobs={"plans": 0, "closing": 0, "free_towers": 0, "split": 0})
     a.run(MODES)
-    mode, thinks = a.run("base_desire.push_mid = 0.8 S.run(2, mode_think) return active_mode, base_thinks.push_mid or 0")
-    assert mode == "push_mid" and thinks > 30
+    # (a push, a defence and Roshan are the team brain's: kl/team/init.lua T.Owns; the roam mode is still the base's)
+    mode, thinks = a.run("base_desire.roam = 0.8 S.run(2, mode_think) return active_mode, base_thinks.roam or 0")
+    assert mode == "roam" and thinks > 30
+    mode = a.run("base_desire.roam = 0.1 base_desire.push_mid = 0.85 S.run(2, mode_think) return active_mode")
+    assert mode != "push_mid"
     mode = a.run("base_desire.push_mid = 0.1 base_desire.farm = 0.7 S.run(2, mode_think) return active_mode")
     assert mode == "farm"
 
 
 def test_an_engine_error_falls_back_to_the_old_base(kind):
-    """A broken engine never leaves a bot standing: the frame goes to the old base's desires and Think, the error is
-    traced, and after five errors the bot is on the old base for good."""
+    """A broken engine never leaves a bot standing: the frame goes to the old base's desires and Think and the error
+    is traced with the engine file and line it came from. Five errors inside a minute rest the engine for that bot
+    for a minute (old base meanwhile); then it runs again. (E1: one early bug must not cost the whole game.)"""
     a = lane(kind, knobs={"trace": 1})
     a.run(MODES)
     out = a.run("""
         S.run(0.5, mode_think)
         local real = Brain.Decide
         local boom = 0
-        Brain.Decide = function(bot) boom = boom + 1 error("planted") end
+        Brain.Decide = function(bot) boom = boom + 1 local none = nil return none.x end
         S.run(0.1, mode_think)
-        local res = { mode = active_mode, desire = active_desire, base = (base_thinks.laning or 0) > 0, still = hero.klActive }
+        local res = { mode = active_mode, desire = active_desire, base = (base_thinks.laning or 0) > 0, active = hero.klActive }
         S.run(1, mode_think)
-        res.off = hero.klActive == false
+        res.resting = S.as(hero, E.Resting, hero)
         res.booms = boom
         local n = 0
         for _, c in ipairs(S.W.chat) do if c[2]:find("KLE decide") then n = n + 1 end end
         res.traced = n
         Brain.Decide = real
         S.run(0.5, mode_think)
-        res.stays_off = hero.klActive == false and active_desire == 0.4
+        res.rests = active_desire == 0.4
+        S.run(61, mode_think)
+        res.back = active_desire == 0.95 and hero.klActive == true
         return res""")
-    assert dict(out) == dict(mode="laning", desire=0.4, base=True, still=True, off=True, booms=5, traced=4, stays_off=True)
+    assert dict(out) == dict(mode="laning", desire=0.4, base=True, active=True, resting=True, booms=5, traced=5, rests=True, back=True)
+
+
+def test_a_missing_place_is_far_not_an_error(kind):
+    """E1's bug: a nil place reached a distance helper and raised. Now it reads as very far, and the call site is
+    written down once for the trace (KLN)."""
+    a = lane(kind)
+    d, n, site = a.run("local function f() local d = U.dist(nil, Vector(1, 2, 0)) + U.dist(Vector(0, 0, 0), nil) return d end local d = f() local k = next(U.nilSites) return d, U.nilCount, k")
+    assert d >= 1e9 and n == 2 and site is not None
 
 
 def test_five_against_five_runs_clean(kind):
@@ -756,7 +771,7 @@ def test_trace_lines_and_pings_for_the_grader(kind):
 def test_installed_wrappers_fall_back_under_the_old_mock():
     """The installed files (build_pinned) with a Sniper, who runs the engine by default, under the old constant mock,
     which has none of the engine's API: the engine fails five times, each time the frame goes to the old base, and
-    the bot then plays on the old base. No error reaches Dota, and the other nine bots never ran the engine."""
+    the engine then rests for that bot (old base). No error reaches Dota, and the other nine bots never ran the engine."""
     import harness as hz
     rt = hz.Runtime("luajit21")
     sk = hz.default_skill()
@@ -768,13 +783,107 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
     sniper = [g.bot(p) for p in range(10) if g.bot(p)._name == "npc_dota_hero_sniper"]
     assert len(sniper) == 1
     b = sniper[0]
-    assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
-    # bots whose hero has no engine module never ran it; heroes with one (heroes1 adds Lion, Witch Doctor, Axe,
-    # Crystal Maiden, Phantom Assassin ... of the harness lineup) fell back the same way, or had not started yet
+    assert b.klActive is True, (b.klActiveError, b.klNoModule)
+    assert b.klErrors == 5 and "decide" in b.klLastError       # resting: five errors, then no more for a minute
+    # bots whose hero has no engine module never ran it
     for p in range(10):
         u = g.bot(p)
         name = u._name
-        assert u.klActive is False, name
         if name[len("npc_dota_hero_"):] + ".lua" not in mods:
-            assert u.klErrors is None, name
+            assert u.klActive is False and u.klErrors is None, name
     assert not rt.diag()["errors"]
+
+
+# ------------------------------------------------------------------------------------------------ executors and hooks added for roles, team, heroes
+def test_rune_executor_picks_the_rune_up(kind):
+    a = fight(kind, time=370)
+    got, at = a.run("""
+        S.W.runes = { [RUNE_POWERUP_1] = { loc = Vector(900, 300, 0), status = RUNE_STATUS_MISSING } }
+        local Acts = require("bots/kl/acts")
+        local intent = { kind = "rune", loc = Vector(900, 300, 0), data = { rune = RUNE_POWERUP_1, at = 372 } }
+        local think = function(bot) local ctx = Brain.Context(bot) ctx.sit = "travel" Acts.rune(ctx, intent) end
+        S.run(4, think)
+        local waiting = hero._runes or 0
+        S.W.runes[RUNE_POWERUP_1].status = RUNE_STATUS_AVAILABLE
+        S.run(1, think)
+        return hero._runes or 0, waiting""")
+    assert (got, at) == (1, 0)
+
+
+def test_line_skillshots_are_sidestepped_by_rating(kind):
+    """A hook-like line projectile coming straight at the bot from 900 away at 1200 speed: a top bot steps out of
+    its path; a 600-MMR bot does not (below kl_dodge_from lines are not dodged at all)."""
+    def off(mmr, perfect):
+        a = fight(kind, mmr=mmr, perfect=perfect, foes=[[900, 0]])
+        return a.run("""
+            local Acts = require("bots/kl/acts")
+            local pr = { location = Vector(900, 0, 0), velocity = Vector(-1200, 0, 0), radius = 100, caster = foes[1], handle = 7 }
+            S.W.linear = { pr }
+            local think = function(bot)
+                local ctx = Brain.Context(bot) ctx.sit = "idle"
+                Acts.Dodge(ctx)
+            end
+            local t0 = S.W.time
+            while S.W.time < t0 + 0.7 do
+                S.frame(1 / 30, think)
+                pr.location = Vector(pr.location.x - 40, 0, 0)
+            end
+            return math.abs(hero._loc.y)""")
+    assert off(8000, False) > 100
+    assert off(600, False) < 20
+
+
+def test_a_support_takes_only_the_creep_its_core_cannot_reach(kind):
+    """plan.lastHit = 0 with plan.protect: the support leaves a creep beside its (melee) core alone and takes the one
+    600 away from him that would otherwise be lost."""
+    a = lane(kind)
+    near, far = a.run("""
+        hero.assignedRole = 5
+        S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-60, 250}, pos = 1, script = function() end })
+        local c1 = S.creep({ team = TEAM_DIRE, loc = {0, 300}, hp = 30, still = true })       -- at the core's feet
+        local c2 = S.creep({ team = TEAM_DIRE, loc = {0, -400}, hp = 30, still = true })      -- out of his reach
+        S.run(3, brain_think)
+        return c1._alive, c2._alive""")
+    assert (near, far) == (True, False)
+
+
+def test_win_if_join(kind):
+    """An ally 2000 away counts for little in the read; WinIfJoin says what the fight is worth with him there."""
+    a = fight(kind, allies=[[-2000, 0]], foes=[[400, 0], [450, 100]])
+    now, joined = a.run("local F = read() return F.oddsTrue, S.as(hero, Fight.WinIfJoin, hero.klMem.ctx, F, hero.klMem.ctx.W.allies[1])")
+    assert joined > now + 0.15
+
+
+def test_buyback_goes_through_the_team_brain(kind):
+    """While an engine bot is dead the installed BuybackUsageThink asks kl/entry.Buyback, which asks the team brain
+    and buys back only on its yes; either way the old base's own buyback rule does not run for an engine bot."""
+    a = fight(kind)
+    out = a.run("""
+        local Team = require("bots/kl/team/init")
+        local real = Team.Buyback
+        S.run(0.2, brain_think)
+        S.damage(hero, 99999, DAMAGE_TYPE_PURE, nil)
+        Team.Buyback = function() return false end
+        local r1 = S.as(hero, E.Buyback, hero)
+        local alive1 = hero._alive
+        Team.Buyback = function() return true end
+        local r2 = S.as(hero, E.Buyback, hero)
+        Team.Buyback = real
+        return { r1, alive1, r2, hero._alive, hero._buybacks or 0 }""")
+    assert list(out.values()) == [True, False, True, True, 1]
+
+
+def test_bench_table_reaches_the_engine(kind):
+    """kl/data/bench.lua is generated from bench/benchmarks.json and is the committed file; Rating.Bench interpolates
+    the real medians between band floors; measured rating rows (bench.rating) replace the estimate lines."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    import gen_bench_lua
+    assert open(gen_bench_lua.OUT, encoding="utf-8").read() == gen_bench_lua.build()
+    a = kh.Arena(kind)
+    herald, imm, t1, mid = a.run("return (Rating.Bench('lh10', 1, 0)), (Rating.Bench('lh10', 1, 5620)), (Rating.Bench('lh10', 1, 8000)), (Rating.Bench('lh10', 1, 6310))")
+    assert herald < imm < t1 and imm < mid < t1 and t1 >= 60
+    assert a.run("return Rating.Bench('no_such_metric', 1, 3000)") is None
+    lo, at, hi = a.run("""
+        Rating.FromBench({ rating = { react = { { 0, 0.7 }, { 4000, 0.4 }, { 8000, 0.2 } } } })
+        return Rating.Curve('react', 0), Rating.Curve('react', 0.25), Rating.Curve('react', 1)""")
+    assert (lo, hi) == (0.7, 0.2) and abs(at - 0.55) < 1e-9

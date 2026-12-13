@@ -72,6 +72,7 @@ function M.Context(bot)
 		ctx.pid, ctx.name = bot:GetPlayerID(), bot:GetUnitName()
 		ctx.short = U.short(ctx.name)
 		ctx.hero = Heroes.Load(ctx.name)
+		ctx.teamMod = Team
 		ctx.stats = Stats.Get(bot)
 		local hd = HeroData[ctx.name]
 		ctx.turnRate = (hd and hd.turn) or 0.6
@@ -150,9 +151,13 @@ local function coreIntents(ctx, out)
 	local F = ctx.fight
 	local t = ctx.t
 	-- survive
+	local inLane = t < laneEnd(ctx)
 	if (F.seen or 0) > 0 then
 		local dying = F.threatToMe * 3 > me.hp * 0.9 and not F.shouldFight
-		if F.shouldLeave or dying then
+		-- a bad read alone is not a reason to walk off: in lane (a 1v2 lane is a bad read all day) the bot leaves
+		-- only when they can actually reach it or are hitting it; the lane spot keeps it out of their reach otherwise
+		local pressed = F.threatToMe * 3 > me.hp * U.knob("kl_lane_press", 0.3) or me.lastHitByHero < 1.5
+		if dying or (F.shouldLeave and (pressed or not inLane)) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = 1.2,
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
 		end
@@ -170,15 +175,16 @@ local function coreIntents(ctx, out)
 		out[#out + 1] = { kind = "retreat", score = 0.6, src = "core", ttl = 1, why = string.format("danger %.1f", ctx.danger) }
 	end
 	-- fight
-	local inLane = t < laneEnd(ctx)
 	if (F.seen or 0) > 0 and F.target ~= nil then
 		local kc = Fight.KillChance(ctx, F.target)
 		F.killChance = kc
 		if inLane then
 			-- in lane a fight is an all-in: only for a kill that is there, or when they come at the bot and it wins
-			if kc >= U.knob("kl_lane_kill", 0.62) and F.odds > 0.45 then
+			local tg = F.target
+			local hurt = tg.hp ~= nil and tg.maxHp ~= nil and tg.maxHp > 0 and tg.hp / tg.maxHp < U.knob("kl_lane_kill_hp", 0.55)
+			if kc >= U.knob("kl_lane_kill", 0.7) and F.odds > 0.5 and hurt then
 				out[#out + 1] = { kind = "fight", score = 0.58 + 0.3 * kc, src = "core", ttl = 1.5, target = F.target, why = string.format("kill %.2f", kc) }
-			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.6 then
+			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.65 and U.dist(me.loc, tg.loc) < me.range + 250 then
 				out[#out + 1] = { kind = "fight", score = 0.62, src = "core", ttl = 1.2, target = F.target, why = "answer" }
 			end
 		elseif F.shouldFight or kc > 0.7 then
@@ -198,7 +204,8 @@ local function coreIntents(ctx, out)
 		local gain = U.knob("kl_base_gain", 0.75)
 		local best, bestD
 		for kind, rec in pairs(base) do
-			if not OWNED[kind] and rec.desire ~= nil then
+			-- (the team brain answers for the team's modes: pushes, defences, Roshan; kl/team/init.lua T.Owns)
+			if not OWNED[kind] and rec.desire ~= nil and not (Team.Owns and Team.Owns[kind]) then
 				local ok, d = pcall(rec.desire)
 				if ok and type(d) == "number" and d > 0.01 and (bestD == nil or d > bestD) then best, bestD = kind, d end
 			end
@@ -226,6 +233,14 @@ local function choose(ctx, out)
 		local it = out[i]
 		local s = it.score or 0
 		if w ~= nil and w[it.kind] ~= nil and not it.urgent then s = s * w[it.kind] end
+		-- the team's gates (kl/team/init.lua T.Weigh): the person's order, Roshan, a close-out, a siege cap the rest
+		if Team.Weigh ~= nil and not it.urgent then
+			local okW, mult, cap = pcall(Team.Weigh, ctx, it)
+			if okW and type(mult) == "number" then
+				s = s * mult
+				if type(cap) == "number" and s > cap then s = cap end
+			end
+		end
 		if not P.perfect and not it.urgent then s = s + Rating.Noise(bot, "arb" .. it.kind, 6) * P.readSd * U.knob("kl_arb_noise", 0.035) end
 		if cur ~= nil and cur.kind == it.kind and (it.kind ~= "base" or cur.data.kind == it.data.kind) then s = s + U.knob("kl_stick", 0.08) end
 		it.final = s

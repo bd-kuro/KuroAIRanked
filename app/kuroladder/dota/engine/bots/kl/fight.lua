@@ -134,7 +134,11 @@ function M.Read(ctx, center, radius)
 	local t = GameTime()
 	local m = ctx.mem
 	local own = center == nil
-	if own and m.fight ~= nil and t - m.fight.at < U.knob("kl_fight_tick", 0.25) and t >= m.fight.at then return m.fight end
+	if own and m.fight ~= nil and t - m.fight.at < U.knob("kl_fight_tick", 0.25) and t >= m.fight.at then
+		-- the records inside a kept read move on: a focus that died, vanished or respawned ends it early
+		local tg = m.fight.target
+		if tg == nil or (tg.live and tg.loc ~= nil and tg.alive) then return m.fight end
+	end
 	center = center or ctx.me.loc
 	radius = radius or 1600
 	local us = { n = 0, hp = 0, dps = 0, burst = 0, lock = 0, tower = 0, heroes = {} }
@@ -189,10 +193,18 @@ function M.Read(ctx, center, radius)
 	if them.n <= 0 then F.oddsTrue = 1 end
 	-- commit / disengage with hysteresis
 	local go, leave = U.knob("kl_commit", 0.55), U.knob("kl_leave", 0.38)
+	-- (and in time: a commitment or a disengage stands for kl_fight_hold seconds unless the read is far past the line,
+	-- so a cooldown ticking over or a tower coming into the sum does not flip the bot back and forth. E1: Sven left
+	-- 66 "fights" in five minutes of lane.)
+	local hold = U.knob("kl_fight_hold", 2.5)
+	local held = m.fightFlip ~= nil and t - m.fightFlip < hold and t >= m.fightFlip
 	if m.fightOn then
-		if F.odds < leave then m.fightOn = false ctx.stats.left = ctx.stats.left + 1 end
+		if F.odds < leave and (not held or F.odds < leave - 0.15) then
+			m.fightOn, m.fightFlip = false, t
+			ctx.stats.left = ctx.stats.left + 1
+		end
 	else
-		if F.odds > go and seenN > 0 then m.fightOn = true end
+		if F.odds > go and seenN > 0 and (not held or F.odds > go + 0.2) then m.fightOn, m.fightFlip = true, t end
 	end
 	if seenN == 0 then m.fightOn = false end
 	F.shouldFight = m.fightOn == true
@@ -243,6 +255,20 @@ function M.Target(ctx, F)
 		end
 	end
 	return best, why
+end
+
+-- Our win chance in fight F if this hero (an ally record, or ctx for the bot itself) were there in full: its power is
+-- added at weight 1 in place of whatever part of it F already counted. For "is it worth going?" decisions.
+function M.WinIfJoin(ctx, F, rec)
+	if F == nil or rec == nil then return nil end
+	local p = M.Power(ctx, rec)
+	local loc = rec.loc or ctx.me.loc
+	local had = U.clamp(1 - (U.dist(loc, F.center) - 900) / 1600, 0, 1)
+	if had < 0.05 then had = 0 end
+	local us = { n = F.us.n, hp = F.us.hp, dps = F.us.dps, burst = F.us.burst, lock = F.us.lock, tower = F.us.tower }
+	addSide(us, p, 1 - had)
+	local odds = M.Odds(us, F.them)
+	return odds
 end
 
 -- An ally about to die without help: A, "save". Only allies in sight of the bot count.

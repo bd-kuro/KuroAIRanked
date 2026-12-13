@@ -191,8 +191,12 @@ M.OWNED = {}
 for name in pairs(R) do M.OWNED[name] = true end
 
 -- One item order for this frame, or nil. Looks at what the bot carries once a second.
+-- items whose save use belongs to the role when the role has save logic of its own (role.Saves = true, or a
+-- role.Save function): its priority and rating then apply once
+M.SAVE_ITEMS = { item_glimmer_cape = true, item_force_staff = true, item_hurricane_pike = true, item_lotus_orb = true }
 function M.Think(ctx)
 	local m = ctx.mem
+	local roleSaves = ctx.role ~= nil and (ctx.role.Saves == true or type(ctx.role.Save) == "function")
 	if m.itemList == nil or U.every(m, "items", 1.0) then
 		local list = {}
 		for _, slot in ipairs({ 0, 1, 2, 3, 4, 5, 16 }) do
@@ -206,7 +210,7 @@ function M.Think(ctx)
 	local best
 	for i = 1, #m.itemList do
 		local name = m.itemList[i]
-		if Cast.Ready(ctx, name) ~= nil then
+		if Cast.Ready(ctx, name) ~= nil and not (roleSaves and M.SAVE_ITEMS[name] and ctx.sit ~= "retreat") then
 			local o = R[name](ctx, ctx.sit, F)
 			if o ~= nil then
 				o.ability = name

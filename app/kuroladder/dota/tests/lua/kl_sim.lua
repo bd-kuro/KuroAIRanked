@@ -33,6 +33,8 @@ BARRACKS_TOP_MELEE, BARRACKS_TOP_RANGED, BARRACKS_MID_MELEE, BARRACKS_MID_RANGED
 BOT_MODE_PUSH_TOWER_TOP, BOT_MODE_PUSH_TOWER_MID, BOT_MODE_PUSH_TOWER_BOT, BOT_MODE_DEFEND_TOWER_TOP, BOT_MODE_DEFEND_TOWER_MID,
 	BOT_MODE_DEFEND_TOWER_BOT, BOT_MODE_ASSEMBLE, BOT_MODE_TEAM_ROAM, BOT_MODE_DEFEND_ALLY, BOT_MODE_EVASIVE_MANEUVERS, BOT_MODE_ROSHAN,
 	BOT_MODE_ITEM, BOT_MODE_WARD, BOT_MODE_RUNE, BOT_MODE_SECRET_SHOP, BOT_MODE_SIDE_SHOP, BOT_MODE_OUTPOST = 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 5, 6, 7, 23
+RUNE_STATUS_UNKNOWN, RUNE_STATUS_AVAILABLE, RUNE_STATUS_MISSING = 0, 1, 2
+RUNE_POWERUP_1, RUNE_POWERUP_2, RUNE_BOUNTY_1, RUNE_BOUNTY_2 = 0, 1, 2, 3
 local B_PASSIVE, B_NOTARGET, B_UNIT, B_POINT, B_AOE, B_CHANNEL, B_TOGGLE = 2, 4, 8, 16, 32, 128, 512
 S.B = { passive = B_PASSIVE, none = B_NOTARGET, target = B_UNIT, point = B_POINT, aoe = B_AOE, channel = B_CHANNEL, toggle = B_TOGGLE }
 
@@ -197,6 +199,17 @@ function Raw:DistanceFromFountain() return dist(self._loc, W.fountain[self._team
 function Raw:GetAbilityByName(n) return self._abByName[n] end
 function Raw:GetAbilityInSlot(i) return self._abilities[i + 1] end
 function Raw:GetItemInSlot(i) return self._items[i] end
+-- (for the team brain, kl/team: answers of the right type for what it reads of its own heroes)
+function Raw:IsBot() return not self._human end
+function Raw:FindItemSlot(name)
+	for slot, it in pairs(self._items) do if it ~= nil and it._name == name then return slot end end
+	return -1
+end
+function Raw:WasRecentlyDamagedByHero(h, t) return self._hitByHero ~= nil and W.time - self._hitByHero <= t end
+function Raw:GetRespawnTime() return self._alive and 0 or math.max(0, (self._respawnAt or W.time) - W.time) end
+function Raw:HasBuyback() return self._buyback ~= false end
+function Raw:GetBuybackCost() return self._buybackCost or 1500 end
+function Raw:GetMostRecentPing() return self._ping or { location = self._loc, time = -1000, normal_ping = true, player_id = self._pid } end
 
 local function near(self, radius, pred)
 	if radius > 1600 then radius = 1600 end
@@ -213,6 +226,7 @@ function Raw:GetNearbyHeroes(r, enemies) return near(self, r, function(u) return
 function Raw:GetNearbyLaneCreeps(r, enemies) return near(self, r, function(u) return u._kind == "creep" and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyCreeps(r, enemies) return near(self, r, function(u) return (u._kind == "creep" or u._kind == "neutral") and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyNeutralCreeps(r) return near(self, r, function(u) return u._kind == "neutral" end) end
+function Raw:GetNearbyBarracks(r, enemies) return near(self, r, function(u) return u._kind == "barracks" and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyTowers(r, enemies) return near(self, r, function(u) return u._kind == "tower" and (u._team ~= self._team) == (enemies and true or false) end) end
 
 -- orders
@@ -260,11 +274,30 @@ function Raw:Action_ClearActions() order(self, { kind = "stop" }) end
 function Raw:Action_UseAbility(ab) order(self, { kind = "cast", ab = ab }) end
 function Raw:Action_UseAbilityOnEntity(ab, target) order(self, { kind = "cast", ab = ab, target = target }) end
 function Raw:Action_UseAbilityOnLocation(ab, loc) order(self, { kind = "cast", ab = ab, loc = Vector(loc.x, loc.y, 0) }) end
+-- projectiles a test puts in the air: W.tracking[unit] = { {location=, caster=, ability=, is_attack=, is_dodgeable=} },
+-- W.linear = { {location=, velocity=, radius=, caster=, ability=, handle=} }; runes: W.runes[id] = { loc = Vector, status = }
+function Raw:GetIncomingTrackingProjectiles() return (W.tracking and W.tracking[self]) or {} end
+function Raw:Action_PickUpRune(id)
+	W.orders = W.orders + 1
+	self._orders = (self._orders or 0) + 1
+	local r = W.runes and W.runes[id]
+	if r ~= nil and r.status == RUNE_STATUS_AVAILABLE and dist(self._loc, r.loc) < 250 then
+		r.status = RUNE_STATUS_MISSING
+		self._runes = (self._runes or 0) + 1
+	end
+end
+function Raw:ActionImmediate_Buyback()
+	if not self._alive and self._buyback ~= false then
+		self._alive, self._hp, self._mana, self._diedAt, self._buyback = true, self._maxHp, self._maxMana, nil, false
+		self._loc = Vector(W.fountain[self._team].x, W.fountain[self._team].y, 0)
+		self._buybacks = (self._buybacks or 0) + 1
+	end
+end
 function Raw:ActionImmediate_Chat(text) W.chat[#W.chat + 1] = { self._pid, text } end
 function Raw:ActionImmediate_Ping(x, y) W.pings[#W.pings + 1] = { self._pid, x, y } end
 
 for k, f in pairs(Raw) do
-	if ALWAYS[k] or k:sub(1, 6) == "Action" then
+	if ALWAYS[k] or k:sub(1, 6) == "Action" or k == "GetIncomingTrackingProjectiles" then
 		Unit[k] = f
 	else
 		Unit[k] = function(self, ...)
@@ -387,6 +420,24 @@ function IsLocationVisible(loc)
 	return false
 end
 function GetIncomingTeleports() return W.teleports end
+function GetLinearProjectiles() return W.linear or {} end
+function GetRuneStatus(id) local r = W.runes and W.runes[id] return r and r.status or RUNE_STATUS_UNKNOWN end
+function GetRuneSpawnLocation(id) local r = W.runes and W.runes[id] return r and r.loc or Vector(0, 0, 0) end
+-- (for the team brain: the scoreboard, buildings and lanes it reads; no barracks or Roshan in this arena)
+function GetHeroKills(pid) return (W.kills and W.kills[pid]) or 0 end
+function GetBarracks(team, id) return nil end
+function GetRoshanKillTime() return W.roshanKill or 0 end
+function GetLaneFrontAmount(team, lane)
+	local f = W.front[lane]
+	if f == nil then return 0.5 end
+	local a, b = W.ancient[team]._loc, W.ancient[team == TEAM_RADIANT and TEAM_DIRE or TEAM_RADIANT]._loc
+	local dx, dy = b.x - a.x, b.y - a.y
+	return math.max(0, math.min(1, ((f.x - a.x) * dx + (f.y - a.y) * dy) / (dx * dx + dy * dy)))
+end
+function GetAmountAlongLane(lane, loc)
+	local f = W.front[lane] or Vector(0, 0, 0)
+	return { amount = 0.5, distance = dist(f, loc) }
+end
 function GetLaneFrontLocation(team, lane, delta)
 	local f = W.front[lane]
 	if f ~= nil then
@@ -407,6 +458,10 @@ function GetUnitList(kind)
 				if u._kind == "hero" and u._team ~= team and visibleTo(u, team) then out[#out + 1] = u end
 			elseif kind == UNIT_LIST_ALLIED_HEROES then
 				if u._kind == "hero" and u._team == team then out[#out + 1] = u end
+			elseif kind == UNIT_LIST_ALLIED_CREEPS then
+				if u._kind == "creep" and u._team == team then out[#out + 1] = u end
+			elseif kind == UNIT_LIST_ENEMY_CREEPS then
+				if u._kind == "creep" and u._team ~= team and visibleTo(u, team) then out[#out + 1] = u end
 			else
 				error("kl_sim: GetUnitList kind not modelled: " .. tostring(kind), 2)
 			end
@@ -595,6 +650,17 @@ end
 
 function S.step(dt)
 	W.time = W.time + dt
+	-- heroes come back at their fountain (W.respawn = seconds; nil = they stay dead)
+	if W.respawn ~= nil then
+		for _, u in pairs(W.byPid) do
+			if not u._alive and u._diedAt ~= nil and W.time - u._diedAt >= W.respawn then
+				u._alive, u._hp, u._mana, u._diedAt = true, u._maxHp, u._maxMana, nil
+				u._loc = Vector(W.fountain[u._team].x, W.fountain[u._team].y, 0)
+				u._atk, u._move, u._cast, u._stunUntil = nil, nil, nil, nil
+				u._deaths = (u._deaths or 0) + 1
+			end
+		end
+	end
 	for i = 1, #W.units do
 		local u = W.units[i]
 		if u._alive then stepUnit(u, dt) end

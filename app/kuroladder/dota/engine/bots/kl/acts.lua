@@ -14,7 +14,105 @@ local M = {}
 local max, min = math.max, math.min
 
 -- Spells and items for the situation. Returns true when an order took the frame (a cast, or walking into range).
+-- Something flying at the bot that a player would step out of or answer: a tracking spell projectile, or a line
+-- skill-shot whose path crosses it. Returns { kind = "tracking" | "linear", src, eta, loc, radius, dir } or nil.
+-- Rating: nothing is seen before the bot's reaction time; under kl_dodge_from (0.3) lines are not side-stepped.
+function M.Threatened(ctx)
+	local bot, me = ctx.bot, ctx.me
+	local t = GameTime()
+	local okT, list = pcall(bot.GetIncomingTrackingProjectiles, bot)
+	if okT and type(list) == "table" then
+		for _, pr in ipairs(list) do
+			if not pr.is_attack and pr.caster ~= nil and pr.location ~= nil and (pr.is_dodgeable ~= false) then
+				local okC, team = pcall(pr.caster.GetTeam, pr.caster)
+				if okC and team ~= ctx.team then
+					local key = "trk" .. tostring(pr.ability and pr.ability:GetName() or "?")
+					local m = ctx.mem
+					m.dodgeSeen = m.dodgeSeen or {}
+					if m.dodgeSeen[key] == nil or t - m.dodgeSeen[key] > 3 then m.dodgeSeen[key] = t end
+					if Rating.Reacted(bot, key, m.dodgeSeen[key]) then
+						local d = U.dist(pr.location, me.loc)
+						return { kind = "tracking", src = pr.caster, ability = pr.ability, loc = pr.location, eta = d / 1000, dist = d }
+					end
+				end
+			end
+		end
+	end
+	if ctx.P.s < U.knob("kl_dodge_from", 0.3) then return nil end
+	local okL, lines = pcall(GetLinearProjectiles)
+	if okL and type(lines) == "table" then
+		for _, pr in ipairs(lines) do
+			local v = pr.velocity
+			if pr.location ~= nil and v ~= nil and pr.caster ~= nil then
+				local okC, team = pcall(pr.caster.GetTeam, pr.caster)
+				local speed = math.sqrt(v.x * v.x + v.y * v.y)
+				if okC and team ~= ctx.team and speed > 1 then
+					local dx, dy = v.x / speed, v.y / speed
+					local rx, ry = me.loc.x - pr.location.x, me.loc.y - pr.location.y
+					local along = rx * dx + ry * dy
+					local off = rx * dy - ry * dx
+					local radius = (pr.radius or 100) + me.hull + 20
+					if along > 0 and along < 1600 and math.abs(off) < radius then
+						local key = "lin" .. tostring(pr.handle or pr.ability and pr.ability:GetName() or "?")
+						local m = ctx.mem
+						m.dodgeSeen = m.dodgeSeen or {}
+						if m.dodgeSeen[key] == nil or t - m.dodgeSeen[key] > 3 then m.dodgeSeen[key] = t end
+						if Rating.Reacted(bot, key, m.dodgeSeen[key]) then
+							return { kind = "linear", src = pr.caster, ability = pr.ability, loc = pr.location, eta = along / speed, radius = radius,
+								off = off, dir = { dx, dy } }
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+-- Dodge: the hero's own answer (H.Dodge: a blink, a spell shield ...), else a side-step out of a line's path.
+-- Returns true when it took the frame.
+function M.Dodge(ctx)
+	if U.knob("kl_dodge", 1) ~= 1 then return false end
+	local th = M.Threatened(ctx)
+	if th == nil then return false end
+	if ctx.hero.Dodge then
+		local okD, o = pcall(ctx.hero.Dodge, ctx, th)
+		if okD and type(o) == "table" then
+			o.instant = true                       -- the reaction time was already served in M.Threatened
+			local res = Cast.Issue(ctx, o)
+			if res == "cast" then return true end
+		end
+	end
+	if th.kind == "linear" and th.eta > 0.08 then
+		-- step across the line, to the side the bot is already on; only if there is time to get out
+		local need = th.radius - math.abs(th.off)
+		if need / math.max(100, ctx.me.ms) < th.eta + 0.1 then
+			local side = th.off >= 0 and 1 or -1
+			local loc = Vector(ctx.me.loc.x + th.dir[2] * side * (need + 60), ctx.me.loc.y - th.dir[1] * side * (need + 60), 0)
+			if Attack.Move(ctx, loc) then
+				ctx.stats.dodges = (ctx.stats.dodges or 0) + 1
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function M.Spells(ctx)
+	if M.Dodge(ctx) then return true end
+	if (ctx.sit == "farm" or ctx.sit == "push") and ctx.hero.Farm ~= nil and #ctx.foes == 0 then
+		local units = {}
+		for _, c in ipairs(ctx.creeps.enemy) do if U.valid(c) then units[#units + 1] = c end end
+		for _, c in ipairs(ctx.creeps.neutral) do if U.valid(c) then units[#units + 1] = c end end
+		if #units > 0 then
+			local hp = 0
+			for _, c in ipairs(units) do hp = hp + c:GetHealth() end
+			local okF, o = pcall(ctx.hero.Farm, ctx, { units = units, loc = Move.Centroid(units), hp = hp })
+			if okF and type(o) == "table" then
+				local res = Cast.Issue(ctx, o)
+				if res == "cast" or res == "walk" then return true end
+			end
+		end
+	end
 	local okH, order = pcall(Heroes.Think, ctx, ctx.sit)
 	if not okH then
 		ctx.stats.errors = ctx.stats.errors + 1
@@ -45,6 +143,12 @@ M.NearestFoe = nearestFoe
 function M.lane(ctx, intent)
 	local bot, me, P = ctx.bot, ctx.me, ctx.P
 	local plan = ctx.role.Lane(ctx)
+	if plan.equilibrium == "freeze" then
+		-- keep the wave where it is: last hits at the last moment only (that is "hold"), every deny, no harass from
+		-- inside their creeps' reach (it would drag the wave)
+		plan.deny = 1
+		plan.freeze = true
+	end
 	if ctx.hero.Lane then
 		local ok, p2 = pcall(ctx.hero.Lane, ctx, plan)
 		if ok and type(p2) == "table" then plan = p2 end
@@ -71,10 +175,33 @@ function M.lane(ctx, intent)
 	for _, c in ipairs(ctx.creeps.ally) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nA = nA + 1 end end
 	plan.overrun = (nA == 0 and nE >= 3) or (nA <= 1 and nE >= 5)
 	plan.noWalk = plan.overrun and me.melee and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
+	-- the wave has turned on the bot: two or more creeps hitting it is a trade no last hit pays for. Walk out of
+	-- their reach (they let go and go back to the creeps), unless it is healthy and only two are on it.
+	local onMe = 0
+	for _, c in ipairs(ctx.creeps.enemy) do
+		if U.valid(c) and c:GetAttackTarget() == bot then onMe = onMe + 1 end
+	end
+	if not Attack.Busy(ctx) and (onMe >= 3 or (onMe >= 2 and me.hpPct < U.knob("kl_creep_aggro_hp", 0.75))) then
+		local ec = Move.Centroid(ctx.creeps.enemy)
+		ctx.mem.dragAt = GameTime()
+		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
+	end
+	if ctx.mem.dragAt ~= nil and GameTime() - ctx.mem.dragAt < 1.2 and onMe >= 1 and not Attack.Busy(ctx) then
+		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
+	end
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
 	local soon = res == "prep" and wait ~= nil and wait < me.aps + 0.25
 	if plan.noWalk then soon = false end
+	-- a last hit the right-click will not get (out of reach, or the attack still cooling): the hero's spell for it
+	if res == "prep" and ctx.hero.LastHit ~= nil and wait ~= nil and wait < 0.5 and U.seen(creep)
+		and (Attack.Cooldown(ctx) > wait + 0.2 or U.dist(me.loc, creep:GetLocation()) > U.reach(bot, creep) + 150) then
+		local okL, o = pcall(ctx.hero.LastHit, ctx, creep, creep:GetHealth())
+		if okL and type(o) == "table" then
+			local r2 = Cast.Issue(ctx, o)
+			if r2 == "cast" or r2 == "walk" then return true end
+		end
+	end
 	-- the wave is on the bot (its own creeps are gone or it drew them): walk them back toward its own side
 	if not soon and bot:WasRecentlyDamagedByCreep(0.8) and not Attack.Busy(ctx) then
 		local ec = Move.Centroid(ctx.creeps.enemy)
@@ -95,6 +222,7 @@ function M.lane(ctx, intent)
 				if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 500 then aggro = aggro + 1 end
 			end
 			local okAggro = aggro <= 1 or F.odds > 0.65 or (not me.melee and aggro <= 3 and me.hpPct > 0.6)
+			if plan.freeze and aggro > 0 then okAggro = false end
 			local tw = ctx.towers.enemy
 			local okTower = Threat.Tower(ctx, tw, v.loc) < 0.4 or U.dist(me.loc, v.loc) > 0
 			okTower = Threat.Tower(ctx, tw, me.loc) < 0.4 and (me.melee == false or Threat.Tower(ctx, tw, v.loc) < 0.4)
@@ -134,6 +262,53 @@ function M.fight(ctx, intent)
 	local tw = ctx.towers.enemy
 	if tw ~= nil and U.valid(tw) and tw:GetAttackTarget() == ctx.bot and F.odds < U.knob("kl_dive", 0.7) and F.targetWhy ~= "kill" then
 		if Move.LeaveTower(ctx) then return true end
+	end
+	-- stance: the team's call (focus, who goes first), then the role's (line)
+	local stance = nil
+	if ctx.teamMod ~= nil and ctx.teamMod.Stance then
+		local okS, st = pcall(ctx.teamMod.Stance, ctx, F)
+		if okS and type(st) == "table" then stance = st end
+	end
+	local rst = nil
+	if ctx.role.Stance then
+		local okR, st = pcall(ctx.role.Stance, ctx, F)
+		if okR and type(st) == "table" then rst = st end
+	end
+	if stance ~= nil and U.isRec(stance.focus) and stance.focus.live and stance.focus.unit ~= nil and U.seen(stance.focus.unit) then
+		v = stance.focus
+	end
+	local first = (stance and stance.first) or (rst and rst.first)
+	local line = (stance and stance.line) or (rst and rst.line)
+	-- not the one to open: wait at the edge of the fight until someone of ours is in it (unless it is a kill or
+	-- they are already on the bot)
+	if first ~= "init" and (line == "back" or first == "follow" or first == "save") and F.targetWhy ~= "kill" and me.lastHitByHero > 1.5 then
+		local engaged = false
+		for _, a in ipairs(ctx.allies) do
+			if a.alive and a.unit:WasRecentlyDamagedByAnyHero(2.0) then engaged = true end
+			local it = a.intent
+			if a.alive and it ~= nil and it.kind == "fight" and U.dist(a.loc, v.loc) < 700 then engaged = true end
+		end
+		-- only with someone of ours close enough to open, only while they are not walking onto the bot, and not for long
+		local opener = false
+		for _, a in ipairs(ctx.allies) do
+			if a.alive and U.dist(a.loc, me.loc) < 1000 then opener = true end
+		end
+		local d0 = U.dist(me.loc, v.loc)
+		local m = ctx.mem
+		if not engaged and opener and d0 > (v.range or 150) + 300 then
+			if m.waitSince == nil or GameTime() - m.waitSince > 8 then m.waitSince = GameTime() end
+		else
+			m.waitSince = nil
+		end
+		if m.waitSince ~= nil and GameTime() - m.waitSince < U.knob("kl_wait_opener", 3) then
+			local hold = (v.range or 150) + (line == "back" and 550 or 350)
+			local d = d0
+			if d < hold - 80 then return Move.To(ctx, U.away(me.loc, v.loc, hold - d)) end
+			if d > me.range + me.hull + 24 then
+				if d > hold + 150 then return Move.SafeTo(ctx, U.toward(me.loc, v.loc, d - hold)) end
+				return true
+			end
+		end
 	end
 	local opts = { kind = "fight" }
 	if not me.melee then
@@ -250,6 +425,95 @@ function M.gank(ctx, intent)
 	if loc ~= nil then return Move.SafeTo(ctx, loc) end
 	return false
 end
+-- Runes: walk to the spot; when the rune is there, pick it up. data.rune = the rune's id (RUNE_*).
+function M.rune(ctx, intent)
+	local d = intent.data or {}
+	if M.Spells(ctx) then return true end
+	local loc = intent.loc
+	if loc == nil and d.rune ~= nil then
+		local okL, l = pcall(GetRuneSpawnLocation, d.rune)
+		if okL then loc = l end
+	end
+	if loc == nil then return false end
+	if U.dist(ctx.me.loc, loc) > 180 then return Move.SafeTo(ctx, loc) end
+	if d.rune ~= nil and not Attack.Busy(ctx) and not Cast.Busy(ctx) then
+		local okS, st = pcall(GetRuneStatus, d.rune)
+		if okS and st == RUNE_STATUS_AVAILABLE then
+			if U.every(ctx.mem, "runePick", 0.3) then
+				ctx.bot:Action_PickUpRune(d.rune)
+				ctx.acted = "rune"
+				ctx.stats.runes = (ctx.stats.runes or 0) + 1
+			end
+			return true
+		end
+		if okS and st == RUNE_STATUS_MISSING and ctx.t > (d.at or 0) + 1.5 then return false end       -- taken: nothing to wait for
+	end
+	return true
+end
+
+-- Stack a camp: be there before the minute, hit one creep at data.hitAt (second of the minute; default 53.5 melee,
+-- 54.5 ranged), then walk data.lead (default 1100) away (data.away, else toward our base) so the camp follows.
+function M.stack(ctx, intent)
+	local d = intent.data or {}
+	local camp = d.camp
+	local loc = intent.loc or (camp and (camp.loc or camp.location))
+	if loc == nil then return false end
+	local sec = ctx.t % 60
+	local hitAt = d.hitAt or (ctx.me.melee and 53.5 or 54.5)
+	if d.pulled == nil then
+		local wait = U.toward(loc, ctx.base or ctx.me.loc, ctx.me.melee and 250 or math.min(500, ctx.me.range))
+		if sec < hitAt - 0.1 or sec > 59.5 then
+			if U.dist(ctx.me.loc, wait) > 80 then return Move.SafeTo(ctx, wait) end
+			return true
+		end
+		local best, bd
+		for _, u in ipairs(ctx.creeps.neutral) do
+			local du = U.valid(u) and U.dist(u:GetLocation(), ctx.me.loc) or nil
+			if du ~= nil and (bd == nil or du < bd) then best, bd = u, du end
+		end
+		if best == nil then return false end
+		if Attack.Hit(ctx, best, { kind = "stack" }) and Attack.Committed(ctx) == false and ctx.mem.sw.fired and ctx.mem.sw.target == best then
+			d.pulled = GameTime()
+			ctx.stats.stacks = (ctx.stats.stacks or 0) + 1
+		end
+		return true
+	end
+	if GameTime() - d.pulled < (d.leadTime or 4.5) then
+		local away = d.away or U.toward(loc, ctx.base or ctx.me.loc, d.lead or 1100)
+		return Move.To(ctx, away)
+	end
+	return false
+end
+
+-- Pull a camp into our wave: hit a creep of the camp at data.hitAt (second of the half minute the role picked;
+-- absent = at once), then lead it to data.to (the lane) for data.leadTime (default 6) seconds.
+function M.pull(ctx, intent)
+	local d = intent.data or {}
+	local loc = intent.loc or (d.camp and (d.camp.loc or d.camp.location))
+	if loc == nil then return false end
+	if d.pulled == nil then
+		if U.dist(ctx.me.loc, loc) > 550 then return Move.SafeTo(ctx, loc) end
+		if d.hitAt ~= nil then
+			local sec = ctx.t % 30
+			if sec < d.hitAt - 0.1 or sec > d.hitAt + 3 then return true end
+		end
+		local best, bd
+		for _, u in ipairs(ctx.creeps.neutral) do
+			local du = U.valid(u) and U.dist(u:GetLocation(), loc) or nil
+			if du ~= nil and du < 700 and (bd == nil or du < bd) then best, bd = u, du end
+		end
+		if best == nil then return Move.SafeTo(ctx, loc) end
+		if Attack.Hit(ctx, best, { kind = "pull" }) and ctx.mem.sw.fired and ctx.mem.sw.target == best then
+			d.pulled = GameTime()
+			d.hitAt_ = d.pulled
+			ctx.stats.pulls = (ctx.stats.pulls or 0) + 1
+		end
+		return true
+	end
+	if d.to ~= nil and GameTime() - d.pulled < (d.leadTime or 6) then return Move.To(ctx, d.to) end
+	return false
+end
+
 function M.custom(ctx, intent)
 	if intent.act == nil then return false end
 	return intent.act(ctx, intent)
@@ -276,6 +540,8 @@ function M.Api(ctx)
 		lastHit = function(plan) return Attack.LastHit(ctx, plan) end,
 		spells = function() return M.Spells(ctx) end,
 		tp = function(loc, why) return Tp.Use(ctx, loc, why) end,
+		say = function(text, all) pcall(ctx.bot.ActionImmediate_Chat, ctx.bot, tostring(text), all == true) return true end,
+		dodge = function() return M.Dodge(ctx) end,
 		stop = function()
 			if Attack.Committed(ctx) or Cast.Busy(ctx) then return false end
 			ctx.bot:Action_ClearActions(true)
