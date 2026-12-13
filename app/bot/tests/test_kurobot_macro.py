@@ -300,3 +300,21 @@ def test_league_for_uses_season_69_bounds():
     for league, mmr in kb.LEAGUE_ANCHORS[:6]:
         assert lf(mmr).startswith(league[:6])
     assert FakeBot(3050).level_name == "3050 MMR (Platinum)"
+
+
+def test_no_research_while_its_bases_are_overrun(monkeypatch):
+    """3000 PvAI, pass 3: charge and thermal lance at 6:08-6:43 while the natural died. Units come first."""
+    b = bot_on_four_bases(3050, 1000, race=Race.Protoss)
+    started = []
+    monkeypatch.setattr(b, "can_afford", lambda up: True)
+    monkeypatch.setattr(b, "research", lambda up: started.append(up) or True)
+    b.army(4, value=100)
+    b.threats = FakeUnits([FakeUnit(T.ROACH, (22, 22), value=150) for _ in range(6)])     # 900 vs 400
+    b.research_list([U.CHARGE])
+    assert not started
+    b.army(10, value=100)                                         # 1,400 at home now: not overrun
+    b.research_list([U.CHARGE])
+    assert started == [U.CHARGE]
+    b.threats = FakeUnits()
+    b.research_list([U.EXTENDEDTHERMALLANCE])
+    assert started[-1] == U.EXTENDEDTHERMALLANCE

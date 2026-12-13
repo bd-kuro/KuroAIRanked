@@ -68,3 +68,153 @@ def test_far_minerals_avoid_known_enemy_buildings():
     far = b.far_minerals(Point2((140, 140)))
     assert far.first.distance_to(Point2((150, 150))) > kb.EXPAND_ENEMY_CLEAR   # not the enemy's main line
     assert far.first.distance_to(Point2((80, 60))) < 6
+
+
+# ---- saving for the next base (SAVE_FOR_BASE; passes 2-3: 4800 bots stuck on two bases) ----
+import random                                                            # noqa: E402
+
+import pytest                                                            # noqa: E402
+from sc2.data import Race                                                # noqa: E402
+
+
+def saving_bot(mmr=4800, t=400.0, third=360.0, minerals=0):
+    b = map_bot()
+    b.cfg["mmr"] = mmr
+    b._t = t
+    b.race = Race.Protoss
+    b.base_times = (third, third + 240, third + 420)
+    b.minerals = minerals
+    b.supply_workers = 30                               # (not saturated: the fourth waits for its time)
+    b.orders = []
+
+    async def build(building, near, **kw):
+        if b.minerals < kb.TOWNHALL_COST[b.race]:
+            return False
+        b.minerals -= kb.TOWNHALL_COST[b.race]          # as the library's subtract_cost does
+        b.orders.append((building, near))
+        return True
+    b.build = build
+    b.can_afford = lambda item: b.minerals >= kb.TOWNHALL_COST[b.race]
+    return b
+
+
+def test_holds_the_town_halls_cost_once_the_third_is_due():
+    b = saving_bot(minerals=250, t=300.0)
+    assert b.hold_minerals() == 0 and b.minerals == 250          # not due yet: spends freely
+    b.release_minerals(0)
+    b._t = 361.0
+    assert b.hold_minerals() == 250 and b.minerals == 0          # due: army and buildings see nothing
+    assert any("saving for base 3" in ln for ln in b.lines)
+    asyncio.run(b.expand())
+    assert not b.orders and b.minerals == 0                      # 250 is not a nexus yet
+    b.release_minerals(250)
+    assert b.minerals == 250
+    b.minerals = 420
+    held = b.hold_minerals()
+    assert held == 400 and b.minerals == 20                      # only what is past the cost can be spent
+    asyncio.run(b.expand())
+    assert b.orders and b.orders[0][1] == Point2((60, 40))       # the held money placed the third
+    b.release_minerals(held)
+    assert b.minerals == 20                                      # (the order took the 400)
+
+
+def test_keeps_the_cost_while_the_builder_walks_and_lets_go_when_the_hall_is_down():
+    b = saving_bot(minerals=450, t=400.0)
+    held = b.hold_minerals()
+    asyncio.run(b.expand())
+    b.release_minerals(held)
+    assert b.exp_order and b.exp_ordered
+    b.minerals = 430                                             # next step: the game has not taken it yet
+    b._t += 5
+    assert b.hold_minerals() == 400 and b.minerals == 30
+    b.release_minerals(400)
+    b.townhalls = FakeUnits(list(b.townhalls) + [FakeUnit(T.NEXUS, (60, 41))])   # placed
+    b.minerals = 30
+    b._t += 5
+    assert b.hold_minerals() == 0 and b.exp_order is None
+
+
+def test_an_army_that_spends_everything_still_gets_its_third_on_time():
+    """Pass 2/3's failure: every mineral into army from 6:00. Income 1,000 a minute (two bases), a macro
+    look every 0.5 s that spends whatever it is allowed to on 100-mineral units."""
+    def third_at(save):
+        random.seed(3)
+        b = saving_bot(minerals=0, t=300.0, third=330.0)
+        old = kb.SAVE_FOR_BASE
+        kb.SAVE_FOR_BASE = old if save else [(0, 0.0)]
+        try:
+            while b._t < 600 and not b.orders:
+                b._t += 0.5
+                b.minerals += 1000 / 120
+                held = b.hold_minerals()
+                asyncio.run(b.expand())
+                b.minerals -= (b.minerals // 100) * 100          # the army takes the rest
+                b.release_minerals(held)
+        finally:
+            kb.SAVE_FOR_BASE = old
+        return b._t if b.orders else None
+    assert third_at(save=False) is None                         # never: the old behaviour
+    t = third_at(save=True)
+    assert t is not None and t <= 330 + 400 / (1000 / 60) + 2     # as soon as 400 can be saved
+
+
+def test_does_not_save_while_its_bases_are_attacked_or_without_a_free_spot():
+    b = saving_bot(minerals=200, t=400.0)
+    b.threats = FakeUnits([FakeUnit(T.ZEALOT, (22, 22), value=400)])
+    assert b.base_reserve() == 0
+    b.threats = FakeUnits()
+    b.enemy_structures = FakeUnits(list(b.enemy_structures) + [FakeUnit(T.PYLON, (61, 41)), FakeUnit(T.PYLON, (81, 61))])
+    assert b.base_reserve() == 0                                 # nowhere to put it
+    b.enemy_structures = FakeUnits([FakeUnit(T.NEXUS, (150, 150))])
+    assert b.base_reserve() == 400
+
+
+def test_saving_gives_up_for_a_while_then_tries_again():
+    b = saving_bot(minerals=0, t=400.0)
+    assert b.saving_for_base()
+    b._t += kb.SAVE_MAX_S + 1
+    assert not b.saving_for_base()
+    b._t += kb.SAVE_PAUSE_S - 2
+    assert not b.saving_for_base()
+    b._t += 3
+    assert b.saving_for_base()
+
+
+@pytest.mark.parametrize("mmr", [1500, 2920, 4800])
+def test_low_ranks_forget_to_save_more_often(mmr):
+    random.seed(9)
+    waits = []
+    for _ in range(300):
+        b = saving_bot(mmr=mmr, minerals=0, t=360.0, third=360.0)
+        while not b.saving_for_base() and b._t < 1000:
+            b._t += 1.0
+        waits.append(b._t - 360)
+    mean = sum(waits) / len(waits)
+    p = kb.knob(kb.SAVE_FOR_BASE, mmr)
+    assert mean == pytest.approx(kb.SAVE_RELOOK_S * (1 - p) / p, abs=6)
+    if mmr >= 4600:
+        assert max(waits) <= 1.0                                 # Master+: on time, every game
+
+
+def test_no_saving_for_the_natural_all_ins_or_at_the_most_bases():
+    b = saving_bot(minerals=0, t=400.0)
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS, (20, 20))])
+    assert not b.saving_for_base()                               # the opening natural is the build's business
+    b = saving_bot(minerals=0, t=400.0)
+    b.cfg["max_bases"] = 2
+    assert not b.saving_for_base()
+    b = saving_bot(minerals=0, t=400.0)
+    b.cheese = "proxy_gates"
+    assert b.base_reserve() == 0
+
+
+def test_worker_target_counts_the_base_being_built_and_not_the_mined_out_ones():
+    b = saving_bot(t=420.0)
+    b.macro_u = 1.0
+    b.cfg["max_workers"] = 99
+    two = b.mineral_slots()
+    assert two == 32
+    b.townhalls = FakeUnits(list(b.townhalls) + [FakeUnit(T.NEXUS, (60, 40))])     # third building
+    assert b.mineral_slots() == 48
+    b.mineral_field = FakeUnits(m for m in b.mineral_field if m.distance_to(Point2((20, 20))) > 12)   # main mined out
+    assert b.mineral_slots() == 32

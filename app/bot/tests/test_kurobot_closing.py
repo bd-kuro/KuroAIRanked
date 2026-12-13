@@ -446,3 +446,82 @@ def test_regroup_is_timeboxed():
     assert b.regroup_ok("wave", True)
     assert not b.regroup_ok("wave", False)
     assert b.regroup_ok("home", True)              # separate clock per group
+
+
+# ---- spending a maxed bank (MAXED_BANK; pass 3: 5,000-13,000 minerals at 200/200) ----
+
+def test_maxed_bank_brings_the_whole_upgrade_plan_due():
+    b = FakeBot(4800)
+    b.upgrade_plan = dict(first=300, pair1=None, lvl2=None, pair2=None, lvl3=None)   # a one-upgrade game
+    assert b.up_levels() == (1, 0)
+    b.supply_used, b.minerals = 196, kb.MAXED_BANK
+    assert b.up_levels() == (3, 3) and b.upgrade_buildings() == 2
+    b.minerals = kb.MAXED_BANK - 1
+    assert b.up_levels() == (1, 0)
+
+
+def test_maxed_bank_adds_the_second_upgrade_line_one_level_at_a_time():
+    from sc2.ids.upgrade_id import UpgradeId as U
+    b = FakeBot(4800)
+    assert b.maxed_upgrades() == []
+    b.supply_used, b.minerals = 196, 3000
+    assert b.maxed_upgrades() == [U.ZERGMELEEWEAPONSLEVEL1]
+    b.pending_upgrades = {U.ZERGMELEEWEAPONSLEVEL1: 0.5}
+    assert b.maxed_upgrades() == [U.ZERGMELEEWEAPONSLEVEL1]       # still researching: no level 2 yet
+    b.pending_upgrades = {U.ZERGMELEEWEAPONSLEVEL1: 1}
+    assert b.maxed_upgrades() == [U.ZERGMELEEWEAPONSLEVEL2]
+
+
+def test_maxed_bank_builds_more_production_and_one_more_base():
+    b = FakeBot(4800)
+    assert not b.bank_builds() and b.extra_prod() == 0
+    base = b.max_bases_now()
+    b.supply_used, b.minerals, b.vespene = 196, 1600, 0         # not a trading bank, still a maxed bank
+    assert b.bank_builds() and b.extra_prod() == kb.MAXED_EXTRA_PROD
+    assert b.max_bases_now() == base + 1
+    allin = FakeBot(4800, style="allin")
+    allin.supply_used, allin.minerals = 196, 1600
+    assert allin.max_bases_now() == allin.cfg["max_bases"]
+
+
+def test_trading_moves_out_past_a_small_raid_but_not_a_real_attack():
+    def goes(raid_value):
+        b = FakeBot(4800)
+        b.army(40, RALLY)                                         # 4,000
+        maxed(b)
+        b.threats = FakeUnits([FakeUnit(T.ZERGLING, (22, 22), value=raid_value)])
+        b.tick()
+        b.tick()
+        return b.attacking
+    assert goes(400)                                              # 10% of the army
+    assert not goes(2500)
+
+
+def test_maxed_bank_and_trading_thresholds():
+    b = FakeBot(4800)
+    b.supply_used, b.minerals, b.vespene = 200, 200, 0
+    assert not b.maxed_bank() and not b.trading()
+    b.minerals = kb.MAXED_BANK
+    assert b.maxed_bank() and not b.trading()                     # spends on upgrades, production, a base
+    b.vespene = kb.REMAX_BANK - kb.MAXED_BANK
+    assert b.trading()                                            # and with enough to remax, trades armies
+    b.supply_used = kb.MAXED_SUPPLY - 1
+    assert not b.maxed_bank() and not b.trading()                 # not maxed: it just makes units
+
+
+def test_pass4_decision_code_only_reads_its_own_state_and_vision():
+    """Saving for bases, the wave clock, the lapse alarm, units-before-research and the maxed bank use the
+    bot's own units, buildings, score and what its units see; nothing about the opponent's real state."""
+    import inspect
+    fns = (kb.KuroBot.saving_for_base, kb.KuroBot.base_reserve, kb.KuroBot.hold_minerals, kb.KuroBot.expand,
+           kb.KuroBot.mineral_slots, kb.KuroBot.wave_clock_ok, kb.KuroBot.main_attack_ready,
+           kb.KuroBot.alarmed_now, kb.KuroBot.quiet_moment, kb.KuroBot.on_unit_took_damage,
+           kb.KuroBot.queue_before_lapse, kb.KuroBot.hard_pressed, kb.KuroBot.maxed_bank,
+           kb.KuroBot.maxed_upgrades, kb.KuroBot.max_bases_now)
+    src = "".join(inspect.getsource(f) for f in fns)
+    for banned in ("all_units", "all_enemy_units", "debug", "show_map", "enemy_minerals", "_game_info.player",
+                   "raw_data", "observation"):
+        assert banned not in src, banned
+    # the only enemy reads are visible units (snapshots excluded where they would count as attackers)
+    assert "enemy_units.filter" in inspect.getsource(kb.KuroBot.alarmed_now)
+    assert "is_snapshot" in inspect.getsource(kb.KuroBot.alarmed_now)

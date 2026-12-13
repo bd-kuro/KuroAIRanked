@@ -169,3 +169,120 @@ def test_summary_line_for_the_pc_runs():
         b.update_lapse()
     line = b.attention_summary()
     assert line.startswith(f"attention: {len(b.lapses)} lapses") and "pokes 0" in line
+
+
+# ---- no lapse while defending (LAPSE_CALM_S; pass 3: 10-21 s lapses right after pulling the army home) ----
+
+def due_bot(mmr=3050):
+    b = FakeBot(mmr, t=600.0)
+    b.next_lapse_at = 600.0
+    return b
+
+
+def test_no_lapse_for_a_while_after_pulling_the_army_home_to_defend():
+    b = due_bot()
+    b.army(10, pos=(100, 100))
+    b.attacking = True
+    b.wave_tags = set(b.units.tags)
+    b.threats = FakeUnits([FakeUnit(T.ZEALOT, (22, 22), value=800)])
+    b.army_control()
+    assert any("pulling the army home" in ln for ln in b.lines)
+    b.threats = FakeUnits()                                     # the raiders walk off
+    while b._t < 600 + kb.LAPSE_CALM_S - 1:
+        b._t += 1.0
+        assert not b.update_lapse()
+    b._t += 2.0
+    assert b.update_lapse() and b.lapsing()
+
+
+def test_damage_and_raids_keep_it_alert():
+    b = due_bot()
+    asyncio.run(b.on_unit_took_damage(FakeUnit(T.PROBE, (22, 22)), 5.0))   # the game's under-attack alert
+    b._t += kb.LAPSE_CALM_S - 1
+    assert not b.update_lapse()
+    b._t += 2
+    assert b.update_lapse()
+    b = due_bot()
+    b.incident = dict(noticed=True)                              # a raid it is handling
+    b._t += 60
+    assert not b.update_lapse()
+
+
+def test_attackers_at_a_base_whose_town_hall_died_still_count():
+    """3000 PvAI, pass 3: a 16 s lapse while its natural was being killed (the nexus was already gone)."""
+    b = due_bot()
+    b.structures = FakeUnits([FakeUnit(T.PYLON, (60, 60)), FakeUnit(T.GATEWAY, (62, 60))])
+    b.enemy(4, (64, 61))
+    b._t += 60
+    assert not b.update_lapse()
+    b.enemy_units = FakeUnits()
+    b._t += 1
+    assert b.update_lapse()
+
+
+def test_home_army_sent_at_attackers_is_defending():
+    b = due_bot()
+    b.army(6, pos=(30, 30))
+    b.threats = FakeUnits([FakeUnit(T.ZEALOT, (25, 25), value=100)])
+    b.army_control()
+    assert b.last_alarm == b._t
+
+
+# ---- queued before looking away (LAPSE_QUEUE; pass 3: 3000 Protoss with 9 army units at 5:00) ----
+
+def test_the_step_a_lapse_starts_queues_production_and_nothing_else():
+    b = due_bot(2000)
+    b._t += 0.5
+    assert b.update_lapse() and b.lapse_queue_due
+    gate = SimpleNamespace(tag=1, type_id=T.GATEWAY, is_structure=True, orders=[])
+    larva = SimpleNamespace(tag=2, type_id=T.LARVA, is_structure=False, orders=[])
+    stalker = SimpleNamespace(tag=3, type_id=T.STALKER, is_structure=False, orders=[])
+    acts = [SimpleNamespace(unit=gate, ability=A.GATEWAYTRAIN_STALKER, target=None, queue=False),
+            SimpleNamespace(unit=larva, ability=A.LARVATRAIN_DRONE, target=None, queue=False),
+            SimpleNamespace(unit=stalker, ability=A.ATTACK, target=None, queue=False)]
+    b.lapse_queueing = True                                      # (set by queue_before_lapse)
+    out = b.human_filter(acts)
+    assert [a.unit.tag for a in out] == [1, 2] and b.lapse_dropped == 1
+    assert b.human_filter(acts) == []                            # only that one step
+
+
+def test_the_step_runs_the_queue_once_when_a_lapse_starts():
+    b = FakeBot(2000, t=600.0)
+    b.townhalls = FakeUnits([FakeUnit(T.HATCHERY, (20, 20))])
+    b.next_lapse_at = 600.0
+    b.last_macro = b.last_army = b.last_distribute = -99.0
+    names = []
+
+    async def safe(name, fn):
+        names.append(name)
+        if name == "queue":
+            b.lapse_queue_due = False
+
+    async def no_gg():
+        return False
+    b._safe, b.maybe_gg, b.take_sample = safe, no_gg, lambda: None
+    asyncio.run(b._step(0))
+    assert "queue" in names
+    names.clear()
+    b._t += 1.0
+    asyncio.run(b._step(1))
+    assert "queue" not in names and "army" not in names
+
+
+def test_queue_trains_on_idle_buildings_with_the_races_pick(monkeypatch):
+    from sc2.data import Race
+    b = due_bot(3050)
+    b.race = Race.Protoss
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS, (20, 20))])
+    called = []
+    monkeypatch.setattr(b, "make_workers", lambda t: called.append(("workers", t, b.distracted)))
+
+    async def units():
+        called.append(("army", None, b.distracted))
+    monkeypatch.setattr(b, "protoss_units", units)
+    monkeypatch.setattr(b, "wants_army", lambda: True)
+    b.distracted = True                                          # a distracted macro look is not a queue
+    b.lapse_queue_due = True
+    asyncio.run(b.queue_before_lapse())
+    assert called == [("workers", T.PROBE, False), ("army", None, False)]
+    assert b.lapse_queueing and not b.lapse_queue_due and b.distracted
