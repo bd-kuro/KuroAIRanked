@@ -197,6 +197,17 @@ function Raw:DistanceFromFountain() return dist(self._loc, W.fountain[self._team
 function Raw:GetAbilityByName(n) return self._abByName[n] end
 function Raw:GetAbilityInSlot(i) return self._abilities[i + 1] end
 function Raw:GetItemInSlot(i) return self._items[i] end
+-- (for the team brain, kl/team: answers of the right type for what it reads of its own heroes)
+function Raw:IsBot() return not self._human end
+function Raw:FindItemSlot(name)
+	for slot, it in pairs(self._items) do if it ~= nil and it._name == name then return slot end end
+	return -1
+end
+function Raw:WasRecentlyDamagedByHero(h, t) return self._hitByHero ~= nil and W.time - self._hitByHero <= t end
+function Raw:GetRespawnTime() return self._alive and 0 or math.max(0, (self._respawnAt or W.time) - W.time) end
+function Raw:HasBuyback() return self._buyback ~= false end
+function Raw:GetBuybackCost() return self._buybackCost or 1500 end
+function Raw:GetMostRecentPing() return self._ping or { location = self._loc, time = -1000, normal_ping = true, player_id = self._pid } end
 
 local function near(self, radius, pred)
 	if radius > 1600 then radius = 1600 end
@@ -213,6 +224,7 @@ function Raw:GetNearbyHeroes(r, enemies) return near(self, r, function(u) return
 function Raw:GetNearbyLaneCreeps(r, enemies) return near(self, r, function(u) return u._kind == "creep" and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyCreeps(r, enemies) return near(self, r, function(u) return (u._kind == "creep" or u._kind == "neutral") and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyNeutralCreeps(r) return near(self, r, function(u) return u._kind == "neutral" end) end
+function Raw:GetNearbyBarracks(r, enemies) return near(self, r, function(u) return u._kind == "barracks" and (u._team ~= self._team) == (enemies and true or false) end) end
 function Raw:GetNearbyTowers(r, enemies) return near(self, r, function(u) return u._kind == "tower" and (u._team ~= self._team) == (enemies and true or false) end) end
 
 -- orders
@@ -387,6 +399,21 @@ function IsLocationVisible(loc)
 	return false
 end
 function GetIncomingTeleports() return W.teleports end
+-- (for the team brain: the scoreboard, buildings and lanes it reads; no barracks or Roshan in this arena)
+function GetHeroKills(pid) return (W.kills and W.kills[pid]) or 0 end
+function GetBarracks(team, id) return nil end
+function GetRoshanKillTime() return W.roshanKill or 0 end
+function GetLaneFrontAmount(team, lane)
+	local f = W.front[lane]
+	if f == nil then return 0.5 end
+	local a, b = W.ancient[team]._loc, W.ancient[team == TEAM_RADIANT and TEAM_DIRE or TEAM_RADIANT]._loc
+	local dx, dy = b.x - a.x, b.y - a.y
+	return math.max(0, math.min(1, ((f.x - a.x) * dx + (f.y - a.y) * dy) / (dx * dx + dy * dy)))
+end
+function GetAmountAlongLane(lane, loc)
+	local f = W.front[lane] or Vector(0, 0, 0)
+	return { amount = 0.5, distance = dist(f, loc) }
+end
 function GetLaneFrontLocation(team, lane, delta)
 	local f = W.front[lane]
 	if f ~= nil then
@@ -407,6 +434,10 @@ function GetUnitList(kind)
 				if u._kind == "hero" and u._team ~= team and visibleTo(u, team) then out[#out + 1] = u end
 			elseif kind == UNIT_LIST_ALLIED_HEROES then
 				if u._kind == "hero" and u._team == team then out[#out + 1] = u end
+			elseif kind == UNIT_LIST_ALLIED_CREEPS then
+				if u._kind == "creep" and u._team == team then out[#out + 1] = u end
+			elseif kind == UNIT_LIST_ENEMY_CREEPS then
+				if u._kind == "creep" and u._team ~= team and visibleTo(u, team) then out[#out + 1] = u end
 			else
 				error("kl_sim: GetUnitList kind not modelled: " .. tostring(kind), 2)
 			end

@@ -127,7 +127,17 @@ function T.Assign(ctx, out)
 	a.loc, a.hpPct, a.alive = ctx.me.loc, ctx.me.hpPct, true
 	local s = Coord.Skill(bot)
 	local per = Coord.Persona(bot)
+	-- A bot in a fight (an enemy it sees is on it, or its read says take it) fights: the team's walks to a building
+	-- or to Roshan do not pull it out of one (the core's fight and retreat intents decide). The person's orders still do.
+	local F = ctx.fight
+	local busy = false
+	if F ~= nil and (F.seen or 0) > 0 then
+		busy = F.shouldFight or (F.threatToMe or 0) > 0
+		if not busy and F.target ~= nil and F.target.loc ~= nil then busy = U.dist(F.target.loc, ctx.me.loc) < knob("team_fight_near", 900) end
+	end
+	tm.inFight = busy
 	local function add(it, level)
+		if busy and (level or 1) < 6 and it.kind ~= "retreat" and it.kind ~= "fight" and it.kind ~= "gank" then return it end
 		it.src = "team"
 		it.level = level or 1
 		out[#out + 1] = it
