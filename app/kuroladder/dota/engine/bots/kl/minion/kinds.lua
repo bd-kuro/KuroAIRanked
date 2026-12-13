@@ -76,9 +76,11 @@ M.PATTERNS = {
 	{ "npc_dota_creep_", "creep" },                                                     -- a dominated lane creep
 }
 
+local function index(u, f) return u[f] end
 local function call(u, f, ...)
-	local fn = u[f]
-	if type(fn) ~= "function" then return nil end
+	if u == nil then return nil end
+	local okI, fn = pcall(index, u, f)
+	if not okI or type(fn) ~= "function" then return nil end
 	local ok, v = pcall(fn, u, ...)
 	if ok then return v end
 	return nil
