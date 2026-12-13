@@ -834,7 +834,8 @@ async function pageEvents() {
   let you;
   if (c.tier === "t1") you = `${PRO_MARK} <b>You are a pro this act.</b> Your Pro League bracket opens every Saturday at 20:00 and waits for you until the next one. Finish in the bottom ${mv} at the act's end and you drop to Challengers.`;
   else if (c.tier === "t2") you = `<b>You are in Challengers.</b> Every Saturday at 20:00 the members play a Challengers Week in two brackets of 16. Yours waits for you until the next one.${c.stage === "pro" ? ` Finish in the top ${mv} at the act's end to move up to the Pro League.` : ""}`;
-  else if (!lg.ranked) you = `The Legend League is open to anyone ranked on the main ladder. Finish your placements, then play Legend League games to climb toward Challengers.`;
+  else if (!lg.ranked) you = `The Legend League is open from Platinum 1 up. Finish your placements, then reach ${lg.line} MMR on any race to play it.`;
+  else if (lg.best < lg.line && !lg.games) you = `The Legend League is open from Platinum 1 up: reach ${lg.line} MMR on any race (you are at ${lg.best}) to play it and climb toward Challengers.`;
   else you = `You are in the Legend League${lg.place ? `, place ${lg.place} of ${lg.of}` : lg.games ? `, ${lg.min_games - lg.games} games from being placed` : ""}. ${c.stage === "legend" ? `Finish the act in its top ${c.t2_size || 32} to be in Challengers next act.` : `Finish the act near its top to move up to Challengers.`}`;
   const path = `<p style="margin:0 0 6px">${you}</p><p class="small muted" style="margin:0">${chlLine} ${proLine}</p>`;
   const card = (kind, title, text, ok, label) => `<div class="panel"><h2>${title}</h2><p class="muted" style="min-height:66px">${text}</p><button class="btn ${ok ? "red" : ""}" data-kind="${kind}" ${ok ? "" : "disabled"}>${label}</button></div>`;

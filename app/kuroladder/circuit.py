@@ -2,7 +2,7 @@
 
 Every tier is earned. Nobody is placed in one.
 
-  Legend League   An open ladder with a rating of its own: the way into Challengers. Anyone ranked on the main
+  Legend League   An open ladder with a rating of its own: the way into Challengers. Anyone at Platinum 1 or above on the main
                   ladder can play it, and everyone starts each act at the same Legend rating. A few hundred of
                   the ladder's stronger or busier bots play it in the background, plus lower-ranked bots who opt
                   in; their games are decided by hidden skill, the way tournament games between bots are. Your
@@ -32,7 +32,7 @@ import time
 import zlib
 
 from . import events as ev
-from .core import PRO_MIN_LADDER, season_bounds
+from .core import PRO_MIN_LADDER, season_bounds, lines
 
 T1_SIZE = 16
 T2_SIZE = 32
@@ -46,6 +46,7 @@ VERSION = 2             # events made by this version carry st["v"] = 2; older o
 
 # the Legend League
 LEGEND_START = 1000.0   # everyone's Legend rating at the start of an act
+LEGEND_V = 2            # 2: games start when the league opens; Platinum 1 and up only
 LEGEND_MIN_GAMES = 10   # games in an act to be placed in its standings (and to qualify for Challengers)
 LEGEND_STRONG = 200     # the ladder's top bots by MMR who play it
 LEGEND_BUSY = 8.0       # ... and bots this active (games a day, roughly) who are in the top half
@@ -205,16 +206,35 @@ class Circuit:
         g.setdefault("last", [])       # your last opponents
         return g
 
-    def _legend_for(self, key, start):
+    def _legend_for(self, key, start, now=None):
         g = self.legend()
-        if g["key"] != key:
-            g = dict(key=key, at=float(start) - float(start) % LEGEND_ROUND, m={}, last=[])
+        if g["key"] != key or g.get("v") != LEGEND_V:
+            # The bots' Legend games start when the league opens, not at the start of the act: an act that is already
+            # under way does not get its Legend games played out in one go (13 Dec 2026: the first save that opened
+            # mid-act had two weeks of games behind it, and bots far ahead of anyone who could join). Your own
+            # rating and record are kept if the league is only being restarted for that.
+            now = max(float(start), time.time() if now is None else float(now))
+            mine = g["m"].get("0") if g["key"] == key else None
+            g = dict(key=key, at=now - now % LEGEND_ROUND, m={"0": mine} if mine else {}, last=[], v=LEGEND_V)
             self._picked = 0.0
         return g
 
+    def legend_line(self):
+        """The MMR to play in the Legend League: Platinum 1 (the top third of Platinum)."""
+        ln = lines()["lines"]
+        return ln[3] + 2.0 * (ln[4] - ln[3]) / 3.0
+
+    def player_best_mmr(self):
+        p = self.L.player()
+        best = [e.get("mmr") or 0 for e in (p.get("races") or {}).values() if e.get("ranked")]
+        if p.get("ranked"):
+            best.append(p.get("mmr") or 0)
+        return max(best) if best else 0
+
     def _legend_pick(self, g):
         """Who plays the Legend League this act: the strongest, the busiest, and some who opt in. Once in, in for the act."""
-        ranked = sorted((b for b in self._bots() if self.L.sim.is_ranked(b)), key=lambda b: -b["mmr"])
+        line = self.legend_line()
+        ranked = sorted((b for b in self._bots() if self.L.sim.is_ranked(b) and b["mmr"] >= line), key=lambda b: -b["mmr"])
         if not ranked:
             return 0
         m = g["m"]
@@ -246,7 +266,7 @@ class Circuit:
 
     def legend_advance(self, until, key, start):
         """Play out the bots' Legend League games up to `until`, in rounds. Returns how many games were played."""
-        g = self._legend_for(key, start)
+        g = self._legend_for(key, start, until)
         dirty = self.L.store.get("legend") is None or (self.L.store.get("legend") or {}).get("key") != key
         bots = self.L.sim.bots
         if len(bots) < 50:                  # the shared ladder's roster has not loaded yet
@@ -316,7 +336,9 @@ class Circuit:
         if not self.L.act_info(time.time()):
             return "The shared ladder can't be reached right now."
         if not self.player_ranked():
-            return "The Legend League is open to anyone ranked on the main ladder. Finish your placements first."
+            return "The Legend League is open from Platinum 1 up. Finish your placements first."
+        if self.player_best_mmr() < self.legend_line():
+            return "The Legend League is open from Platinum 1 up (%d MMR on any race). You are at %d." % (round(self.legend_line()), round(self.player_best_mmr()))
         g = self.legend()
         if sum(1 for k in g["m"] if k != "0" and self._alive(int(k))) < 4:
             return "The Legend League fills up once the ladder has taken shape. Try again soon."
@@ -352,7 +374,7 @@ class Circuit:
         """One of your Legend League games is over: both Legend ratings move. MMR never does."""
         now = now or time.time()
         info = self.L.act_info(now) or self._fallback(now)
-        g = self._legend_for(info["key"], info["start"])
+        g = self._legend_for(info["key"], info["start"], now)
         g["m"].setdefault("0", [LEGEND_START, 0, 0])
         g["m"].setdefault(str(bot_id), [LEGEND_START, 0, 0])
         before = g["m"]["0"][0]
@@ -690,7 +712,7 @@ class Circuit:
             episode=ep, movers=MOVERS, t1_size=T1_SIZE, t2_size=T2_SIZE, pro_due=pro_due,
             legend=dict(rating=me["rating"], wins=me["wins"], losses=me["losses"], games=me["games"], placed=me["placed"],
                         place=me["place"], row=place, of=me["of"], members=len(rows), min_games=LEGEND_MIN_GAMES,
-                        can_play=why is None, why=why, top=top, ranked=self.player_ranked(),
+                        can_play=why is None, why=why, top=top, ranked=self.player_ranked(), line=round(self.legend_line()), best=round(self.player_best_mmr()),
                         last=c.get("legend_last")),
             league=self.view_rows(self.league_rows(key)) if c["t1"] else [],
             challengers=self.view_rows(self.challengers_rows(key)) if c["t2"] else [],

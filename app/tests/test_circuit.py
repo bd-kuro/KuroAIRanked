@@ -85,7 +85,18 @@ def test_circuit_is_earned():
     assert not {"pro_league", "challengers", "kwc"} & set(kinds_in(L, "2030-01"))
     assert all(not L.row(b, 1)["pro"] for b in list(L.sim.bots.values())[:300])
     assert not L.player_view()["pro"] and C.tier() is None
+    assert sum(v[1] + v[2] for v in C.legend()["m"].values() if v) == 0, "the league opened now: no games played out from the act's start"
+    C.tick(now + 4 * DAY, force=True)       # four days of Legend League later
     g = C.legend()
+    line = C.legend_line()
+    assert all(L.sim.bots[int(k)]["mmr"] >= line - 400 for k in g["m"] if k != "0"), "Platinum 1 and up only"
+    ranked(L, line - 300)
+    assert "Platinum 1" in (C.legend_why_not() or ""), C.legend_why_not()
+    p = L.player()
+    p["races"] = {r: e for r, e in p["races"].items() if r == "zerg"}
+    p["races"]["zerg"].update(ranked=False)
+    p["ranked"] = False
+    L.save_player(p)
     bots_in = [k for k in g["m"] if k != "0"]
     assert 100 <= len(bots_in) <= 400, len(bots_in)
     assert sum(v[1] + v[2] for v in g["m"].values()) > 500, "the bots have been playing it"
