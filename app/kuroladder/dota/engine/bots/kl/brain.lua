@@ -144,6 +144,21 @@ function M.Context(bot)
 	ctx.creeps.enemy = clean(bot:GetNearbyLaneCreeps(1200, true))
 	ctx.creeps.ally = clean(bot:GetNearbyLaneCreeps(1200, false))
 	ctx.creeps.neutral = clean(bot:GetNearbyNeutralCreeps(900))
+	-- who has hit the bot lately (review 4: Sven took 5292 hero damage in lane and dealt 778): a hero it sees that
+	-- swings at it or has just damaged it. Kept by player id; Move.LaneSpot and the lane act read it.
+	do
+		local hb = m.hitBy
+		if hb == nil then hb = {} m.hitBy = hb end
+		if me.lastHitByHero ~= nil and me.lastHitByHero < 0.5 then
+			for _, v in ipairs(ctx.foes or {}) do
+				if v.live and v.unit ~= nil and U.seen(v.unit) and v.pid ~= nil then
+					local okT, tg = pcall(v.unit.GetAttackTarget, v.unit)
+					local okD, dmg = pcall(bot.WasRecentlyDamagedByHero, bot, v.unit, 0.6)
+					if (okT and tg == bot) or (okD and dmg == true and U.dist(v.loc, me.loc) < (v.range or 150) + 400) then hb[v.pid] = GameTime() end
+				end
+			end
+		end
+	end
 	ctx.towers.enemy = clean(bot:GetNearbyTowers(1600, true))[1]
 	ctx.towers.ally = clean(bot:GetNearbyTowers(1600, false))[1]
 	ctx.swingCommitted = Attack.Committed(ctx)
@@ -207,19 +222,29 @@ local function coreIntents(ctx, out)
 	-- (L5: Sniper walked home five times, 33% of the lane, harassed down by Viper with nobody able to kill him.)
 	-- Home at 22% health; or at 35% when it has just had to run for its life and has nothing to heal with.
 	local healFrom = U.knob("kl_heal_hp", 0.22) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
-	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.4)) end
+	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.3)) end
+	-- something to heal with in the bag, or a salve on the courier's way (own/shop sets regenDue)
+	local function hasRegen()
+		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
+			local okS, slot = pcall(bot.FindItemSlot, bot, n)
+			if okS and type(slot) == "number" and slot >= 0 and slot <= 8 then return true end
+		end
+		return m.regenDue ~= nil and GameTime() < m.regenDue
+	end
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
-		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false end
+		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false
+		-- (L7/review 3: trips home are the biggest loss.) The salve arrived on the way home and the base is still
+		-- far: turn round and use it.
+		elseif me.hpPct >= U.knob("kl_heal_hard", 0.15) and (F.seen or 0) == 0 and ctx.fountain ~= nil
+			and U.dist(me.loc, ctx.fountain) > U.knob("kl_heal_turn", 4000) and hasRegen() then
+			m.healing = false
+			m.laneCareful = GameTime() + 6
+		end
 	elseif me.hpPct < healFrom and not F.shouldFight then
 		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
-		local regen = false
-		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
-			local okS, slot = pcall(bot.FindItemSlot, bot, n)
-			if okS and type(slot) == "number" and slot >= 0 and slot <= 8 then regen = true end
-		end
-		if not regen or me.hpPct < U.knob("kl_heal_hard", 0.15) then m.healing = true else m.laneCareful = GameTime() + 6 end
+		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) then m.healing = true else m.laneCareful = GameTime() + 6 end
 	end
 	if m.healing then
 		out[#out + 1] = { kind = "heal", score = (F.seen or 0) > 0 and 0.8 or 0.72, src = "core", ttl = 2, why = string.format("hp %.0f%%", me.hpPct * 100) }
@@ -329,6 +354,7 @@ function M.Decide(bot)
 		m.modeKind, m.intent, m.combo, m.healing = nil, nil, nil, false
 		if m.try ~= nil and m.ctx ~= nil then pcall(Attack.TryClose, m.ctx, "dropped") end
 		Stats.Clock(bot, nil, "dead", m.deadAt and (t - m.deadAt) or 0)
+		if m.ctx ~= nil then pcall(Stats.Tick, m.ctx) end          -- (review 4: a dead bot printed its minute line late)
 		m.deadAt = t
 		return nil
 	end

@@ -27,7 +27,7 @@ function M.Line(ctx, minute)
 	local function pct(k) return math.floor(100 * n("t_" .. k) / tot + 0.5) end
 	local err = n("tryErrN") > 0 and math.floor(1000 * n("tryErrSum") / n("tryErrN") + 0.5) or 0
 	return string.format("KLS %d pos=%d lh=%d dn=%d seen=%d tried=%d miss=%d den=%d/%d hit=%d casts=%d fights=%d left=%d sw=%d tp=%d near=%d"
-		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d",
+		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d",
 		minute, ctx.pos or 0, bot:GetLastHits(), bot:GetDenies(), s.lhSeen, s.lhTried, s.lhMiss, s.denySeen, s.denyTried, s.harass, s.casts,
 		s.fightsJoined, s.left, n("switches"), s.tps, n("creepsNear"),
 		n("lh_got"), n("lh_early"), n("lh_late"), n("lh_lost"), n("lh_dropped"),
@@ -38,6 +38,9 @@ function M.Line(ctx, minute)
 		math.floor(100 * n("laneOverrunT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5), math.floor(100 * n("laneSafeT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
 		math.floor(100 * n("laneEmptyT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
 		math.floor(100 * n("laneTravelT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
+		-- (review 3) ... before the first wave / a real gap at the lane. Only the last is a positioning number.
+		math.floor(100 * n("lanePreT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
+		math.floor(100 * n("laneGapT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
 		-- ns = creeps that died near and were never judged takeable, by reason:
 		-- not in the lane executor / plan forbade / outside the scan / attention lapse / too long a walk / no moment came / other
 		n("ns_notlane"), n("ns_plan"), n("ns_far"), n("ns_lapse"), n("ns_walk"), n("ns_wait"), n("ns_noeval") + n("ns_noscan"), m.lapses or 0)

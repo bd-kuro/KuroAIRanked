@@ -41,6 +41,22 @@ function M.SafeTo(ctx, loc)
 			loc = U.dist2(a, loc) < U.dist2(b, loc) and a or b
 		end
 	end
+	-- and round a neutral camp in the way (walking through pulls it)
+	for _, c in ipairs(ctx.creeps.neutral or {}) do
+		if U.seen(c) then
+			local cl = c:GetLocation()
+			local dx, dy, l = U.dir(me, loc)
+			local ex, ey, el = U.dir(me, cl)
+			if l > 300 and el < 650 and ex * dx + ey * dy > 0.2 then
+				local side = (ex * -dy + ey * dx) > 0 and -1 or 1
+				local w = (650 - el) / 650 * 1.3
+				local gx, gy = dx - dy * side * w, dy + dx * side * w
+				local gl = math.sqrt(gx * gx + gy * gy)
+				loc = Vector(me.x + gx / gl * 450, me.y + gy / gl * 450, 0)
+				break
+			end
+		end
+	end
 	return Attack.Move(ctx, loc)
 end
 
@@ -73,6 +89,18 @@ function M.Retreat(ctx, to)
 			if el < 900 and ex * dx + ey * dy > 0.3 then
 				local w = (900 - el) / 900
 				px, py = px - ex * w, py - ey * w
+			end
+		end
+	end
+	-- (review 4: Sven's walks home went through neutral camps and pulled them.) Round the neutrals it sees ahead.
+	for _, c in ipairs(ctx.creeps.neutral or {}) do
+		if U.seen(c) then
+			local ex, ey, el = U.dir(me, c:GetLocation())
+			if el < 650 and ex * dx + ey * dy > 0.2 then
+				local w = (650 - el) / 650
+				-- sideways, on the side the camp is not
+				local side = (ex * -dy + ey * dx) > 0 and -1 or 1
+				px, py = px + (-dy * side) * w * 1.3, py + (dx * side) * w * 1.3
 			end
 		end
 	end
@@ -116,6 +144,21 @@ M.Centroid = centroid
 -- Where to stand in lane between hits. plan: the role's lane plan. focus: a creep the bot is about to take (stand
 -- in reach of it). A ranged hero stands at its range from the enemy creeps on our side of the wave; a melee hero
 -- beside our front creeps; both further back the more the enemy heroes threaten.
+-- Enemy lane creeps the bot can see between 1200 and 1600 away (the engine's lists stop at 1200): their centre.
+function M.FarCreeps(ctx)
+	local ok, list = pcall(ctx.bot.GetNearbyLaneCreeps, ctx.bot, 1600, true)
+	if not ok or type(list) ~= "table" then return nil end
+	local x, y, n = 0, 0, 0
+	for _, c in ipairs(list) do
+		if U.seen(c) then
+			local l = c:GetLocation()
+			x, y, n = x + l.x, y + l.y, n + 1
+		end
+	end
+	if n == 0 then return nil end
+	return Vector(x / n, y / n, 0), n
+end
+
 function M.LaneSpot(ctx, plan, focus)
 	local me, bot = ctx.me, ctx.bot
 	local ec, en = centroid(ctx.creeps.enemy)
@@ -142,11 +185,26 @@ function M.LaneSpot(ctx, plan, focus)
 		local dx, dy = U.dir(ec, from)
 		local side = ((ctx.pid % 2) * 2 - 1) * (me.melee and 90 or 140)
 		spot = Vector(spot.x - dy * side, spot.y + dx * side, 0)
-	elseif ac ~= nil then
-		spot = U.toward(ac, base or me.loc, 150)
 	else
-		local front = GetLaneFrontLocation(ctx.team, ctx.lane, -250)
-		spot = front
+		-- no enemy creep within 1200. (Review 3: Sniper stood at his own tower with their wave 1270 to 1500 in
+		-- front of him; Sven and Axe followed their own wave up to the enemy tower and waited there.)
+		local fc = M.FarCreeps(ctx)
+		local et = ctx.towers.enemy
+		if fc ~= nil then
+			-- their wave is in sight further out: go and stand at it, as far back as with the wave at hand
+			local from = ac or base or me.loc
+			local back = me.melee and 230 or max(300, me.range - 60)
+			if an == 0 then back = max(back, 650) end
+			ec = fc
+			spot = U.toward(fc, from, back)
+		elseif ac ~= nil and et ~= nil and U.valid(et) and U.dist(ac, et:GetLocation()) < U.knob("kl_wait_tower", 1000) then
+			-- our wave is at their tower and theirs has not come yet: wait where the next waves will meet
+			spot = U.toward(ac, base or me.loc, U.knob("kl_wait_back", 600))
+		elseif ac ~= nil then
+			spot = U.toward(ac, base or me.loc, 150)
+		else
+			spot = GetLaneFrontLocation(ctx.team, ctx.lane, -250)
+		end
 	end
 	if spot == nil then return nil end
 	-- zone: stand between their hero and the wave when the trade is ours, so it cannot walk up to the creeps
@@ -169,6 +227,21 @@ function M.LaneSpot(ctx, plan, focus)
 	-- further from the creeps than it can still walk in for a last hit.)
 	local F = ctx.fight
 	local careful = (plan and plan.posture == "safe") or (F ~= nil and F.odds < U.knob("kl_spot_lost", 0.3) and me.hpPct < 0.7) or me.hpPct < 0.35
+	-- (review 4: Axe stood 55 to 300 from Sven all lane; the clamp below pulled Sven back into his reach.) Whoever
+	-- hit the bot in the last three seconds: out of its reach while careful or while the trade is not ours, and
+	-- no clamp to the creeps then. It still walks in for a last hit (the focus path above) and back out.
+	local hb, pushed = ctx.mem.hitBy, false
+	local losing = F ~= nil and F.odds < U.knob("kl_answer_odds", 0.5)
+	if hb ~= nil and (careful or losing) then
+		for _, v in ipairs(ctx.foes) do
+			local at = v.pid ~= nil and hb[v.pid] or nil
+			if v.live and v.loc and at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
+				local keep = (v.range or 150) + (v.hull or 24) + me.hull + U.knob("kl_hit_keep", 180)
+				local d = U.dist(spot, v.loc)
+				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
+			end
+		end
+	end
 	if careful then
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc then
@@ -177,7 +250,7 @@ function M.LaneSpot(ctx, plan, focus)
 				if d < keep then spot = U.away(spot, v.loc, keep - d) end
 			end
 		end
-		if ec ~= nil then
+		if ec ~= nil and not pushed then
 			local far = me.range + me.hull + (me.melee and U.knob("kl_spot_max_melee", 260) or U.knob("kl_spot_max", 380))
 			local d = U.dist(spot, ec)
 			if d > far then spot = U.toward(ec, spot, far) end

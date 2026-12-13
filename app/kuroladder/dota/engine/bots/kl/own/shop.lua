@@ -133,7 +133,11 @@ function M.Think(ctx)
 	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.55 and bot:IsAlive() and not has(bot, "item_flask")
 		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > U.knob("kl_flask_rebuy", 80)) then
 		m.flaskAt = t
-		if buy(ctx, bot, "item_flask") then return end
+		if buy(ctx, bot, "item_flask") then
+			m.regenInStash = GameTime()          -- the courier brings it at once (below), not with the next item
+			m.regenDue = GameTime() + U.knob("kl_regen_wait", 40)     -- the brain waits for it instead of walking home
+			return
+		end
 	end
 	-- the build
 	local e = q[m.shopI]
@@ -173,7 +177,10 @@ function M.Think(ctx)
 			elseif okV and type(stash) == "number" and stash > 0 and away and (state == COURIER_STATE_AT_BASE or state == COURIER_STATE_IDLE) then
 				-- wait for the item's other parts when the next one is nearly affordable (one trip, not two)
 				local nextCost = e and cost(e.part) or 1e9
-				if e == nil or secret(e.part) or gold + 100 < nextCost or stash > 900 then
+				-- (L7: Sven went home for 19% of the lane with a salve sitting in his stash, waiting for the next part)
+				local regenWaiting = m.regenInStash ~= nil and GameTime() - m.regenInStash < 60
+				if regenWaiting or e == nil or secret(e.part) or gold + 100 < nextCost or stash > 900 then
+					m.regenInStash = nil
 					m.courierAt = GameTime()
 					bot:ActionImmediate_Courier(c, COURIER_ACTION_TAKE_STASH_ITEMS)
 				end

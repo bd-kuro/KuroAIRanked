@@ -155,7 +155,9 @@ function M.lane(ctx, intent)
 	end
 	if ctx.mem.laneCareful ~= nil and GameTime() < ctx.mem.laneCareful then
 		plan.posture = "safe"
-		if me.melee then plan.harass = 0 end                -- a ranged hero still shoots from back there
+		-- a ranged hero still shoots from back there; a melee one stops trading only when it is really hurt
+		-- (review 4: with harass at 0 Sven never hit back)
+		if me.melee and me.hpPct < U.knob("kl_melee_trade_hp", 0.4) then plan.harass = 0 end
 		plan.careful = true
 	end
 	ctx.lanePlan = plan
@@ -201,6 +203,7 @@ function M.lane(ctx, intent)
 		if dt > 0 and dt < 1 then
 			local ecT = Move.Centroid(ctx.creeps.enemy)
 			if ecT ~= nil then
+				ctx.mem.sawWave = true
 				st.laneT = (st.laneT or 0) + dt
 				st.laneDist = (st.laneDist or 0) + dt * U.dist(me.loc, ecT)
 				if plan.careful then st.laneCarefulT = (st.laneCarefulT or 0) + dt end
@@ -208,8 +211,14 @@ function M.lane(ctx, intent)
 				if plan.posture == "safe" and not plan.careful then st.laneSafeT = (st.laneSafeT or 0) + dt end
 			else
 				st.laneEmptyT = (st.laneEmptyT or 0) + dt
-				-- ... of which: still on the way to the lane (more than 1500 from its front)
-				if front ~= nil and U.dist(me.loc, front) > 1500 then st.laneTravelT = (st.laneTravelT or 0) + dt end
+				-- (review 3) of which: on the way to the lane (more than 1500 from its front, or behind its own
+				-- tower on the base side) / before the first wave has come / a real gap at the lane
+				local ta = ctx.towers.ally
+				local behind = ta ~= nil and U.valid(ta) and ctx.base ~= nil and #ctx.creeps.ally == 0
+					and U.dist(me.loc, ctx.base) + 100 < U.dist(ta:GetLocation(), ctx.base)
+				if (front ~= nil and U.dist(me.loc, front) > 1500) or behind then st.laneTravelT = (st.laneTravelT or 0) + dt
+				elseif not ctx.mem.sawWave then st.lanePreT = (st.lanePreT or 0) + dt
+				else st.laneGapT = (st.laneGapT or 0) + dt end
 			end
 		end
 	end
@@ -229,6 +238,22 @@ function M.lane(ctx, intent)
 	end
 
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
+	-- answer: a hero that has just hit the bot and stands in reach gets hit back when the trade is at least even
+	-- (review 4). Not a roll on the harass rate: a player who is hit knows it.
+	if not soon and me.hpPct >= U.knob("kl_melee_trade_hp", 0.4) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil
+		and ctx.fight ~= nil and ctx.fight.odds >= U.knob("kl_answer_odds", 0.5) and not plan.freeze then
+		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 120 or 140))
+		local at = v ~= nil and v.pid ~= nil and ctx.mem.hitBy[v.pid] or nil
+		if at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
+			local tw = ctx.towers.enemy
+			if Threat.Tower(ctx, tw, me.loc) < 0.4 and Threat.Tower(ctx, tw, v.loc) < 0.4 and Rating.Reacted(bot, "answer", at) then
+				if Attack.Hit(ctx, v.unit, { kind = "harass" }) then
+					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
+					return true
+				end
+			end
+		end
+	end
 	if not soon and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
 		if v ~= nil then
