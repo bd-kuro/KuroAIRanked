@@ -105,3 +105,44 @@ function lane_minutes(minutes, think)
 	return died
 end
 """
+
+MIRROR = r"""
+-- a mid lane from 0:00 with one engine hero a side (same rating unless told otherwise), ten minutes, respawns.
+-- o: melee (both), ranged stats as a typical ranged mid; returns per side { lh, dn, deaths } at each minute asked.
+function mirror_lane(o)
+	S.W.time = 0
+	S.W.respawn = o.respawn or 20
+	S.W.front[LANE_MID] = Vector(0, 0, 0)
+	lane_towers()
+	local function mk(team, pid, s, melee)
+		-- real heroes, so each side reads the other's kit from the same tables it knows its own from
+		local def = { name = "npc_dota_hero_viper", team = team, pid = pid, loc = { s * 1700, s * 1700 }, hp = o.hp or 700, mana = 400,
+			dmg = o.dmg or 56, dmgVar = 6, range = 575, ap = 0.33, spa = 1.6, projSpeed = 1200, pos = 2, level = 3, hpRegen = o.regen or 2.5, armor = 3,
+			abilities = { { name = "viper_poison_attack", behavior = "target", range = 575, castPoint = 0.33, mana = 25, cd = 0, damage = 20 },
+				{ name = "viper_nethertoxin", behavior = "point", range = 900, castPoint = 0.2, mana = 70, cd = 14, radius = 380, damage = 80 },
+				{ name = "viper_corrosive_skin", behavior = "passive" } } }
+		if melee then
+			def.name, def.range, def.projSpeed, def.ap, def.hp = "npc_dota_hero_sven", 150, 0, 0.4, (o.hp or 700) + 100
+			def.abilities = { { name = "sven_storm_bolt", behavior = "target", range = 600, castPoint = 0.3, mana = 110, cd = 18, damage = 80, stun = 1.4 },
+				{ name = "sven_great_cleave", behavior = "passive" }, { name = "sven_warcry", behavior = "none", castPoint = 0.2, mana = 60, cd = 30 } }
+		end
+		return S.hero(def)
+	end
+	local a = mk(TEAM_RADIANT, 0, -1, o.melee or o.meleeA)
+	local b = mk(TEAM_DIRE, 5, 1, o.melee or o.meleeB)
+	local out = {}
+	local nextWave, nextMark = 0, 1
+	local marks = o.marks or { 5, 10 }
+	while nextMark <= #marks do
+		if S.W.time >= nextWave then spawn_wave() nextWave = nextWave + 30 end
+		S.frame(1 / 30, brain_think)
+		if S.W.time >= marks[nextMark] * 60 then
+			out[nextMark] = { a._lastHits or 0, a._denies or 0, a._deaths or 0, b._lastHits or 0, b._denies or 0, b._deaths or 0 }
+			nextMark = nextMark + 1
+		end
+	end
+	out.errors, out.violations = #S.W.errors, #S.W.violations
+	out.cancels = (a._swingCancels or 0) + (b._swingCancels or 0)
+	return out
+end
+"""

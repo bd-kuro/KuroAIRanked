@@ -47,7 +47,7 @@ local function observe(T, a, t)
 		-- an attack went off since the last look: a ranged one is now in the air toward what it was aimed at
 		local tgt = rec.target or target
 		local speed = projSpeed(a)
-		if speed > 0 and tgt ~= nil and U.valid(tgt) then
+		if speed > 0 and tgt ~= nil and U.seen(tgt) then
 			local d = max(0, U.dist(a:GetLocation(), tgt:GetLocation()) - U.hull(tgt))
 			T.shots[#T.shots + 1] = { target = tgt, land = last + d / speed, dmg = physical(tgt, a:GetAttackDamage()), from = a }
 		end
@@ -81,7 +81,7 @@ function M.Observe(bot, radius)
 	local shots, n = T.shots, 0
 	for i = 1, #shots do
 		local s = shots[i]
-		local keep = s.land > t - 0.1 and U.valid(s.target)
+		local keep = s.land > t - 0.1 and U.seen(s.target)
 		if keep and s.land <= t + 0.08 then
 			local hp = s.target:GetHealth()
 			if s.hp ~= nil and hp <= s.hp - 0.7 * s.dmg then keep = false end

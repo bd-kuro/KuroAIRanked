@@ -13,7 +13,7 @@ function M.OutOfTower(ctx, loc, margin)
 	local tw = ctx.towers.enemy
 	if tw == nil or not U.valid(tw) then return loc end
 	local tl = tw:GetLocation()
-	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + (margin or 60)
+	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + (margin or 140)
 	if U.dist(loc, tl) >= range then return loc end
 	if Threat.Tower(ctx, tw, loc) <= 0.15 and not ctx.avoidTower then return loc end
 	local from = ctx.base or ctx.me.loc

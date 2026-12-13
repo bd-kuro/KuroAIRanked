@@ -45,7 +45,7 @@ function M.Committed(ctx)
 		s.nextStart = last - ctx.me.ap + ctx.me.aps        -- swings begin one attack time apart
 	end
 	if s.fired then return false end
-	if not U.valid(s.target) then s.target = nil return false end
+	if not U.seen(s.target) then s.target = nil return false end
 	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then s.target = nil return false end
 	if s.animAt == nil then
 		-- in reach with the attack (about) ready: from here the turn and the swing belong to the hit
@@ -54,19 +54,38 @@ function M.Committed(ctx)
 			s.animAt = max(t, s.ready) + U.turnTime(ctx.bot, tl, ctx.turnRate) * 1.5
 			s.heldAt = t
 		elseif t > s.startedAt + 3 then
-			s.target = nil
+			M.Drop(ctx)
 			return false
 		else
 			return false
 		end
 	end
-	if t > s.animAt + ctx.me.ap + 0.25 then s.target = nil return false end     -- it should have fired: the game dropped it
+	if t > s.animAt + ctx.me.ap + 0.25 then
+		-- it should have fired by now
+		if U.dist(ctx.me.loc, s.target:GetLocation()) > U.reach(ctx.bot, s.target) + 15 then
+			s.animAt = nil                                  -- the target stepped out of reach: the bot is walking after it again
+			return false
+		end
+		if t <= s.animAt + ctx.me.ap + 0.8 then return true end      -- still in reach: a slow turn, the swing is on its way
+		M.Drop(ctx)
+		return false
+	end
 	return true
+end
+-- Give up an attack order that has not reached its attack point. The order is taken back with a stop, so it cannot
+-- begin its swing later, unnoticed, and be cut by the next move. Never called inside a swing.
+function M.Drop(ctx)
+	local s = sw(ctx)
+	if s.target ~= nil and not s.fired then
+		ctx.bot:Action_ClearActions(true)
+		ctx.acted = "stop"
+	end
+	s.target, s.animAt = nil, nil
 end
 -- A swing was ordered and the bot is still walking or turning to it.
 function M.Approaching(ctx)
 	local s = sw(ctx)
-	return s.target ~= nil and not s.fired and U.valid(s.target) and not M.Committed(ctx)
+	return s.target ~= nil and not s.fired and U.seen(s.target) and not M.Committed(ctx)
 end
 -- Is the bot still held by the part of the backswing its hands do not cut?
 function M.InBackswing(ctx)
@@ -97,7 +116,7 @@ function M.Start(ctx, target, kind)
 	local s = sw(ctx)
 	if M.Committed(ctx) then return s.target == target end
 	local t = GameTime()
-	if s.target == target and not s.fired and U.valid(target) and t - s.startedAt < 3 then return true end     -- already ordered
+	if s.target == target and not s.fired and U.seen(target) and t - s.startedAt < 3 then return true end     -- already ordered
 	local ready = max(t, s.nextStart)
 	ctx.bot:Action_AttackUnit(target, true)
 	s.target, s.kind = target, kind
@@ -124,6 +143,8 @@ function M.Move(ctx, loc)
 	-- do not spam the same move every frame (orders per minute are a human's)
 	if m.moveLoc ~= nil and U.dist2(m.moveLoc, loc) < 30 * 30 and GameTime() - (m.moveAt or -9) < 0.25 then return true end
 	ctx.bot:Action_MoveToLocation(loc)
+	local s = sw(ctx)
+	if s.target ~= nil and not s.fired then s.target, s.animAt = nil, nil end      -- the move replaced an attack order not yet begun
 	m.moveLoc, m.moveAt = loc, GameTime()
 	ctx.acted = "move"
 	return true
@@ -156,7 +177,7 @@ function M.LastHit(ctx, plan)
 		local landBy = s.firedAt + (s.fly or 0) + 0.12
 		if GameTime() >= landBy then
 			s.scored = s.startedAt
-			if s.target ~= nil and U.valid(s.target) then stats.lhMiss = stats.lhMiss + 1 end
+			if s.target ~= nil and U.seen(s.target) then stats.lhMiss = stats.lhMiss + 1 end
 		end
 	end
 	Predict.Observe(bot, 1200)
@@ -164,6 +185,7 @@ function M.LastHit(ctx, plan)
 	if seenSet == nil then seenSet = setmetatable({}, { __mode = "k" }) ctx.mem.lhSet = seenSet end
 	local best, bestScore, bestKind
 	local prep, prepWait
+	local prepEnemy, prepEnemyWait
 	local reachWalk = (me.melee and 350 or 250)
 	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
@@ -173,7 +195,7 @@ function M.LastHit(ctx, plan)
 		local list = enemy and ctx.creeps.enemy or ctx.creeps.ally
 		for i = 1, #list do
 			local c = list[i]
-			if U.valid(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5) and not (enemy and noLastHits) then
+			if U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5) and not (enemy and noLastHits) then
 				local d = U.dist(me.loc, c:GetLocation())
 				if d <= U.reach(bot, c) + reachWalk then
 					local id = idOf(c)
@@ -200,13 +222,18 @@ function M.LastHit(ctx, plan)
 						elseif w.prime and enemy and P.s >= U.knob("kl_prime_from", 0.45) then
 							local score = 10 - d * 0.005
 							if bestScore == nil or score > bestScore then best, bestScore, bestKind = c, score, "prime" end
-						elseif w.wait ~= nil and (prepWait == nil or w.wait < prepWait) and (enemy or prep == nil) then
-							prep, prepWait = c, w.wait
+						elseif w.wait ~= nil then
+							if enemy and (prepEnemyWait == nil or w.wait < prepEnemyWait) then prepEnemy, prepEnemyWait = c, w.wait end
+							if (prepWait == nil or w.wait < prepWait) and (enemy or prep == nil) then prep, prepWait = c, w.wait end
 						end
 					end
 				end
 			end
 		end
+	end
+	-- a deny or a prime hit must not cost the last hit that comes before the next swing would be ready
+	if best ~= nil and bestKind ~= "lh" and prepEnemyWait ~= nil and prepEnemyWait < me.aps + 0.35 then
+		best = nil
 	end
 	if best ~= nil then
 		if M.InBackswing(ctx) then return "swing" end
@@ -217,7 +244,11 @@ function M.LastHit(ctx, plan)
 		return "swing"
 	end
 	-- walking up to a creep that is no longer there to take: drop it (the caller's next move replaces the order)
-	if s.target ~= nil and not s.fired and (s.kind == "lh" or s.kind == "deny" or s.kind == "prime") then s.target = nil end
+	if s.target ~= nil and not s.fired and (s.kind == "lh" or s.kind == "deny" or s.kind == "prime") then
+		if M.Committed(ctx) then return "swing" end
+		M.Drop(ctx)
+	end
+	if prepEnemy ~= nil then return "prep", prepEnemy, prepEnemyWait end
 	if prep ~= nil then return "prep", prep, prepWait end
 	return nil
 end
@@ -228,7 +259,7 @@ end
 function M.Hit(ctx, target, opts)
 	local bot, me = ctx.bot, ctx.me
 	if M.Committed(ctx) then return true end
-	if not U.valid(target) then return false end
+	if not U.seen(target) then return false end
 	local tl = target:GetLocation()
 	local d = U.dist(me.loc, tl)
 	local reach = U.reach(bot, target)

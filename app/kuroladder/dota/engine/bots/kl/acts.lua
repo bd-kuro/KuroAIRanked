@@ -71,6 +71,20 @@ function M.lane(ctx, intent)
 	for _, c in ipairs(ctx.creeps.ally) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nA = nA + 1 end end
 	plan.overrun = (nA == 0 and nE >= 3) or (nA <= 1 and nE >= 5)
 	plan.noWalk = plan.overrun and me.melee and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
+	-- the wave has turned on the bot: two or more creeps hitting it is a trade no last hit pays for. Walk out of
+	-- their reach (they let go and go back to the creeps), unless it is healthy and only two are on it.
+	local onMe = 0
+	for _, c in ipairs(ctx.creeps.enemy) do
+		if U.valid(c) and c:GetAttackTarget() == bot then onMe = onMe + 1 end
+	end
+	if not Attack.Busy(ctx) and (onMe >= 3 or (onMe >= 2 and me.hpPct < U.knob("kl_creep_aggro_hp", 0.75))) then
+		local ec = Move.Centroid(ctx.creeps.enemy)
+		ctx.mem.dragAt = GameTime()
+		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
+	end
+	if ctx.mem.dragAt ~= nil and GameTime() - ctx.mem.dragAt < 1.2 and onMe >= 1 and not Attack.Busy(ctx) then
+		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
+	end
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
 	local soon = res == "prep" and wait ~= nil and wait < me.aps + 0.25

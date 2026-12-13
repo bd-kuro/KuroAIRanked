@@ -595,6 +595,17 @@ end
 
 function S.step(dt)
 	W.time = W.time + dt
+	-- heroes come back at their fountain (W.respawn = seconds; nil = they stay dead)
+	if W.respawn ~= nil then
+		for _, u in pairs(W.byPid) do
+			if not u._alive and u._diedAt ~= nil and W.time - u._diedAt >= W.respawn then
+				u._alive, u._hp, u._mana, u._diedAt = true, u._maxHp, u._maxMana, nil
+				u._loc = Vector(W.fountain[u._team].x, W.fountain[u._team].y, 0)
+				u._atk, u._move, u._cast, u._stunUntil = nil, nil, nil, nil
+				u._deaths = (u._deaths or 0) + 1
+			end
+		end
+	end
 	for i = 1, #W.units do
 		local u = W.units[i]
 		if u._alive then stepUnit(u, dt) end
