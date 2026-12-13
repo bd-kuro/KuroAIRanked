@@ -1,17 +1,44 @@
-"""The pro circuit (1.8.0): Challengers, the Pro League, moving up and down, the Kuro World Cup.
-python -m tests.test_circuit"""
+"""The pro circuit (v2): every tier is earned. The Legend League, Challengers forming from it, the Pro League
+forming from Challengers a full act later, the movers, the World Cup only once there are pros, and the one-time
+migration of saves whose Pro League was filled from the ladder.
+python -m pytest -q tests/test_circuit.py   (or: python -m tests.test_circuit)"""
+import json
 import os
 import random
 import tempfile
 import time
 
-os.environ["KL_DATA"] = tempfile.mkdtemp()
-
-from kuroladder import events as ev  # noqa: E402
-from kuroladder.circuit import saturdays  # noqa: E402
-from kuroladder.game import Ladder  # noqa: E402
+from kuroladder import events as ev
+from kuroladder.circuit import LEGEND_MIN_GAMES, MOVERS, T1_SIZE, T2_SIZE, saturdays
 
 DAY = 86400
+
+
+def fresh_ladder(seed=7):
+    """A private ladder that has taken shape, on its own data folder, with the act under the test's control."""
+    os.environ["KL_DATA"] = tempfile.mkdtemp()
+    from kuroladder.game import Ladder
+    L = Ladder()
+    L.onboard("Tester", "unsure", "zerg")
+    rng = random.Random(seed)
+    for b in L.sim.bots.values():
+        b["s_wins"], b["s_losses"] = 3, 2
+        b["mmr"] = rng.uniform(1500, 5400)
+        b["season_peak"] = b["mmr"]
+    L.sim.invalidate()
+    L.refresh_lines(force=True)
+    now = time.time()
+    act = dict(key="2030-01", start=now - 20 * DAY, end=now + 10 * DAY, no=0)
+    L.act_info = lambda t=None: dict(act)
+    return L, act, now
+
+
+def ranked(L, mmr=3600.0):
+    p = L.player()
+    for e in p["races"].values():
+        e["ranked"], e["season_peak"] = True, mmr
+    p["ranked"], p["season_peak"], p["mmr"] = True, mmr, mmr
+    L.save_player(p)
 
 
 def win_out(L, eid):
@@ -28,151 +55,198 @@ def win_out(L, eid):
     return out
 
 
-def main():
-    L = Ladder()
-    L.onboard("Tester", "unsure", "zerg")
-    C = L.circuit
-    rng = random.Random(7)
-    for b in L.sim.bots.values():          # a ladder that has taken shape
-        b["s_wins"], b["s_losses"] = 3, 2
-        b["mmr"] = rng.uniform(1500, 5400)
-        b["season_peak"] = b["mmr"]
-    L.sim.invalidate()
-    L.refresh_lines(force=True)
-    now = time.time()
-    act = dict(key="2030-01", start=now - 20 * DAY, end=now + 10 * DAY, no=0)
-    L.act_info = lambda t=None: dict(act)
+def play_legend(L, outcome):
+    """One real Legend League game through the normal match flow."""
+    cur = L.find_match("legend", "zerg")
+    assert cur["mode"] == "legend" and cur["legend"] and cur["stakes"] is None, cur
+    c = L.current
+    mid = L.process_result(c, dict(outcome=outcome, duration=600, reason=""))
+    L.current = None
+    return c, mid
 
-    # 1. the circuit starts: 16 pros, and one Challengers and one Pro League week per Saturday so far
+
+def kinds_in(L, key):
+    return [r["kind"] for r in L.store.q("SELECT kind FROM events WHERE season=?", (key,))]
+
+
+def next_act(L, act, months=1, days=28):
+    act.update(key=f"2030-{int(act['key'][5:]) + months:02d}", start=act["end"], end=act["end"] + days * DAY, no=act["no"] + 1)
+
+
+# --------------------------------------------------------------------------- the whole road, act by act
+def test_circuit_is_earned():
+    L, act, now = fresh_ladder()
+    C = L.circuit
+
+    # 1. the first act: no Pro League, no Challengers, nobody wears a pro mark; the Legend League runs
     C.tick(now, force=True)
     c = C.state()
-    assert len(c["t1"]) == 16 and 0 not in c["t1"], c["t1"]
-    sats = len(saturdays(act["start"], now + 1))
-    assert sats >= 2
-    kinds = [r["kind"] for r in L.store.q("SELECT kind FROM events WHERE season='2030-01' AND status='finished'")]
-    assert kinds.count("challengers") == sats and kinds.count("pro_league") == sats, kinds
-    league = C.league_rows("2030-01")
-    assert len(league) == 16 and league[0]["points"] >= league[-1]["points"]
-    assert C.standings(("challengers",), "2030-01")
-    # running it again makes nothing new
-    assert C.tick(now, force=True) == 0
-    print("1 ok: the circuit starts with", sats, "weeks")
-
-    # 2. a pro gets the pro flag on ladder rows and opponent cards
-    pid = c["t1"][0]
-    assert L.row(L.sim.bots[pid], 1)["pro"] is True
-    other = next(b for b in L.sim.bots.values() if b["id"] not in c["t1"])
-    assert L.row(other, 99)["pro"] is False
-    print("2 ok: pro flag")
-
-    # 3. Challengers is closed until your act peak reaches Diamond
-    assert C.tier() is None
+    assert c["t1"] == [] and c["t2"] == [], (c["t1"], c["t2"])
+    assert not {"pro_league", "challengers", "kwc"} & set(kinds_in(L, "2030-01"))
+    assert all(not L.row(b, 1)["pro"] for b in list(L.sim.bots.values())[:300])
+    assert not L.player_view()["pro"] and C.tier() is None
+    g = C.legend()
+    bots_in = [k for k in g["m"] if k != "0"]
+    assert 100 <= len(bots_in) <= 400, len(bots_in)
+    assert sum(v[1] + v[2] for v in g["m"].values()) > 500, "the bots have been playing it"
+    rows = C.legend_rows()
+    assert rows[0]["placed"] and rows[0]["rating"] > 1000 and rows[-1]["rating"] < 1200
+    v = L.events_view()["circuit"]
+    assert v["stage"] == "legend" and not v["started"] and v["league"] == [] and v["challengers"] == []
+    assert v["legend"]["top"] and v["legend"]["members"] == len(rows)
+    assert not v["kwc"]["pro_league"]
     try:
-        C.open_for_player()
-        raise AssertionError("should be closed")
+        L.start_event("challengers")
+        raise AssertionError("no more Challengers Opens")
     except ValueError as e:
-        assert "Diamond" in str(e)
-    p = L.player()
-    for e in p["races"].values():
-        e["ranked"], e["season_peak"] = True, 3500.0
-    p["ranked"], p["season_peak"], p["mmr"] = True, 3500.0, 3500.0
-    L.save_player(p)
-    assert C.tier() == "t2"
-    print("3 ok: Challengers opens at Diamond")
+        assert "Legend League" in str(e)
+    assert C.tick(now, force=True) == 0, "running it again makes nothing"
 
-    # 4. your weekly Open: you play it, win it, get the trophy, and only one a week
-    e = C.open_for_player()
-    st = e["state"]
-    assert e["kind"] == "challengers_open" and ev.player_index(st) is not None and len(st["entrants"]) == 16
-    assert all(x["pid"] not in c["t1"] for x in st["entrants"]), "pros don't play Challengers"
-    assert L.events.active()["id"] == e["id"]
-    out = win_out(L, e["id"])
-    assert out["place"] == "Champion", out
-    assert L.player()["trophies"].get("challengers:Champion") == 1
+    # 2. your own Legend League games: closed until you are ranked, then real games that never touch MMR
     try:
-        C.open_for_player()
-        raise AssertionError("one Open a week")
-    except ValueError as err:
-        assert "this week" in str(err)
-    view = C.view()
-    assert view["tier"] == "t2" and view["open_done"] and not view["can_open"]
-    assert view["challengers"][0]["pid"] == 0 or any(r["pid"] == 0 for r in view["challengers"])
-    print("4 ok: Challengers Open won")
+        L.find_match("legend", "zerg")
+        raise AssertionError("not ranked yet")
+    except ValueError as e:
+        assert "placements" in str(e)
+    assert not v["legend"]["can_play"] and v["legend"]["why"]
+    ranked(L)
+    mmr = L.player()["mmr"]
+    c1, mid = play_legend(L, "win")
+    g = C.legend()
+    assert g["m"]["0"][1] == 1 and g["m"]["0"][0] > 1000
+    assert L.player()["mmr"] == mmr, "Legend games never change MMR"
+    m = L.match(mid)
+    assert m["kind"] == "legend" and m["score"]["legend"]["delta"] > 0, m.get("score", {}).get("legend")
+    for i in range(LEGEND_MIN_GAMES):
+        play_legend(L, "win" if i % 4 else "loss")
+    me = C.legend_me()
+    assert me["placed"] and me["place"] and me["games"] == LEGEND_MIN_GAMES + 1
+    assert L.player()["mmr"] == mmr and L.player()["s_wins"] == 0, "nor the ranked record"
+    assert L.events_view()["circuit"]["legend"]["place"] == me["place"]
+    # say you kept winning: you finish the act near the top
+    g = C.legend()
+    g["m"]["0"][0] = max(r[0] for r in g["m"].values()) + 300
+    L.store.set("legend", g)
 
-    # 5. a second win (as if next week) puts you clear at the top, and the act ends: top 4 up, bottom 4 down
-    C.state()
-    c = C.state()
-    c["opens"] = []
-    C.save(c)
-    win_out(L, C.open_for_player()["id"])
-    chl = C.standings(("challengers", "challengers_open"), "2030-01")
-    assert chl[0]["pid"] == 0, chl[:3]
-    before = list(C.state()["t1"])
-    bottom = [r["pid"] for r in C.league_rows("2030-01")][-4:]
-    act.update(key="2030-02", start=act["end"], end=act["end"] + 28 * DAY, no=1)
+    # 3. the act ends: the Legend League's top 32 form Challengers, you among them; still no Pro League
+    next_act(L, act)
     C.tick(act["start"] + 3600, force=True)
     c = C.state()
-    assert 0 in c["t1"] and len(c["t1"]) == 16, c["t1"]
-    assert not set(bottom) & set(c["t1"]), "bottom 4 dropped"
-    assert len(set(before) - set(c["t1"])) == 4
-    assert c["log"][0]["key"] == "2030-01" and len(c["log"][0]["up"]) == 4
-    assert C.tier() == "t1"
-    inbox = L.living.inbox()["items"]
-    assert any("Pro League next act" in i["text"] for i in inbox), inbox[:3]
-    print("5 ok: promoted to the Pro League")
+    old_legend = [r["pid"] for r in c["legend_last"]["rows"]]       # its last games were played out first
+    assert len(c["t2"]) == T2_SIZE and c["t2"] == old_legend, "the old act's top 32"
+    assert 0 in c["t2"] and c["t1"] == [] and c["t2_since"] == "2030-02"
+    assert c["log"][0]["formed"] == "challengers" and c["legend_last"]["key"] == "2030-01"
+    assert C.tier() == "t2" and not L.player_view()["pro"]
+    assert C.legend()["key"] == "2030-02" and "0" not in C.legend()["m"], "the Legend League starts over"
+    assert any("You made Challengers" in i["text"] for i in L.living.inbox()["items"])
+    v = L.events_view()["circuit"]
+    assert v["stage"] == "challengers" and v["pro_due"] and len(v["challengers"]) == T2_SIZE and v["league"] == []
 
-    # 6. as a pro, Saturday's Pro League week waits for you, and is forfeited when the next week starts
-    sats2 = saturdays(act["start"], act["end"])
-    C.tick(sats2[0] + 60, force=True)
+    # 4. Challengers Weeks: two brackets of 16 every Saturday; yours waits for you
+    sats = saturdays(act["start"], act["end"])
+    C.tick(sats[0] + 60, force=True)
+    weekly = L.store.q("SELECT name, status FROM events WHERE season='2030-02' AND kind='challengers'")
+    assert len(weekly) == 2 and {w["name"] for w in weekly} == {"Challengers Week 1, Group A", "Challengers Week 1, Group B"}, weekly
     run = L.events.active()
-    assert run and run["kind"] == "pro_league" and run["status"] == "running", run and run["kind"]
-    assert ev.pending_player_match(run["state"]) is not None
-    assert L.event_brief()["kind"] == "pro_league"
-    C.tick(sats2[1] + 60, force=True)
-    first = L.events.get(run["id"])
-    assert first["status"] == "finished" and first["state"]["player_place"] == "Top 16", first["state"]["player_place"]
-    nxt = L.events.active()
-    assert nxt and nxt["id"] != run["id"] and nxt["kind"] == "pro_league"
-    print("6 ok: Pro League weeks wait for you, then run out")
+    assert run and run["kind"] == "challengers" and ev.pending_player_match(run["state"]), run and run["kind"]
+    assert not {"pro_league", "kwc"} & set(kinds_in(L, "2030-02"))
+    out = win_out(L, run["id"])
+    assert out["place"] == "Champion" and L.player()["trophies"].get("challengers:Champion") == 1
+    C.tick(act["end"] - 3600, force=True)
+    while L.events.active():                            # your last week's bracket: withdraw, so the table is final
+        L.leave_event()
+    assert kinds_in(L, "2030-02").count("challengers") == 2 * len(sats)
+    table = C.challengers_rows("2030-02")
+    assert len(table) == T2_SIZE and table[0]["points"] > 0
 
-    # 7. the Kuro World Cup in an episode's last act: the 16 pros, seeded by points, you included
-    act.update(key="2030-03", start=act["end"], end=act["end"] + 30 * DAY, no=2)
+    # 5. the next act: Challengers has played a full act, so its top 16 form the Pro League
+    top16 = [r["pid"] for r in table[:T1_SIZE]]
+    next_act(L, act)
     C.tick(act["start"] + 3600, force=True)
     c = C.state()
-    assert 0 not in c["t1"] and c["log"][0]["down"][0]["pid"] in (0,) + tuple(r["pid"] for r in c["log"][0]["down"])
-    assert any(x["pid"] == 0 for x in c["log"][0]["down"]), "forfeiting every week drops you"
-    c["t1"][-1] = 0                        # say you stayed up
-    C.save(c)
-    C.tick(act["end"] - 5 * DAY, force=True)
-    kwc = L.store.one("SELECT * FROM events WHERE kind='kwc'")
-    assert kwc and kwc["name"] == "Kuro World Cup E1" and kwc["status"] == "running", kwc
-    import json
-    st = json.loads(kwc["state"])
-    assert ev.player_index(st) is not None and st["bo"] == [3, 3, 5, 7]
-    seeds = [x["seed"] for x in st["entrants"]]
-    assert sorted(seeds) == list(range(1, 17))
-    assert C.tick(act["end"] - 4 * DAY, force=True) == 0 or True
-    assert L.store.one("SELECT COUNT(*) n FROM events WHERE kind='kwc'")["n"] == 1
-    out = win_out(L, kwc["id"])
-    assert out["place"] == "Champion" and L.player()["trophies"].get("kwc:Champion") == 1
-    print("7 ok: Kuro World Cup")
+    assert c["t1"] == top16, (c["t1"], top16)
+    assert len(c["t2"]) == T2_SIZE and not set(c["t1"]) & set(c["t2"]), "Challengers fills up to 32 from the Legend League"
+    assert c["log"][0]["formed"] == "pro" and len(c["log"][0]["chl_up"]) == T2_SIZE - (T2_SIZE - T1_SIZE)
+    assert all(L.row(L.sim.bots[pid], 1)["pro"] for pid in c["t1"] if pid)
+    assert L.events_view()["circuit"]["stage"] == "pro"
 
-    # 8. the Tournaments page and the casual Kuro Cup still work; the old Major and Pro Cup are gone
-    v = L.events_view()
-    assert "circuit" in v and v["circuit"]["started"] and len(v["circuit"]["league"]) == 16
-    for kind in ("major", "pro"):
-        try:
-            L.start_event(kind)
-            raise AssertionError(kind)
-        except ValueError:
-            pass
+    # 6. weeks with both tiers, then the movers: top 4 of Challengers up, bottom 4 pros down,
+    #    bottom 4 of Challengers back to the Legend League, the best of the Legend League up
+    C.tick(act["end"] - 6 * DAY, force=True)       # act no 2 is an episode's last: the World Cup is played
+    k = kinds_in(L, "2030-03")
+    assert "pro_league" in k and "challengers" in k and k.count("kwc") == 1, k
     while L.events.active():
         L.leave_event()
-    cup = L.start_event("cup")
-    assert cup["kind"] == "cup"
-    print("8 ok: page and Kuro Cup")
-    print("all circuit checks passed")
+    old_t1, old_t2 = list(C.state()["t1"]), list(C.state()["t2"])
+    chl = [r["pid"] for r in C.challengers_rows("2030-03")]
+    ups, chl_down = chl[:MOVERS], chl[-MOVERS:]
+    downs = [r["pid"] for r in C.league_rows("2030-03")][-MOVERS:]
+    next_act(L, act)
+    C.tick(act["start"] + 3600, force=True)
+    c = C.state()
+    assert len(c["t1"]) == T1_SIZE and len(c["t2"]) == T2_SIZE
+    assert set(ups) <= set(c["t1"]) and not set(downs) & set(c["t1"])
+    assert set(downs) <= set(c["t2"]) and not set(chl_down) & set(c["t2"])
+    e = c["log"][0]
+    assert [x["pid"] for x in e["up"]] == ups and len(e["down"]) == MOVERS and len(e["chl_down"]) == MOVERS
+    legend_up = [x["pid"] for x in e["chl_up"]]
+    assert len(legend_up) == MOVERS and set(legend_up) <= set(c["t2"]) and not set(legend_up) & (set(old_t1) | set(old_t2))
+    last = [r["pid"] for r in c["legend_last"]["rows"]]
+    seen = [pid for pid in last if pid in legend_up]
+    assert seen == legend_up[:len(seen)], "the best of the Legend League first"
+    json.dumps(c), json.dumps(C.legend()), json.dumps(L.events_view())
+
+
+def test_no_world_cup_without_a_pro_league():
+    L, act, now = fresh_ladder(seed=3)
+    act["no"] = 2                                       # an episode's last act, its last days
+    L.circuit.tick(act["end"] - 2 * DAY, force=True)
+    assert "kwc" not in kinds_in(L, "2030-01") and L.circuit.state()["kwc"] == []
+
+
+def test_too_few_in_the_legend_league():
+    """Challengers only forms once at least 16 have been placed in the Legend League."""
+    L, act, now = fresh_ladder(seed=5)
+    act.update(start=now - 3600, end=now + 3600)        # a two-hour act: nobody gets placed in it
+    C = L.circuit
+    C.tick(now, force=True)
+    assert not any(r["placed"] for r in C.legend_rows())
+    next_act(L, act)
+    C.tick(act["start"] + 60, force=True)
+    assert C.state()["t2"] == [] and C.state()["t1"] == []
+
+
+def test_migration_of_an_old_save():
+    L, act, now = fresh_ladder(seed=11)
+    C = L.circuit
+    # a save from before: the Pro League filled from the ladder's top 16, Challengers weeks already played
+    top = sorted(L.sim.bots.values(), key=lambda b: -b["mmr"])[:16]
+    L.store.set("circuit", dict(key="2030-01", t1=[b["id"] for b in top], acts={"2030-01": 0}, done=[1, 2], kwc=[],
+                                log=[dict(key="2029-12", up=[], down=[], champion=None, ts=now)], opens=[1]))
+    C._pros = None
+    others = [b for b in L.sim.bots.values() if b["id"] not in {x["id"] for x in top}][:15]
+    st = ev.new_state("challengers", [ev.entrant(b, 0) for b in others] + [dict(pid=0, name="Tester", clan="", race="zerg", mmr=3000, seed=0)])
+    while ev.pending_player_match(st):
+        ev.report_player_game(st, True, dict(map="x", dur=600))
+        ev.progress(st, L.sim)
+    old = L.store.run("INSERT INTO events (kind,name,created,finished,status,season,state) VALUES (?,?,?,?,?,?,?)",
+                      ("challengers_open", "Challengers Open #1", now - DAY, now - DAY, "finished", "2030-01", json.dumps(st)))
+    assert L.row(top[0], 1)["pro"] is True, "before: a pro badge"
+    C.tick(now, force=True)
+    c = C.state()
+    assert c["v"] == 2 and c["t1"] == [] and c["t2"] == [] and c["log"] == []
+    assert not any(L.row(b, 1)["pro"] for b in top) and not L.player_view()["pro"] and C.tier() is None
+    assert C.standings(("challengers", "challengers_open"), "2030-01") == [], "old events count for nothing"
+    assert L.events.get(old)["status"] == "finished" and any(e["id"] == old for e in L.events.list(40)), "history stays"
+    news = [i["text"] for i in L.living.inbox()["items"]]
+    assert sum("every tier is now earned" in t for t in news) == 1
+    C.tick(now + 120, force=True)
+    assert sum("every tier is now earned" in i["text"] for i in L.living.inbox()["items"]) == 1, "only once"
+    assert L.events_view()["circuit"]["stage"] == "legend"
 
 
 if __name__ == "__main__":
-    main()
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(name, "ok")

@@ -178,7 +178,8 @@ def update_presence():
         small_text = f"{rank} · {pv['mmr']} MMR" if pv.get("ranked") else rank
         c = L.current
         if c and c["phase"] in ("launching", "playing"):
-            mode = {"ranked": "Ranked", "unranked": "Unranked", "event": (c.get("series") or {}).get("event", "Tournament")}[c["mode"]]
+            mode = {"ranked": "Ranked", "unranked": "Unranked", "legend": "Legend League",
+                    "event": (c.get("series") or {}).get("event", "Tournament")}.get(c["mode"], "StarCraft II")
             PRESENCE.set(f"{mode} · {rank}" if rank else mode,
                          f"vs {c['card']['name']} ({c['bot_race'].capitalize()}) · {MAP_NAMES.get(c['map'], c['map'])}",
                          small, small_text, start=c.get("launched"))

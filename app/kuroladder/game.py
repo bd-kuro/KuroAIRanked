@@ -801,6 +801,7 @@ class Ladder:
             event_id = None
             series = None
             custom = None
+            legend = None
             if mode == "event":
                 e = self.events.active()
                 if not e:
@@ -822,6 +823,13 @@ class Ladder:
                 used = [g.get("map") for g in m["games"]]
                 fresh = [x for x in maps if x not in used]
                 maps = fresh or maps
+            elif mode == "legend":
+                # a Legend League game: a bot near your Legend rating; it moves Legend ratings, never MMR
+                try:
+                    self.circuit.tick()
+                except Exception:
+                    pass
+                b, legend = self.circuit.legend_opponent()
             elif mode == "unranked":
                 try:
                     want = float(opts.get("mmr") or p["mmr"])
@@ -872,7 +880,7 @@ class Ladder:
                              loss=round(human_delta(p["mmr"], opp_est, False, games_now, self.sim.season_no, bool(placement), streak_now)))
                         if mode == "ranked" else None),
                 search_s=(round(self.rng.uniform(2.5, 7.0), 1) if s.get("search_feel", True) and mode == "ranked" else 0.5),
-                test_note=None,
+                test_note=None, legend=legend,
                 status={}, result_id=None, error=None,
             )
             return self.current_view()
@@ -882,7 +890,7 @@ class Ladder:
         if not c:
             return None
         out = {k: c.get(k) for k in ("token", "phase", "mode", "race", "map", "card", "placement", "stakes", "search_s",
-                                     "series", "result_id", "error", "event_id", "test_note")}
+                                     "series", "result_id", "error", "event_id", "test_note", "legend")}
         out["map_name"] = MAP_NAMES.get(c["map"], c["map"])
         out["bot_race"] = c["bot_race"] if c["card"]["race"] != "random" or c["phase"] not in ("found",) else "random"
         st = c.get("status") or {}
@@ -970,7 +978,7 @@ class Ladder:
                 raise ValueError(f"Could not start the game runner: {e}")
             c.update(phase="launching", proc=proc, dir=d, cfg=cfg, launched=time.time())
             self.store.set("running", dict(token=c["token"], pid=proc.pid, dir=d, snapshot={k: c[k] for k in
-                           ("token", "mode", "race", "map", "bot_id", "bot_race", "level", "event_id", "placement", "card", "series")}))
+                           ("token", "mode", "race", "map", "bot_id", "bot_race", "level", "event_id", "placement", "card", "series", "legend")}))
             return self.current_view()
 
     def poll(self):
@@ -1141,6 +1149,11 @@ class Ladder:
                             cb(b, won)
                         except Exception:
                             pass
+            if mode == "legend" and counted and b:
+                try:
+                    score["legend"] = self.circuit.legend_record(b["id"], outcome == "win", now)
+                except Exception:
+                    score["legend"] = None
             event_note = None
             if mode == "event" and c.get("event_id") and counted:
                 e = self.events.get(c["event_id"])
@@ -1780,20 +1793,20 @@ class Ladder:
                         circuit=self.circuit.view(), trophies=p.get("trophies", {}))
 
     def start_event(self, kind):
-        """kind: cup (a Kuro Cup around your MMR) or challengers (your weekly Challengers Open)."""
+        """kind: cup (a Kuro Cup around your MMR). Challengers is earned through the Legend League now (circuit.py):
+        its weeks come to its members by themselves."""
         with self.lock:
             p = self.player()
             if not p.get("onboarded"):
                 raise ValueError("Set up your profile first.")
-            if kind not in ("cup", "challengers"):
+            if kind == "challengers":
+                raise ValueError("Challengers is earned now: finish an act in the Legend League's top 32 to join it. "
+                                 "Its members play Challengers Week every Saturday at 20:00.")
+            if kind != "cup":
                 raise ValueError("Unknown tournament type.")
             self.tick()
-            if kind == "challengers":
-                self.circuit.tick(force=True)
-                e = self.circuit.open_for_player()
-            else:
-                pe = dict(name=p["name"], race=p["race"], mmr=p["mmr"])
-                e = self.events.create_for_player(kind, pe)
+            pe = dict(name=p["name"], race=p["race"], mmr=p["mmr"])
+            e = self.events.create_for_player(kind, pe)
             return self.event_view(e["id"])
 
     def leave_event(self):

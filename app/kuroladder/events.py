@@ -1,9 +1,11 @@
 """Tournaments.
 
   cup               Kuro Cup: 8 players around your MMR, single elimination, best of 1 (like the in-game ones)
-  challengers       Challengers Week: the weekly tier 2 event of the pro circuit (see circuit.py)
-  challengers_open  Challengers Open: your own weekly entry into tier 2, once your act peak is Diamond
-  pro_league        Pro League Week: the weekly tier 1 event, the 16 pros
+  challengers       Challengers Week: the weekly tier 2 event of the pro circuit, its 32 members in two brackets of 16
+                    (see circuit.py). If you are a member, your bracket waits for you until the next week.
+  challengers_open  Challengers Open: before the circuit's v2 anyone at Diamond could enter one. Not made any more;
+                    old ones stay in the list and on your shelf.
+  pro_league        Pro League Week: the weekly tier 1 event, the 16 pros (once the Pro League has formed)
   kwc               Kuro World Cup: once an episode, the 16 pros, the biggest title there is
 
   major, pro, pro_player   the Kuro Major and Pro Cups from before 1.8. They are not run any more, but
@@ -28,7 +30,7 @@ FORMATS = {
     "kwc": dict(name="Kuro World Cup", size=16, bo=[3, 3, 5, 7]),
 }
 # the kinds you can be playing in (the bots' own events are played out the moment they are made)
-PLAYER_KINDS = ("cup", "major", "pro_player", "challengers_open", "pro_league", "kwc")
+PLAYER_KINDS = ("cup", "major", "pro_player", "challengers_open", "challengers", "pro_league", "kwc")
 ROUND_NAMES = {8: ["Quarterfinals", "Semifinals", "Final"], 16: ["Round of 16", "Quarterfinals", "Semifinals", "Final"]}
 PRO_POINTS = [5, 15, 35, 60, 100]       # out in Ro16, QF, SF, runner-up, champion
 PLACE_NAMES = {8: ["Top 8", "Top 4", "Runner-up", "Champion"], 16: ["Top 16", "Top 8", "Top 4", "Runner-up", "Champion"]}
