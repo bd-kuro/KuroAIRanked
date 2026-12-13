@@ -1904,6 +1904,34 @@ def test_desires_are_weighed_against_the_objective(rt):
     clean(rt, "objective weighting")
 
 
+def test_wards_go_ahead_of_the_objective(rt):
+    """The base script plants at the nearest free spot. Now a support takes, among the spots within 3200, the one
+    that minimises its walk + w x the spot's distance to the objective's approach (w 0 at the bottom .. 1.5 at the
+    top). Installed as a wrapper of aba_ward_utility's GetClosest*WardSpot."""
+    def pick(mmr):
+        g = plan_game(rt, mmr, 22)
+        b = g.with_bot(4)
+        o = g.S(R).Objective(b)
+        home = g.W.ancient[R]._loc
+        dx, dy = home.x - o.loc.x, home.y - o.loc.y
+        n = (dx * dx + dy * dy) ** 0.5
+        ax, ay = o.loc.x + dx / n * 1500, o.loc.y + dy / n * 1500
+        V = g.env(R).Vector
+        g.event("place", pid=4, x=ax + dx / n * 1800, y=ay + dy / n * 1800, seconds=999)   # 1800 behind the approach
+        quiet(g, 0)
+        b = g.with_bot(4)
+        near = {"location": V(b._loc.x + 300, b._loc.y - 300, 0), "name": "near"}      # by the support, away from it
+        ahead = {"location": V(ax, ay, 0), "name": "ahead"}
+        far = {"location": V(o.loc.x + 9000, o.loc.y, 0), "name": "far"}
+        spots = rt.table({1: rt.table(near), 2: rt.table(ahead), 3: rt.table(far)})
+        sp = g.Sup(R).WardSpot(b, spots)
+        return sp and sp.name
+    assert pick(6000) == "ahead" and pick(100) in ("near", None)
+    text = open(os.path.join(hz.build(), "bots", "FunLib", "aba_ward_utility.lua"), encoding="utf-8").read()
+    assert "KSupW.WardSpot" in text and text.rstrip().endswith("return X")
+    clean(rt, "wards ahead")
+
+
 def test_plans_are_events_not_states(rt):
     """O2 (6000 on 1.8): the leading team was four together 44% of 30-40 and 57% after 40 (real 22-23%); the
     trailing team's push plans had a median of one hero and lasted 12 s. Now a siege lasts 75 s and the next waits
