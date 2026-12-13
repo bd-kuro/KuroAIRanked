@@ -320,6 +320,23 @@ end
 _BUY_HOOK = ("local okKuroBuy, KuroBuyB = pcall(require, GetScriptDirectory()..'/kuro/builds')\n"
              "local function KuroBuy(kind) if okKuroBuy and type(KuroBuyB) == 'table' and KuroBuyB.Allow then return KuroBuyB.Allow(GetBot(), kind) end return true end"
              " -- KuroLadder: Town Portal Scrolls, wards and dust by skill\n")
+_CHAT_HOOK = """
+-- KuroLadder: the base script's own chat is replaced (13 Dec 2026, Will: the "support me / buy me a coffee" welcome
+-- lines are cringe in every game). No welcome or workshop lines, no robotic "we estimate the probability" lines, and
+-- the trash talk is kept human but without slurs. Every language falls back to these.
+local KuroChat = {
+	welcome_msgs = {}, fretbots_wel_msgs = {}, newer_version = "",
+	say_will_lose = "gg", say_will_lose_2 = "gg wp", say_will_win = "we win this", say_will_win_2 = "we got this",
+	got_first_blood = { "fb", "first blood", "ez", "nice", "lets go" },
+	got_a_kill = { "?", "ez", "too slow", "nice try", "sit", "next", "gg", "unlucky" },
+	got_big_kill = { "where's your team?", "who's next", "?", "free" },
+	got_big_kill_2 = { "rampage lets go", "?", "unreal" },
+	got_big_kill_3 = { "?", "gg", "too easy" },
+	kill_streak_ended = { "...", "unlucky", "wp", "my bad" },
+	say_end = { "gg", "gg wp", "ggwp end it" },
+	no_more_talking = { "busy, later", "focus game", "after the game" },
+}
+"""
 _DEFEND_HOOK = """
 -- KuroLadder: a smurf core leaves an outer tower far from him to his team (kuro/skill.lua SmurfDefend)
 do
@@ -439,6 +456,13 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),
+    # the base script's chat (KuroChat above): no welcome/workshop lines, no position announcements, no slurs
+    (os.path.join("FunLib", "localization.lua"), "function X.Get(key)", _CHAT_HOOK),
+    (os.path.join("FunLib", "localization.lua"), "    local res = localeSet[key] or Localization['en'][key]", "    local res = KuroChat[key]\n    if res == nil then res = localeSet[key] or Localization['en'][key] end", "replace"),
+    ("mode_laning_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('say_play_pos') .. J.GetPosition(bot), false)", "-- (KuroLadder: no \"I will play position\" line)", "replace"),
+    ("mode_laning_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('pos_select_closed'), true)", "-- (KuroLadder: no \"position selection closed\" line)", "replace"),
+    ("mode_farm_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('say_play_pos')..J.GetPosition(bot), false)", "-- (KuroLadder: no \"I will play position\" line)", "replace"),
+    ("mode_farm_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('pos_select_closed'), true)", "-- (KuroLadder: no \"position selection closed\" line)", "replace"),
 ]
 HOOKS += ENGINE_HOOKS          # last: the engine's wrappers sit outside every other hook
 

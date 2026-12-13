@@ -85,7 +85,7 @@ local function fail(bot, where, err)
 	end
 	if bot.klErrors <= 12 or bot.klErrors % 50 == 0 then
 		local first = text:match("^[^\n]*") or text
-		U.note(bot, "KLE " .. where .. " " .. string.sub(first, -60) .. " @ " .. table.concat(chain, " < "), U.PING.engine_error, bot.klErrors)
+		U.note(bot, "KLE " .. where .. " " .. string.sub(first, -60) .. " @ " .. table.concat(chain, " < "))
 	end
 	if #times >= U.knob("kl_max_errors", 5) then
 		m.restUntil = t + U.knob("kl_error_rest", 60)
@@ -102,7 +102,20 @@ local function resting(bot)
 	return false
 end
 M.Resting = resting
-local function trace(err) return tostring(err) .. "\n" .. (debug and debug.traceback and debug.traceback("", 2) or "") end
+-- the error with the engine frames it came through, innermost first (built by hand: Dota's traceback text was
+-- showing one frame only)
+local function trace(err)
+	local out = tostring(err)
+	if debug and debug.getinfo then
+		for level = 2, 14 do
+			local i = debug.getinfo(level, "Sl")
+			if i == nil then break end
+			local src = tostring(i.short_src or "")
+			if src:find("kl[/\\]") and (i.currentline or 0) > 0 then out = out .. "\n" .. src .. ":" .. i.currentline end
+		end
+	end
+	return out
+end
 M.Fail = fail
 
 -- GetDesire of a wrapped mode file. kind: "laning" "attack" "retreat" "farm" "push_top" ... d0, t0: the file's own

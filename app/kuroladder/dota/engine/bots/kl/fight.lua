@@ -29,19 +29,26 @@ local function kitOf(name, level, cds, manaPct)
 		for _, ab in ipairs(hd.abilities) do
 			local row = Data[ab]
 			if row ~= nil and row.behavior ~= "passive" and not (cds and cds[ab] and t < cds[ab]) then
-				local al
+				-- the skill points a hero of this level has, spread over its three basic spells (review 1: every
+				-- basic spell at level 1 from hero level 1 made a level-1 lane read as lost). Below one point per
+				-- spell the spell counts by the chance it is the one that was skilled.
+				local al, share = 0, 1
 				if row.ult then al = (level >= 18 and 3) or (level >= 12 and 2) or (level >= 6 and 1) or 0
-				else al = min(4, math.floor((level + 1) / 2)) end
+				else
+					local pts = level - ((level >= 18 and 3) or (level >= 12 and 2) or (level >= 6 and 1) or 0)
+					local each = pts / 3
+					if each < 1 then al, share = 1, each else al = min(4, math.floor(each + 0.5)) end
+				end
 				if al > 0 then
 					local dmg = Cast.AtLevel(row.damage, al) or 0
 					local dps = Cast.AtLevel(row.dps, al)
 					if dps then dmg = dmg + dps * min(3, Cast.AtLevel(row.duration, al) or 3) end
-					burst = burst + dmg
+					burst = burst + dmg * share
 					local e = row.effect
 					if e then
 						local l = Cast.AtLevel(e.stun, al) or Cast.AtLevel(e.hex, al) or Cast.AtLevel(e.root, al) or Cast.AtLevel(e.taunt, al)
 							or Cast.AtLevel(e.sleep, al) or Cast.AtLevel(e.fear, al)
-						if l then lock = lock + l end
+						if l then lock = lock + l * share end
 					end
 				end
 			end
@@ -208,7 +215,10 @@ function M.Read(ctx, center, radius)
 	end
 	if seenN == 0 then m.fightOn = false end
 	F.shouldFight = m.fightOn == true
-	F.shouldLeave = seenN > 0 and F.odds < leave
+	-- "leave" with the same hold in time as the commitment: once it says leave it says so for kl_fight_hold seconds
+	local wantLeave = seenN > 0 and F.odds < leave
+	if wantLeave then m.leaveAt = t end
+	F.shouldLeave = wantLeave or (seenN > 0 and m.leaveAt ~= nil and t - m.leaveAt < hold and t >= m.leaveAt and F.odds < go)
 	-- damage aimed at the bot if it stays: enemies who reach it
 	local threat = 0
 	for i = 1, #them.heroes do

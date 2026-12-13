@@ -149,8 +149,23 @@ function Raw:GetBaseDamageVariance() return self._dmgVar or 0 end
 function Raw:GetAttackPoint() return self._ap end
 function Raw:GetSecondsPerAttack() return self._spa end
 function Raw:GetAttackProjectileSpeed() return self._projSpeed or 0 end
-function Raw:GetLastAttackTime() return self._lastAttack or -1 end
+function Raw:GetLastAttackTime()
+	if W.noLastAttack and self._kind ~= "hero" then return 0 end      -- a game whose creeps do not report it
+	return self._lastAttack or -1
+end
 function Raw:GetAttackTarget() local t = self._atk and self._atk.target if t ~= nil and t._alive then return t end return nil end
+function Raw:GetAttackSpeed() return self._attackSpeed or 1 end
+-- the attack animation: 1503 while a unit is in its attack cycle, the cycle 0..1 over one attack
+function Raw:GetAnimActivity()
+	local at = self._swingStart
+	if self._atk ~= nil and at ~= nil and W.time - at < self._spa then return 1503 end
+	return 1500
+end
+function Raw:GetAnimCycle()
+	local at = self._swingStart
+	if at == nil then return 0 end
+	return max(0, min(1, (W.time - at) / self._spa))
+end
 function Raw:GetBoundingRadius() return self._hull or 24 end
 function Raw:GetCurrentMovementSpeed() return self._ms or 300 end
 function Raw:GetArmor() return self._armor or 0 end
@@ -276,7 +291,16 @@ function Raw:Action_UseAbilityOnEntity(ab, target) order(self, { kind = "cast", 
 function Raw:Action_UseAbilityOnLocation(ab, loc) order(self, { kind = "cast", ab = ab, loc = Vector(loc.x, loc.y, 0) }) end
 -- projectiles a test puts in the air: W.tracking[unit] = { {location=, caster=, ability=, is_attack=, is_dodgeable=} },
 -- W.linear = { {location=, velocity=, radius=, caster=, ability=, handle=} }; runes: W.runes[id] = { loc = Vector, status = }
-function Raw:GetIncomingTrackingProjectiles() return (W.tracking and W.tracking[self]) or {} end
+function Raw:GetIncomingTrackingProjectiles()
+	local out = {}
+	for _, p in ipairs((W.tracking and W.tracking[self]) or {}) do out[#out + 1] = p end
+	if W.noShotApi then return out end
+	for i = 1, #W.shots do
+		local sh = W.shots[i]
+		if sh.target == self then out[#out + 1] = { location = sh.loc, caster = sh.from, is_attack = true, is_dodgeable = false } end
+	end
+	return out
+end
 function Raw:Action_PickUpRune(id)
 	W.orders = W.orders + 1
 	self._orders = (self._orders or 0) + 1
@@ -623,7 +647,7 @@ local function stepUnit(u, dt)
 			return
 		end
 		if not face(u, t._loc, dt) then return end
-		if W.time >= (u._nextSwing or -1) - 1e-9 then a.swingAt = W.time end
+		if W.time >= (u._nextSwing or -1) - 1e-9 then a.swingAt = W.time u._swingStart = W.time end
 		return
 	end
 	if u._move ~= nil then

@@ -12,7 +12,8 @@ local function track()
 	local T = Tracks[team]
 	local t = GameTime()
 	if T == nil or t < T.t - 1 then
-		T = { t = t, att = setmetatable({}, { __mode = "k" }), shots = {}, cache = setmetatable({}, { __mode = "k" }), cacheAt = -1 }
+		T = { t = t, att = setmetatable({}, { __mode = "k" }), shots = {}, cache = setmetatable({}, { __mode = "k" }), cacheAt = -1,
+			probe = { looks = 0, target = 0, lastMoved = 0, anim = 0, cycMax = 0, otherAct = 0 } }
 		Tracks[team] = T
 	end
 	T.t = t
@@ -43,18 +44,71 @@ local function observe(T, a, t)
 	rec.at = t
 	local last = a:GetLastAttackTime() or -1
 	local target = a:GetAttackTarget()
+	-- what the API actually gives for lane creeps, counted for the KLA trace line (M.Probe)
+	if a:IsCreep() then
+		local pr = T.probe
+		pr.looks = pr.looks + 1
+		if target ~= nil then pr.target = pr.target + 1 end
+		if last > rec.last + 0.001 then pr.lastMoved = pr.lastMoved + 1 end
+	end
 	if last > rec.last + 0.001 then
 		-- an attack went off since the last look: a ranged one is now in the air toward what it was aimed at
 		local tgt = rec.target or target
 		local speed = projSpeed(a)
 		if speed > 0 and tgt ~= nil and U.seen(tgt) then
 			local d = max(0, U.dist(a:GetLocation(), tgt:GetLocation()) - U.hull(tgt))
+			T.noted = (T.noted or 0) + 1
 			T.shots[#T.shots + 1] = { target = tgt, land = last + d / speed, dmg = physical(tgt, a:GetAttackDamage()), from = a }
 		end
 		rec.last = last
 	end
 	if target ~= rec.target then rec.target, rec.since = target, t end
+	-- where a creep is in its swing, from its animation (what the old base's own last-hit code reads: activity 1503
+	-- = attacking, the cycle runs 0..1 over one attack, the hit goes out at the attack point)
+	rec.cyc = nil
+	if U.knob("kl_anim", 1) == 1 and a:IsCreep() then
+		local okA, act = pcall(a.GetAnimActivity, a)
+		local okC, cyc = pcall(a.GetAnimCycle, a)
+		if okA and okC and (act == 1503 or act == 1504) and type(cyc) == "number" and cyc >= 0 and cyc <= 1 then rec.cyc = cyc end
+		local pr = T.probe
+		if okA and (act == 1503 or act == 1504) then pr.anim = pr.anim + 1 end
+		if okA and type(act) == "number" and target ~= nil and act ~= 1503 and act ~= 1504 then pr.otherAct = act end
+		if okC and type(cyc) == "number" and cyc > pr.cycMax then pr.cycMax = cyc end
+	end
 	return rec
+end
+
+-- Attack projectiles in the air toward `target`, from the game when it lists them: { {land, dmg, from}, ... } or nil
+-- when the API gives nothing usable (then the launches noted in observe() are flown instead).
+local function apiShots(target, t)
+	if U.knob("kl_shots_api", 1) ~= 1 then return nil end
+	local ok, list = pcall(target.GetIncomingTrackingProjectiles, target)
+	if not ok or type(list) ~= "table" then return nil end
+	local out = {}
+	local tl = target:GetLocation()
+	for _, p in pairs(list) do
+		if p.is_attack and p.caster ~= nil and p.location ~= nil then
+			local c = p.caster
+			local okS, speed = pcall(c.GetAttackProjectileSpeed, c)
+			local okD, dmg = pcall(c.GetAttackDamage, c)
+			if okS and okD and type(speed) == "number" and speed > 0 and type(dmg) == "number" then
+				local d = max(0, U.dist(p.location, tl) - U.hull(target))
+				out[#out + 1] = { land = t + d / speed, dmg = physical(target, dmg), from = c }
+			end
+		end
+	end
+	return out
+end
+M.ApiShots = apiShots
+
+-- "KLA looks=<creep looks> tgt=<with an attack target> last=<last-attack-time changes> anim=<in attack animation>
+--  cyc=<largest cycle seen x100> act=<another activity seen on an attacking creep> shots=<attack projectiles listed>
+--  noted=<launches noted>": which of the signals the prediction rests on exist in the real game.
+function M.Probe()
+	local T = track()
+	local p = T.probe
+	return string.format("KLA looks=%d tgt=%d last=%d anim=%d cyc=%d act=%d shots=%d noted=%d", p.looks, p.target, p.lastMoved, p.anim,
+		math.floor(p.cycMax * 100), p.otherAct or 0, T.apiSeen or 0, T.noted or 0)
 end
 
 -- Look at the fight around a bot. radius: how far (creeps, towers, heroes).
@@ -106,9 +160,19 @@ function M.Timeline(bot, target, horizon, except)
 	if have ~= nil and have.h >= horizon and have.ex == except then return have.ev end
 	local ev = {}
 	local stop = t + horizon
-	for i = 1, #T.shots do
-		local s = T.shots[i]
-		if s.target == target and s.land <= stop and s.from ~= except then ev[#ev + 1] = { s.land, s.dmg } end
+	local api = apiShots(target, t)
+	-- the game's list is used once it has ever shown an attack projectile; until then the noted launches are flown
+	if api ~= nil and (#api > 0 or (T.apiSeen or 0) > 0) then
+		T.apiSeen = (T.apiSeen or 0) + #api
+		for i = 1, #api do
+			local s = api[i]
+			if s.land <= stop and s.from ~= except then ev[#ev + 1] = { s.land, s.dmg } end
+		end
+	else
+		for i = 1, #T.shots do
+			local s = T.shots[i]
+			if s.target == target and s.land <= stop and s.from ~= except then ev[#ev + 1] = { s.land, s.dmg } end
+		end
 	end
 	local tl = target:GetLocation()
 	for a, rec in pairs(T.att) do
@@ -118,7 +182,11 @@ function M.Timeline(bot, target, horizon, except)
 			local d = U.dist(a:GetLocation(), tl)
 			if d <= U.reach(a, target) + 60 then
 				local fire
-				if rec.last > 0 and t - rec.last < spa then fire = rec.last + spa      -- its rhythm on this target
+				if rec.cyc ~= nil then
+					-- from its animation: before the attack point the hit is (ap - cycle) of an attack away, after it
+					-- the next one is the rest of this cycle plus the wind-up
+					if rec.cyc < ap then fire = t + (ap - rec.cyc) * spa else fire = t + (1 - rec.cyc + ap) * spa end
+				elseif rec.last > 0 and t - rec.last < spa then fire = rec.last + spa      -- its rhythm on this target
 				else fire = max(t, rec.since + ap) end                                -- just turned on it: first swing
 				local speed = projSpeed(a)
 				local fly = speed > 0 and max(0, d - U.hull(target)) / speed or 0

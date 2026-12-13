@@ -91,8 +91,8 @@ def test_deny(kind):
         S.run(14, brain_think, 1/30, function() return not c._alive end)
         return hero._denies or 0, hero._swings or 0""")
     assert (dn, swings) == (1, 1)
-    # a support's plan (lastHit 0) leaves the enemy creep to its core but still denies
-    a = lane(kind)
+    # a support's plan (lastHit 0) leaves the enemy creep to its core but still denies (kl_sup_deny 1: every chance)
+    a = lane(kind, knobs={"kl_sup_deny": 1})
     lh, dn = a.run("""
         hero.assignedRole = 5
         S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-200, -300}, pos = 1, script = function() end })
@@ -179,7 +179,7 @@ def test_last_hits_scale_with_rating(kind):
         return lh / died, dn / 3.0
     top, mid, low = run(8000), run(4000), run(500)
     best = run(8000, perfect=True)
-    assert best[0] >= 0.6 and top[0] >= 0.55, (best, top)
+    assert best[0] >= 0.6 and top[0] >= 0.5, (best, top)       # (with the pos 2 role's rune trips in it)
     assert top[0] > mid[0] + 0.05 > low[0] + 0.05, (top, mid, low)
     assert top[1] > mid[1] > low[1] and low[1] < 4, (top, mid, low)
 
@@ -834,14 +834,14 @@ def test_line_skillshots_are_sidestepped_by_rating(kind):
 
 
 def test_a_support_takes_only_the_creep_its_core_cannot_reach(kind):
-    """plan.lastHit = 0 with plan.protect: the support leaves a creep beside its (melee) core alone and takes the one
-    600 away from him that would otherwise be lost."""
+    """plan.lastHit = 0 with plan.protect: the support leaves a creep its core is near alone (even one he would have
+    to walk to) and takes only the one he is nowhere near (kl_sup_lh_far 1100), which would otherwise be lost."""
     a = lane(kind)
     near, far = a.run("""
         hero.assignedRole = 5
-        S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-60, 250}, pos = 1, script = function() end })
-        local c1 = S.creep({ team = TEAM_DIRE, loc = {0, 300}, hp = 30, still = true })       -- at the core's feet
-        local c2 = S.creep({ team = TEAM_DIRE, loc = {0, -400}, hp = 30, still = true })      -- out of his reach
+        S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 1, loc = {-60, 900}, pos = 1, script = function() end })
+        local c1 = S.creep({ team = TEAM_DIRE, loc = {200, 300}, hp = 30, still = true })     -- 650 from the core: his
+        local c2 = S.creep({ team = TEAM_DIRE, loc = {0, -400}, hp = 30, still = true })      -- 1300 from him: nobody else will get it
         S.run(3, brain_think)
         return c1._alive, c2._alive""")
     assert (near, far) == (True, False)
@@ -887,3 +887,216 @@ def test_bench_table_reaches_the_engine(kind):
         Rating.FromBench({ rating = { react = { { 0, 0.7 }, { 4000, 0.4 }, { 8000, 0.2 } } } })
         return Rating.Curve('react', 0), Rating.Curve('react', 0.25), Rating.Curve('react', 1)""")
     assert (lo, hi) == (0.7, 0.2) and abs(at - 0.55) < 1e-9
+
+
+# ------------------------------------------------------------------------------------------------ E2: what the real game showed
+def test_prediction_works_from_either_signal_and_reports_which_exist(kind):
+    """The swing phase of the creeps comes from their animation cycle (what the old base reads) or from their last
+    attack time; attack projectiles from the game's own list or from launches noted. A game that lacks one of each
+    pair still gets its last hits, and the KLA line says which signals were there."""
+    def run(pre, knobs=None):
+        a = lane(kind, mmr=8000, loc=[-900, -900], time=0, knobs=dict(knobs or {}, trace=1))
+        a.run("hero._hpRegen = 2.5 package.loaded['bots/kl/roles/pos2'] = {} " + pre)
+        a.run(kh.WAVES)
+        lh, kla = a.run("lane_minutes(3) local l for _, c in ipairs(S.W.chat) do if c[2]:find('KLA') then l = c[2] end end return hero._lastHits or 0, l")
+        return lh, kla
+    full, kla = run("")
+    assert full >= 12 and " anim=0 " not in kla and " last=0 " not in kla and " shots=0 " not in kla
+    no_last, kla = run("S.W.noLastAttack = true")
+    assert no_last >= 12 and " last=0 " in kla
+    no_anim, kla = run("S.W.noShotApi = true", {"kl_anim": 0})
+    assert no_anim >= 12 and " anim=0 " in kla and " shots=0 " in kla and " noted=0" not in kla
+
+
+def test_every_try_is_accounted_for(kind):
+    """KLS carries what became of each last-hit swing (got / early / late / lost / dropped), the time shares and the
+    number of creeps that died near the bot; the outcomes add up to the tries."""
+    a = lane(kind, mmr=5000, perfect=False, loc=[-900, -900], time=0, knobs={"trace": 1})
+    a.run("hero._hpRegen = 2.5 package.loaded['bots/kl/roles/pos2'] = {}")
+    a.run(kh.WAVES)
+    line, tried, lh = a.run("""lane_minutes(5.2) local l for _, c in ipairs(S.W.chat) do if c[2]:find('KLS 5 ') then l = c[2] end end
+        return l, hero.klStats.lhTried, hero._lastHits""")
+    f = dict(x.split("=") for x in line.split()[2:])
+    tries = [int(x) for x in f["try"].split("/")]
+    assert tries[0] == int(f["lh"]) and abs(sum(tries) - int(f["tried"])) <= 1
+    shares = [int(x) for x in f["t"].split("/")]
+    assert 98 <= sum(shares) <= 102 and shares[0] > 80
+    assert int(f["near"]) >= int(f["lh"]) and "bias" in f
+
+
+def test_a_creep_without_a_place_is_not_used(kind):
+    """E2's crash (move.lua:108): a creep handle that is alive but answers GetLocation() with nil. Such a handle is
+    treated as gone everywhere."""
+    a = lane(kind)
+    ok = a.run("""
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 30, still = true })
+        S.creep({ team = TEAM_DIRE, loc = {50, 0}, hp = 500, still = true })
+        local real = getmetatable(c).__index
+        local broken = setmetatable({ GetLocation = function() return nil end }, { __index = function(_, k) return real(c, k) end })
+        setmetatable(c, { __index = broken })
+        S.run(2, brain_think)
+        return #S.W.errors == 0 and (hero.klErrors or 0) == 0""")
+    assert ok
+
+
+# ------------------------------------------------------------------------------------------------ review 1: the lane gates
+LANE2 = r"""
+-- A safe lane, two against two, from 0:00, through the wrapped mode files, with the old base's desires at 0.9 for
+-- everything it could want (farm, roam, pushes, team fights) and heroes that level up. Returns per-bot facts.
+function lane2(o)
+	o = o or {}
+	S.W.time = 0
+	S.W.respawn = 15
+	S.W.front[LANE_BOT] = Vector(0, 0, 0)
+	lane_towers()
+	local kit = {
+		sven = { { name = "sven_storm_bolt", behavior = "target", range = 600, castPoint = 0.3, mana = 110, cd = 18, damage = 80, stun = 1.4, level = o.bolt or 1 },
+			{ name = "sven_great_cleave", behavior = "passive", level = 0 }, { name = "sven_warcry", behavior = "none", castPoint = 0.2, mana = 60, cd = 30, level = 0 } },
+		vengefulspirit = { { name = "vengefulspirit_magic_missile", behavior = "target", range = 575, castPoint = 0.3, mana = 100, cd = 14, damage = 90, stun = 1.2 },
+			{ name = "vengefulspirit_wave_of_terror", behavior = "point", range = 1400, castPoint = 0.3, mana = 40, cd = 16, damage = 60, level = 0 } },
+		skeleton_king = { { name = "skeleton_king_hellfire_blast", behavior = "target", range = 525, castPoint = 0.35, mana = 95, cd = 17, damage = 60, stun = 1.1 } },
+		viper = { { name = "viper_poison_attack", behavior = "target", range = 575, castPoint = 0.33, mana = 25, cd = 0, damage = 10 },
+			{ name = "viper_nethertoxin", behavior = "point", range = 900, castPoint = 0.2, mana = 70, cd = 14, radius = 380, damage = 40, level = 0 } },
+	}
+	local function mk(name, team, pid, s, pos, melee, dx)
+		return S.hero({ name = "npc_dota_hero_" .. name, team = team, pid = pid, loc = { s * 1700 + dx, s * 1700 - dx }, hp = melee and 660 or 560, mana = 300,
+			dmg = melee and 58 or 50, dmgVar = 6, range = melee and 150 or 575, ap = melee and 0.4 or 0.33, spa = 1.6, projSpeed = melee and 0 or 1200,
+			pos = pos, level = 1, hpRegen = 2.5, armor = 3, lane = LANE_BOT, abilities = kit[name] })
+	end
+	local heroes = { mk("sven", TEAM_RADIANT, 0, -1, 1, true, 0), mk("vengefulspirit", TEAM_RADIANT, 1, -1, 5, false, 120),
+		mk("skeleton_king", TEAM_DIRE, 5, 1, 3, true, 0), mk("viper", TEAM_DIRE, 6, 1, 4, false, 120) }
+	if o.setup then o.setup(heroes) end
+	local desires = { laning = 0.4, attack = 0.2, retreat = 0.1, farm = 0.9, roam = 0.9, push_bot = 0.9, team_roam = 0.9, roshan = 0.9, rune = 0.9, ward = 0.3 }
+	local calls, modes, thinks = {}, {}, {}
+	local function think(bot)
+		E.Active(bot)
+		local best, bestD
+		for kind, d in pairs(desires) do
+			local v = E.ModeDesire(kind, bot, function() calls[kind] = (calls[kind] or 0) + 1 return d end, function() thinks[kind] = (thinks[kind] or 0) + 1 end)
+			if bestD == nil or v > bestD then best, bestD = kind, v end
+		end
+		modes[best] = (modes[best] or 0) + 1
+		E.ModeThink(best, bot, function() thinks[best] = (thinks[best] or 0) + 1 end)
+		E.AbilityThink(bot)
+	end
+	local minutes = o.minutes or 5
+	local nextWave, nextLevel = 0, 60
+	while S.W.time < minutes * 60 do
+		if S.W.time >= nextWave then spawn_wave() nextWave = nextWave + 30 end
+		if S.W.time >= nextLevel then
+			nextLevel = nextLevel + 60
+			for _, h in ipairs(heroes) do h._level = h._level + 1 h._dmg = h._dmg + 3 h._maxHp = h._maxHp + 60 h._hp = h._hp + 60 end
+		end
+		S.frame(1 / 30, think)
+	end
+	local out = { calls = calls, modes = modes, thinks = thinks, errors = #S.W.errors, violations = #S.W.violations, chat = #S.W.chat, pings = #S.W.pings, bots = {} }
+	for i, h in ipairs(heroes) do
+		local st = h.klStats or {}
+		out.bots[i] = { name = h._name, lh = h._lastHits or 0, dn = h._denies or 0, deaths = h._deaths or 0, switches = st.switches or 0, cancels = h._swingCancels or 0,
+			lane = st.t_lane or 0, retreat = (st.t_retreat or 0) + (st.t_heal or 0), fight = st.t_fight or 0, other = (st.t_other or 0) + (st.t_base or 0),
+			errors = (h.klErrors or 0) + (st.errors or 0), near = st.creepsNear or 0, seen = st.lhSeen or 0 }
+	end
+	return out
+end
+"""
+
+
+def lane2(kind, mmr=6000, knobs=None, minutes=5, pre="", perfect=False):
+    a = kh.Arena(kind, mmr=mmr, knobs=knobs, perfect=perfect, lineup_id="lane2")
+    a.run(kh.WAVES)
+    a.run(LANE2)
+    if pre:
+        a.run(pre)
+    r = a.run("return lane2({ minutes = ... })", minutes)
+    bots = [dict(b) for b in r["bots"].values()]
+    return a, r, bots
+
+
+def test_gate_the_lane_comes_first(kind):
+    """Review 1, P1 and P3: five minutes of a 2v2 safe lane at 6000 with the old base wanting farm, roam, pushes,
+    fights, Roshan and runes at 0.9. No engine bot ever reports one of those modes, their desire functions are not
+    even asked, every bot spends its time in lane, changes its mind at most six times a minute, cancels no swing,
+    raises no error, and with default knobs writes nothing to chat and pings nothing."""
+    a, r, bots = lane2(kind)
+    modes, calls = dict(r["modes"]), dict(r["calls"])
+    assert set(modes) <= {"laning", "attack", "retreat", "ward"}, modes
+    assert set(calls) <= {"ward", "laning", "attack", "retreat"}, calls            # (owned modes are asked only while dead)
+    assert (r["errors"], r["violations"], r["chat"], r["pings"]) == (0, 0, 0, 0)
+    for b in bots:
+        total = b["lane"] + b["retreat"] + b["fight"] + b["other"]
+        assert b["switches"] <= 6 * 5, b
+        assert b["cancels"] == 0 and b["errors"] == 0, b
+        assert b["lane"] / total > 0.7 and b["other"] / total < 0.05, b
+    cores = [b for b in bots if "sven" in b["name"] or "skeleton" in b["name"]]
+    sups = [b for b in bots if b not in cores]
+    # The cores are where the creeps die and take last hits. NOT YET AT THE BAND: a real 6000 pos 1 has 18 to 25 at
+    # 5:00; the arena cores have 7 to 12 of about 37 (core-report.md, addendum 2). These floors only stop a regression.
+    assert all(c["lh"] >= 5 for c in cores), cores
+    assert all(s["lh"] <= 8 for s in sups), sups
+    assert all(c["near"] >= 20 for c in cores), cores
+
+
+def test_gate_lane_only_knob(kind):
+    """kl_lane_only = 1: no team calls, no role ideas, no old-base modes at all (for the lane test games)."""
+    a, r, bots = lane2(kind, knobs={"kl_lane_only": 1}, minutes=3)
+    assert set(dict(r["modes"])) <= {"laning", "attack", "retreat"} and set(dict(r["calls"])) <= {"laning", "attack", "retreat"}
+    assert r["errors"] == 0
+
+
+def test_gate_level_one_two_against_two_reads_even(kind):
+    """Review 1, P2: Sven and Vengeful Spirit against Wraith King and Viper, everyone level 1 at full health, read by
+    each of the four: between 0.4 and 0.6 (it used to read 0.17 to 0.26 and call the lane lost)."""
+    a = kh.Arena(kind, mmr=6000, perfect=True, lineup_id="lane2")
+    a.run(kh.WAVES)
+    a.run(LANE2)
+    odds = a.run("""
+        local hs
+        lane2({ minutes = 0, setup = function(h) hs = h end })
+        for i, h in ipairs(hs) do h._loc = Vector((i <= 2) and -250 or 250, (i % 2) * 150, 0) end
+        local out = {}
+        for i, h in ipairs(hs) do out[i] = S.as(h, function() return Brain.Context(h).fight.oddsTrue end) end
+        return out""")
+    odds = list(odds.values())
+    assert all(0.38 <= o <= 0.62 for o in odds), odds        # (the Radiant pair's two stuns are worth a little more)
+
+
+def test_gate_a_hostile_api_does_not_break_the_engine(kind):
+    """Handles that are alive but have no place, nil entries and plain tables in the unit lists, a nil lane front:
+    two minutes of lane with all of that produce no error (odd inputs are skipped and written down for the trace)."""
+    a = kh.Arena(kind, mmr=6000, lineup_id="lane2")
+    a.run(kh.WAVES)
+    a.run(LANE2)
+    r = a.run("""
+        local real = hero_mt
+        local n = 0
+        local Unit = getmetatable(S.W.ancient[TEAM_RADIANT]).__index
+        local oldFront = GetLaneFrontLocation
+        GetLaneFrontLocation = function(...) n = n + 1 if n % 7 == 0 then return nil end return oldFront(...) end
+        local probe = S.creep({ team = TEAM_DIRE, loc = {9000, 9000}, still = true })
+        local mt = getmetatable(probe)
+        local lookup = mt.__index
+        local function wrap(name)
+            return function(self, r, enemies)
+                local list = lookup(self, name)(self, r, enemies)
+                n = n + 1
+                if n % 5 == 0 and #list > 0 then
+                    -- a creep that is alive and answers GetLocation() with nil for this frame
+                    local c = list[1]
+                    if rawget(c, "GetLocation") == nil then rawset(c, "GetLocation", function() return nil end) else rawset(c, "GetLocation", nil) end
+                end
+                if n % 11 == 0 then list[#list + 1] = { odd = true } end
+                return list
+            end
+        end
+        local patched = setmetatable({ GetNearbyLaneCreeps = wrap("GetNearbyLaneCreeps"), GetNearbyTowers = wrap("GetNearbyTowers") },
+            { __index = function(t, k) return lookup(t, k) end })
+        lane2({ minutes = 2, setup = function(hs)
+            for _, h in ipairs(hs) do setmetatable(h, { __index = function(t, k) local v = rawget(patched, k) if v ~= nil then return v end return lookup(t, k) end }) end
+        end })
+        local errs = 0
+        for _, h in pairs(S.W.byPid) do errs = errs + (h.klErrors or 0) + ((h.klStats and h.klStats.errors) or 0) end
+        local last
+        for _, h in pairs(S.W.byPid) do last = last or h.klLastError or (h.klMem and h.klMem.lastError) end
+        return { #S.W.errors, errs, U.nilCount > 0, last }""")
+    assert r[4] is None, r[4]
+    assert list(r.values())[:3] == [0, 0, True]

@@ -164,14 +164,23 @@ function M.LaneSpot(ctx, plan, focus)
 		end
 	end
 	-- stay out of the reach of an enemy hero that wins the trade
+	-- (review 1: this used to keep range+180, +250 when losing, from every enemy hero: 980 from a Sniper, outside
+	-- any last-hit reach. Now only when the lane is really lost or the bot is hurt or the plan says safe, and never
+	-- further from the creeps than it can still walk in for a last hit.)
 	local F = ctx.fight
-	for _, v in ipairs(ctx.foes) do
-		if v.live and v.loc then
-			local keep = (v.range or 150) + 180
-			local lose = F ~= nil and F.odds < 0.45
-			if (plan and plan.posture == "safe") or lose then keep = keep + 250 end
-			local d = U.dist(spot, v.loc)
-			if d < keep then spot = U.away(spot, v.loc, keep - d) end
+	local careful = (plan and plan.posture == "safe") or (F ~= nil and F.odds < U.knob("kl_spot_lost", 0.3) and me.hpPct < 0.7) or me.hpPct < 0.35
+	if careful then
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc then
+				local keep = (v.range or 150) + 120
+				local d = U.dist(spot, v.loc)
+				if d < keep then spot = U.away(spot, v.loc, keep - d) end
+			end
+		end
+		if ec ~= nil then
+			local far = me.range + me.hull + U.knob("kl_spot_max", 380)
+			local d = U.dist(spot, ec)
+			if d > far then spot = U.toward(ec, spot, far) end
 		end
 	end
 	-- nobody stands exactly where they mean to

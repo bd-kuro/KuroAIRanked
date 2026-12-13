@@ -202,14 +202,7 @@ function M.lane(ctx, intent)
 			if r2 == "cast" or r2 == "walk" then return true end
 		end
 	end
-	-- the wave is on the bot (its own creeps are gone or it drew them): walk them back toward its own side
-	if not soon and bot:WasRecentlyDamagedByCreep(0.8) and not Attack.Busy(ctx) then
-		local ec = Move.Centroid(ctx.creeps.enemy)
-		if ec ~= nil then
-			ctx.mem.dragAt = GameTime()
-			return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 350)))
-		end
-	end
+
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
 	if not soon and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
@@ -224,8 +217,7 @@ function M.lane(ctx, intent)
 			local okAggro = aggro <= 1 or F.odds > 0.65 or (not me.melee and aggro <= 3 and me.hpPct > 0.6)
 			if plan.freeze and aggro > 0 then okAggro = false end
 			local tw = ctx.towers.enemy
-			local okTower = Threat.Tower(ctx, tw, v.loc) < 0.4 or U.dist(me.loc, v.loc) > 0
-			okTower = Threat.Tower(ctx, tw, me.loc) < 0.4 and (me.melee == false or Threat.Tower(ctx, tw, v.loc) < 0.4)
+			local okTower = Threat.Tower(ctx, tw, me.loc) < 0.4 and (me.melee == false or Threat.Tower(ctx, tw, v.loc) < 0.4)
 			if okTrade and okAggro and okTower and Rating.Roll(bot, "harass", min(0.95, plan.harass * 1.6), 2.0) then
 				if Attack.Hit(ctx, v.unit, { kind = "harass" }) then
 					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
@@ -241,7 +233,20 @@ function M.lane(ctx, intent)
 		end
 		if low ~= nil then return Attack.Hit(ctx, low, { kind = "push" }) end
 	end
-	local spot = Move.LaneSpot(ctx, plan, soon and creep or nil)
+	-- a melee hero stands where the next creep will die: beside the enemy creep that is furthest gone (under 60%),
+	-- so the last hit starts from a standstill in reach instead of from a walk whose length it has to guess
+	local focus = soon and creep or nil
+	if focus == nil and me.melee and not plan.noWalk and (plan.lastHit == nil or plan.lastHit > 0) then
+		local low, lp
+		for _, c in ipairs(ctx.creeps.enemy) do
+			if U.valid(c) then
+				local hpP = c:GetHealth() / math.max(1, c:GetMaxHealth())
+				if hpP < U.knob("kl_melee_focus_hp", 0.6) and (lp == nil or hpP < lp) and U.dist(c:GetLocation(), me.loc) < 900 then low, lp = c, hpP end
+			end
+		end
+		focus = low
+	end
+	local spot = Move.LaneSpot(ctx, plan, focus)
 	if spot ~= nil and U.dist(me.loc, spot) > U.knob("kl_lane_dead", 70) then return Move.To(ctx, spot) end
 	return false
 end
