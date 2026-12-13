@@ -257,6 +257,20 @@ function M.Target(ctx, F)
 	return best, why
 end
 
+-- Our win chance in fight F if this hero (an ally record, or ctx for the bot itself) were there in full: its power is
+-- added at weight 1 in place of whatever part of it F already counted. For "is it worth going?" decisions.
+function M.WinIfJoin(ctx, F, rec)
+	if F == nil or rec == nil then return nil end
+	local p = M.Power(ctx, rec)
+	local loc = rec.loc or ctx.me.loc
+	local had = U.clamp(1 - (U.dist(loc, F.center) - 900) / 1600, 0, 1)
+	if had < 0.05 then had = 0 end
+	local us = { n = F.us.n, hp = F.us.hp, dps = F.us.dps, burst = F.us.burst, lock = F.us.lock, tower = F.us.tower }
+	addSide(us, p, 1 - had)
+	local odds = M.Odds(us, F.them)
+	return odds
+end
+
 -- An ally about to die without help: A, "save". Only allies in sight of the bot count.
 function M.Save(ctx)
 	local worst, worstHp

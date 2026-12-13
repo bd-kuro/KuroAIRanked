@@ -72,6 +72,7 @@ function M.Context(bot)
 		ctx.pid, ctx.name = bot:GetPlayerID(), bot:GetUnitName()
 		ctx.short = U.short(ctx.name)
 		ctx.hero = Heroes.Load(ctx.name)
+		ctx.teamMod = Team
 		ctx.stats = Stats.Get(bot)
 		local hd = HeroData[ctx.name]
 		ctx.turnRate = (hd and hd.turn) or 0.6

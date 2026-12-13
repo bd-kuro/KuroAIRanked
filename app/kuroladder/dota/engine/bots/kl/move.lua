@@ -149,6 +149,20 @@ function M.LaneSpot(ctx, plan, focus)
 		spot = front
 	end
 	if spot == nil then return nil end
+	-- zone: stand between their hero and the wave when the trade is ours, so it cannot walk up to the creeps
+	if plan and plan.posture == "zone" and ec ~= nil and ctx.fight ~= nil and ctx.fight.odds > U.knob("kl_zone_odds", 0.55) then
+		local near, nd
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc then
+				local d = U.dist(v.loc, ec)
+				if nd == nil or d < nd then near, nd = v, d end
+			end
+		end
+		if near ~= nil and nd < 1100 and nd > 250 then
+			spot = U.toward(ec, near.loc, math.min(nd - 200, 280))
+			return M.OutOfTower(ctx, spot)
+		end
+	end
 	-- stay out of the reach of an enemy hero that wins the trade
 	local F = ctx.fight
 	for _, v in ipairs(ctx.foes) do

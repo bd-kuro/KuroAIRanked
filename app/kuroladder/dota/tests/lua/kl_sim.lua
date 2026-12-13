@@ -33,6 +33,8 @@ BARRACKS_TOP_MELEE, BARRACKS_TOP_RANGED, BARRACKS_MID_MELEE, BARRACKS_MID_RANGED
 BOT_MODE_PUSH_TOWER_TOP, BOT_MODE_PUSH_TOWER_MID, BOT_MODE_PUSH_TOWER_BOT, BOT_MODE_DEFEND_TOWER_TOP, BOT_MODE_DEFEND_TOWER_MID,
 	BOT_MODE_DEFEND_TOWER_BOT, BOT_MODE_ASSEMBLE, BOT_MODE_TEAM_ROAM, BOT_MODE_DEFEND_ALLY, BOT_MODE_EVASIVE_MANEUVERS, BOT_MODE_ROSHAN,
 	BOT_MODE_ITEM, BOT_MODE_WARD, BOT_MODE_RUNE, BOT_MODE_SECRET_SHOP, BOT_MODE_SIDE_SHOP, BOT_MODE_OUTPOST = 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 5, 6, 7, 23
+RUNE_STATUS_UNKNOWN, RUNE_STATUS_AVAILABLE, RUNE_STATUS_MISSING = 0, 1, 2
+RUNE_POWERUP_1, RUNE_POWERUP_2, RUNE_BOUNTY_1, RUNE_BOUNTY_2 = 0, 1, 2, 3
 local B_PASSIVE, B_NOTARGET, B_UNIT, B_POINT, B_AOE, B_CHANNEL, B_TOGGLE = 2, 4, 8, 16, 32, 128, 512
 S.B = { passive = B_PASSIVE, none = B_NOTARGET, target = B_UNIT, point = B_POINT, aoe = B_AOE, channel = B_CHANNEL, toggle = B_TOGGLE }
 
@@ -272,11 +274,30 @@ function Raw:Action_ClearActions() order(self, { kind = "stop" }) end
 function Raw:Action_UseAbility(ab) order(self, { kind = "cast", ab = ab }) end
 function Raw:Action_UseAbilityOnEntity(ab, target) order(self, { kind = "cast", ab = ab, target = target }) end
 function Raw:Action_UseAbilityOnLocation(ab, loc) order(self, { kind = "cast", ab = ab, loc = Vector(loc.x, loc.y, 0) }) end
+-- projectiles a test puts in the air: W.tracking[unit] = { {location=, caster=, ability=, is_attack=, is_dodgeable=} },
+-- W.linear = { {location=, velocity=, radius=, caster=, ability=, handle=} }; runes: W.runes[id] = { loc = Vector, status = }
+function Raw:GetIncomingTrackingProjectiles() return (W.tracking and W.tracking[self]) or {} end
+function Raw:Action_PickUpRune(id)
+	W.orders = W.orders + 1
+	self._orders = (self._orders or 0) + 1
+	local r = W.runes and W.runes[id]
+	if r ~= nil and r.status == RUNE_STATUS_AVAILABLE and dist(self._loc, r.loc) < 250 then
+		r.status = RUNE_STATUS_MISSING
+		self._runes = (self._runes or 0) + 1
+	end
+end
+function Raw:ActionImmediate_Buyback()
+	if not self._alive and self._buyback ~= false then
+		self._alive, self._hp, self._mana, self._diedAt, self._buyback = true, self._maxHp, self._maxMana, nil, false
+		self._loc = Vector(W.fountain[self._team].x, W.fountain[self._team].y, 0)
+		self._buybacks = (self._buybacks or 0) + 1
+	end
+end
 function Raw:ActionImmediate_Chat(text) W.chat[#W.chat + 1] = { self._pid, text } end
 function Raw:ActionImmediate_Ping(x, y) W.pings[#W.pings + 1] = { self._pid, x, y } end
 
 for k, f in pairs(Raw) do
-	if ALWAYS[k] or k:sub(1, 6) == "Action" then
+	if ALWAYS[k] or k:sub(1, 6) == "Action" or k == "GetIncomingTrackingProjectiles" then
 		Unit[k] = f
 	else
 		Unit[k] = function(self, ...)
@@ -399,6 +420,9 @@ function IsLocationVisible(loc)
 	return false
 end
 function GetIncomingTeleports() return W.teleports end
+function GetLinearProjectiles() return W.linear or {} end
+function GetRuneStatus(id) local r = W.runes and W.runes[id] return r and r.status or RUNE_STATUS_UNKNOWN end
+function GetRuneSpawnLocation(id) local r = W.runes and W.runes[id] return r and r.loc or Vector(0, 0, 0) end
 -- (for the team brain: the scoreboard, buildings and lanes it reads; no barracks or Roshan in this arena)
 function GetHeroKills(pid) return (W.kills and W.kills[pid]) or 0 end
 function GetBarracks(team, id) return nil end

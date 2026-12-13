@@ -355,6 +355,10 @@ do
 		local klA, klI = AbilityUsageThink, ItemUsageThink
 		function AbilityUsageThink() if KLE.AbilityThink(GetBot()) then return end return klA() end
 		function ItemUsageThink() if not KLE.ItemsFree(GetBot()) then return end return klI() end
+		if type(BuybackUsageThink) == 'function' and KLE.Buyback then
+			local klB = BuybackUsageThink
+			function BuybackUsageThink() if KLE.Buyback(GetBot()) then return end return klB() end
+		end
 		if X and type(X.ConsiderItemDesire) == "table" then
 			local klNames = {}
 			for klName in pairs(X.ConsiderItemDesire) do klNames[#klNames + 1] = klName end
