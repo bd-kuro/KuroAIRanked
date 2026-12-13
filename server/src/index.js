@@ -12,6 +12,7 @@ import SEED2 from "./seed2.js";
 import SEED3 from "./seed3.js";
 import SEED4 from "./seed4.js";
 import { convoTick, convosView } from "./convos.js";
+import { whisper, whisperDiag } from "./whispers.js";
 import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
 
 const VERSION = 1;
@@ -1658,7 +1659,11 @@ export default {
         if (path === "/profile") return await profile(env, Number(url.searchParams.get("id")) || 0);
         if (path === "/catalog") return json({ achievements: ACHIEVEMENTS, level_max: LEVEL_MAX, level_base: 400, level_step: 100 });
         if (path === "/avatar") return await avatarGet(env, Number(url.searchParams.get("id")) || 0);
-        if (path === "/convos") return json(await convosView(env, url, now, convoDb(env)));
+        if (path === "/convos") {
+          const v = await convosView(env, url, now, convoDb(env));
+          if (v.diag) v.diag.whispers = await whisperDiag(env, convoDb(env));      // bot replies to whispers (src/whispers.js)
+          return json(v);
+        }
         if (path === "/clans") return json(await clansView(clanDb(env), now));
         if (path === "/clan") { const r = await clanView(clanDb(env), Number(url.searchParams.get("id")) || 0, now); return r.error ? fail(r.status || 400, r.error) : json(r); }
         return fail(404, "Not found.");
@@ -1678,6 +1683,7 @@ export default {
       if (path === "/relay") return json({ sent: await relay(env, ctx, [p.id], body.summary) });
       if (path === "/cancel") { await run(env, "DELETE FROM holds WHERE player_id=?", p.id).run(); return json({ ok: true }); }
       if (path === "/friend") return await friend(env, p, body, now);
+      if (path === "/whisper") return json(await whisper(env, convoDb(env), p, body, now));      // a bot answers a whisper (src/whispers.js)
       if (path === "/friend_game") return await friendGame(env, p, body, now);
       if (path === "/trophy") return await trophy(env, p, body, now);
       if (path === "/avatar") return await avatarSet(env, p, body, now);

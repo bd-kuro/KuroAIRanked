@@ -221,7 +221,7 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   mem = remember("sc2", {}, plan, L("banelings everywhere", "split", "ok"));
   assert.equal(repeats("sc2", L("my banelings hit nothing", "unlucky", "ok"), mem, plan), "");
   // copying an example's line is repetition too
-  assert.match(repeats("sc2", L("lol. stargate = one spore in each mineral line right away, and walk your queens over", "ok", "sure"), {}, plan), /repeats a line|reuses/);
+  assert.match(repeats("sc2", L("lmao. stargate means a spore in every mineral line right away", "ok", "sure"), {}, plan), /repeats a line|reuses/);
   assert.deepEqual(tropesIn("sc2", L("gg no re, skill issue", "smurf")).sort(), ["gg no re", "skill issue", "smurf"]);
 }
 
@@ -354,7 +354,7 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   }
   assert.ok(sets.size >= 12, "example sets seen: " + sets.size);
   assert.ok(kinds.size >= 10, "kinds seen: " + [...kinds].join(" "));
-  assert.ok(longest < 9000, "the prompt stays a reasonable size: " + longest);
+  assert.ok(longest < 12000, "the prompt stays a reasonable size: " + longest);
   for (const [g, real, not] of [["sc2", ["Grandmaster", "siege tank", "spawning pool", "photon cannon", "12 pool", "TvZ"], ["Roshan", "Herald"]],
     ["dota", ["Herald, Guardian, Crusader, Archon, Legend, Ancient, Divine, Immortal", "pos 5", "Roshan", "Aegis", "buyback", "Black King Bar", "observer wards"], ["Doran", "Baron", "Platinum"]]]) {
     for (const w of real) assert.ok(GLOSSARY[g].includes(w), g + " glossary lacks " + w);
@@ -437,7 +437,7 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   for (let i = 0; i < 40; i++) for (const p of (await makePlan("sc2", db, ladder, {})).cast) assert.ok(on.includes(p.id) && p.id !== on[0] && p.id !== on[1], p.id);
   // a persona card on its own
   const card = sc2Persona({ id: 5, name: "X", race: "zerg", style: "allin", manner: "salty", talk: 0.5, mmr: 2700, streak: -4, bg: "fps", s_wins: 10, s_losses: 9 }, null, [], () => 0).card;
-  assert.ok(/^Gold \d Zerg\. Plays roach ravager all-ins\. Complains .*shooters.*Right now: has lost 4 games in a row\.$/.test(card), card);
+  assert.ok(/^Gold \d Zerg\. Plays roach ravager all-ins\. Complains .*shooters.*Right now: has lost 4 games in a row\. Types: [a-z].*\.$/.test(card), card);
 }
 
 // ---- 12. the judge: a second model reads the script; what it rejects is written again, and what it cannot read is kept

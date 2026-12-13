@@ -26,6 +26,7 @@
 // With no AI binding (the tests, or a deploy without it) nothing here does anything.
 import { GLOSSARY, EXAMPLES, vocabulary, sanity, tropesIn, TROPES } from "./convowords.js";
 import { sc2Persona, sc2Situation, SC2_KINDS, DOTA_KINDS, dotaSituation, pickKind } from "./convotopics.js";
+import { sc2Facts, factsText, checkFacts, checkDotaFacts } from "./convofacts.js";
 
 // Models (ids, shapes and prices from developers.cloudflare.com/workers-ai/models/<name>/ and .../platform/pricing/,
 // read 12-13 Dec 2026). Neurons per million tokens: [input, output, cached input].
@@ -61,7 +62,7 @@ export const ATTEMPTS = 2;         // writing calls per round: a script the chec
 export const REPEAT_HARD = 3;      // a stock phrase used in one of the last 3 conversations of the game throws a script away
 // Scripts carry the number of the prompt that made them. Raise it when the prompt or the checks change in a way that
 // makes the stored ones not worth showing: older ones are no longer sent and are dropped at the next write.
-export const VERSION = 3;
+export const VERSION = 4;
 // Output limit: a plan sentence and 9 lines as JSON are about 380 tokens. The prompt is about 8,000 characters,
 // some 2,300 tokens. A round on deepseek: 2,300 x 27,273 + 380 x 109,091 = 104 neurons, plus a judge call on gemma
 // (about 1,000 tokens in, 60 out: 11 neurons). 360 rounds would be 41,000 neurons; the budget stops deepseek at
@@ -129,20 +130,20 @@ const OWN_UNITS = {
 };
 // The same for every call of a game, and first: the part a model can keep cached between calls.
 function systemText(game) {
-  return `You write short conversations for the general chat channel of KuroLadder, a ${GAME_NAME[game]}. The people are regulars of the ladder. You know the game well and only say things that are true in it. You answer with one JSON object and nothing else.
+  return `You write short conversations for the general chat channel of KuroLadder, a ${GAME_NAME[game]}. The people are regulars of the ladder, adults who have played a lot. You know the game well and only say things that are true in it. You answer with one JSON object and nothing else.
 
 GAME FACTS (use these names; anything you mention must be real in this game)
 ${GLOSSARY[game]}
 
-HOW A GOOD THREAD READS
-- Every line answers or reacts to the line right before it, or plainly to an earlier one. Nobody changes the subject for no reason.
-- A question gets a real answer: concrete and correct (a unit, an item, a building, a timing, what to scout, what to buy). A joke can come with it.
-- Each person sounds like his card. ${OWN_UNITS[game]} Low ranks ask basic things and get things wrong; high ranks are precise. Manner and mood show in how he types.
-- Mixed tones. Teasing and swearing are fine, but at most one put-down per conversation and nobody is a jerk for no reason. Curious, helpful, proud, amazed and funny lines are as common as salty ones.
-- Specific beats generic: "lost 9 drones to an oracle" is better than "got cheesed".
-- It ends on a natural closer: a decision, thanks, a last joke, someone queueing. Never in the middle of a point.
-- Style: people typing fast. Mostly lowercase, short lines under 110 characters, some only a few words.
-- Never: names of real players, streamers, casters or teams; calling each other by name or with @; slurs, hate, sexual content, threats, links, personal data, emoji, hashtags; words from ${OTHER_GAMES[game]}; invented units, heroes or items. Patches only in general terms.${game === "sc2" ? " This ladder is always 1v1: no teammates." : ""}`;
+HOW REAL LADDER CHAT READS
+- People typing fast between games: mostly lowercase, no full stop at the end, short lines (2 to 12 words is normal, never over 100 characters), some lines only "gg", "lol", "fair", "rip".
+- Each person types the way his card says (Types:), and sounds like his league and manner. Low ranks ask basic things and get things a bit wrong; high ranks are short and precise.
+- Every line answers or reacts to the line right before it, or plainly to an earlier one. A question gets a real, concrete answer (a unit, a building, a timing, what to scout, what to build), not a vague one.
+- Specific beats generic: "lost 9 drones to an oracle" beats "got cheesed". Use the real game words people use (${game === "sc2" ? "rax, cc, ling, bane, chrono, inject, wall, third, supply block" : "bkb, rosh, tp, stack, pull, deward, rax, buyback"}).
+- Adults: mild swearing (shit, damn, fuck, hell), salt, cockiness and banter are fine. Roast someone's play, never who he is. At most one real put-down per conversation; helpful, proud, amazed and funny lines are as common as salty ones.
+- FACTS on a card are the truth about that person (league, MMR, record, streak, his last game, clan). A number or claim about a person comes from his FACTS or is left out: never make up a league, an MMR, a streak, a record, a result, a map or a clan.
+- It ends on a natural closer: a decision, thanks, a joke, someone queueing. Never in the middle of a point.
+- Never: names of real players, streamers, casters or teams; calling each other by name or with @; slurs, hate, sexual content, threats, links, personal data, emoji, hashtags; words from ${OTHER_GAMES[game]}; invented units, heroes, items or mechanics; writerly words (indeed, truly, folks, my friend, absolutely). Patches only in general terms.${game === "sc2" ? " This ladder is always 1v1: no teammates." : ""}`;
 }
 const shuffle = (a, rand) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const castText = (cast) => cast.map((p, i) => `${"ABC"[i]} = ${p.card}`).join("\n");
@@ -226,7 +227,7 @@ export function outputText(out) {
   return "";
 }
 
-function findJson(text) {
+export function findJson(text) {
   const s = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/```(?:json)?/gi, "").trim();
   const tryParse = (x) => { try { return JSON.parse(x); } catch { return undefined; } };
   let v = tryParse(s);
@@ -246,6 +247,29 @@ function findJson(text) {
   const plain = s.split(/\r?\n/).map((l) => l.match(/^\s*[-*]?\s*\**([ABC])\**\s*[:>]\s*(.+)$/)).filter(Boolean);
   if (plain.length >= 3) return { lines: plain.map((m) => ({ who: m[1], text: m[2] })) };
   return undefined;
+}
+
+// How each speaker types (convotopics.js voiceOf): a script's lines are brought in line with it. Nothing here changes
+// what a line says: the case of the first letter, a full stop at the end, apostrophes, you/your.
+export function chatify(text, p) {
+  let t = String(text || "");
+  const habits = (p && p.voice && p.voice.habits) || [];
+  const has = (re) => habits.some((h) => re.test(h));
+  if (has(/lowercase/)) t = t.split(" ").map((w) => (/^[A-Z0-9+]{2,}[!?.,]*$/.test(w) ? w : w.toLowerCase())).join(" ");
+  else if (!p || p.manner !== "tryhard") t = t.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase());
+  if (has(/apostrophes/)) t = t.replace(/\b(i|don|can|didn|isn|that|it|doesn|wasn|you|they|aren|couldn|shouldn|wouldn|haven|what|there)'(m|t|s|re|ve)\b/gi, "$1$2");
+  if (has(/writes u and ur/)) t = t.replace(/\byou\b/g, "u").replace(/\byour\b/g, "ur");
+  t = t.replace(/(?<![.!?])\.$/, "").trim();
+  return t || String(text || "");
+}
+// Lines that read like an essay instead of a chat.
+const STIFF = /\b(?:indeed|furthermore|moreover|additionally|nevertheless|truly|delve|fellow|folks|great question|happy to help|let me know|feel free|keep in mind|it'?s important to|in conclusion|absolutely|certainly|wholeheartedly|kudos|my friend|buddy|my good sir|gentlemen|ladies)\b|^(?:ah|oh|well|greetings|hey there)\s*[,!]|\bclassic \w+ moment\b|;/i;
+export function stiffness(lines) {
+  for (const l of lines) { const m = l.text.match(STIFF); if (m) return "reads like written text, not chat: " + m[0].trim().slice(0, 20); }
+  const mean = lines.reduce((s, l) => s + l.text.length, 0) / Math.max(1, lines.length);
+  if (mean > 72) return "lines too long for chat";
+  if (lines.filter((l) => /!/.test(l.text)).length > Math.max(2, lines.length / 2)) return "too many exclamation marks";
+  return "";
 }
 
 // From whatever the model returned to { lines } (a clean script) or { why } (the reason it is not usable, for the
@@ -289,7 +313,19 @@ export function readScript(out, game, plan) {
     const bad = sanity(game, cut, races);
     if (bad) return { why: bad, quality: true };
   }
-  if (plan) return { lines: cut, speakers: used };
+  if (plan) {
+    // the way each one types, then: does it read like chat, and is every claim about a speaker true
+    const typed = cut.map((l) => ({ who: l.who, text: chatify(l.text, plan.cast["ABC".indexOf(l.who)]) }));
+    const stiff = stiffness(typed);
+    if (stiff) return { why: stiff, quality: true };
+    if (game) {
+      const facts = Object.fromEntries(plan.cast.map((p, i) => ["ABC"[i], game === "sc2" ? (p && p.facts) || null : p]));
+      const fc = game === "sc2" ? checkFacts(typed, facts) : checkDotaFacts(typed, facts);
+      if (fc.why) return { why: fc.why, quality: true, fact: true };
+      return { lines: fc.lines, speakers: used, fixed: fc.fixed };
+    }
+    return { lines: typed, speakers: used };
+  }
   const rename = Object.fromEntries(used.map((w, i) => [w, "ABC"[i]]));                 // no cast: A and C only are called A and B
   return { lines: cut.map((l) => ({ who: rename[l.who], text: l.text })), speakers: used };
 }
@@ -331,26 +367,41 @@ export function remember(game, mem, plan, lines) {
 
 // ------------------------------------------------------------------ who talks, about what
 const parse = (s, d) => { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : d; } catch { return d; } };
-const BOT_FIELDS = "id, name, race, style, manner, talk, mmr, streak, bg, s_wins, s_losses";
-// StarCraft II: bots of the roster who are online now (meta state.sessions), not in a game if there are enough of those.
-async function sc2Bots(db, m, rand) {
+const BOT_FIELDS = "id, name, race, style, manner, talk, mmr, streak, bg, s_wins, s_losses, clan, peak, season_peak";
+const GAME_FIELDS = "ts, a, b, winner, map, dur, a_mmr, b_mmr, a_race, b_race, a_after, b_after";
+export const FACT_HOURS = 24;      // games read for each candidate's FACTS (today's record, the last game)
+// StarCraft II: bots of the roster who are online now (meta state.sessions), not in a game if there are enough of those,
+// each with his FACTS from the bots table and his games of the last day (two reads on the games indexes).
+async function sc2Bots(db, m, rand, now) {
   const st = parse(m.state, {}), lines = parse(m.lines, {});
   const busy = new Set((Array.isArray(st.live) ? st.live : []).flatMap((g) => [g && g.a, g && g.b]));
   let ids = Object.keys(st.sessions || {}).map(Number).filter((x) => x > 0);
   const free = ids.filter((x) => !busy.has(x));
   if (free.length >= 12) ids = free;
   ids = shuffle(ids, rand).slice(0, 60);
-  let rows = [];
+  let rows = [], games = [];
   try {
     if (ids.length) rows = await db.all(`SELECT ${BOT_FIELDS} FROM bots WHERE state=0 AND id IN (${ids.map(() => "?").join(",")})`, ...ids);
     if (rows.length < 6) rows = await db.all(`SELECT ${BOT_FIELDS} FROM bots WHERE state=0 ORDER BY random() LIMIT 60`);
   } catch { rows = []; }
-  return rows.map((b) => sc2Persona(b, lines.lines, lines.gm_ids, rand));
+  const got = rows.map((b) => b.id), since = now - FACT_HOURS * 3600;
+  if (got.length) {
+    try {
+      const q = (col) => db.all(`SELECT ${GAME_FIELDS} FROM games WHERE ${col} IN (${got.map(() => "?").join(",")}) AND ts > ?`, ...got, since);
+      const [ga, gb] = await Promise.all([q("a"), q("b")]);
+      games = ga.concat(gb);
+    } catch { games = []; }
+  }
+  return rows.map((b) => {
+    const f = sc2Facts(b, games, lines.lines, lines.gm_ids, now);
+    f.text = factsText(f);
+    return sc2Persona(b, lines.lines, lines.gm_ids, rand, f);
+  });
 }
 // The situation and its cast. A situation used in the last 24 conversations of the game is not used again.
-export async function makePlan(game, db, m, mem, rand = Math.random) {
+export async function makePlan(game, db, m, mem, rand = Math.random, now = Date.now() / 1000) {
   const size = rand() < 0.35 ? 3 : 2;
-  const bots = game === "sc2" ? await sc2Bots(db, m, rand) : null;
+  const bots = game === "sc2" ? await sc2Bots(db, m, rand, now) : null;
   if (game === "sc2" && bots.length < 2) return null;
   const recentKinds = (mem.kinds || []).slice();
   let fallback = null;
@@ -379,8 +430,8 @@ function castOut(game, plan, speakers) {
 export function judgePrompt(game, plan, lines) {
   const log = lines.map((l, i) => `${i + 1} ${l.who}: ${l.text}`).join("\n");
   const facts = game === "sc2"
-    ? "everything said is possible in a StarCraft II 1v1 ladder game: units belong to the race of whoever has them, numbers are possible (supply at most 200, upgrades +1 to +3), fights and builds make sense, no teammates"
-    : "everything said is possible in Dota 2: real heroes and items, items that fit the hero, levels at most 30, sensible timings";
+    ? "everything said is possible in a StarCraft II 1v1 ladder game: units belong to the race of whoever has them, numbers are possible (supply at most 200, upgrades +1 to +3), fights and builds make sense, no teammates; and every claim about a speaker (league, MMR, streak, record, result of his last game) matches his FACTS"
+    : "everything said is possible in Dota 2: real heroes and items, items that fit the hero, levels at most 30, sensible timings; and claims about a speaker (medal, role, streak) match his card";
   return [{ role: "system", content: "You check short chat logs written for a game community chat. You know the game well and you are strict but fair. Answer with one JSON object only." },
     { role: "user", content: `GAME: ${game === "sc2" ? "StarCraft II" : "Dota 2"}
 WHO IS TALKING
@@ -393,7 +444,7 @@ ${log}
 Check:
 follows: every line makes sense as a reply to the lines before it; a question gets an answer or a fitting dodge; nobody changes the subject at random.
 facts: ${facts}.
-people: each speaker fits his card (his own race or role, a level of knowledge that fits his rank).
+people: each speaker fits his card (his own race or role, a level of knowledge that fits his rank) and it reads like real people typing in a game chat, not written prose.
 ending: the last line closes the exchange; it does not stop in the middle of a point.
 Answer: {"follows":true,"facts":true,"people":true,"ending":true,"line":0,"why":""} with false for a check that fails, the number of the worst line, and a short reason.` }];
 }
@@ -427,18 +478,18 @@ export function modelInput(model, messages, plain, maxTokens = MAX_TOKENS) {
 }
 // The session header sends the calls of one game to the same model instance, so the shared start of the prompt can be
 // served from the prefix cache (developers.cloudflare.com/workers-ai/features/prompt-caching).
-async function askModel(env, model, messages, plain, game, maxTokens = MAX_TOKENS, ms = CALL_TIMEOUT_MS) {
+export async function askModel(env, model, messages, plain, game, maxTokens = MAX_TOKENS, ms = CALL_TIMEOUT_MS) {
   let timer;
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("model timeout")), ms); });
   try {
     return await Promise.race([env.AI.run(model, modelInput(model, messages, plain, maxTokens), { extraHeaders: { "x-session-affinity": "kl-convos-" + game } }), late]);
   } finally { clearTimeout(timer); }
 }
-const shortName = (model) => String(model).split("/").pop().slice(0, 40);
+export const shortName = (model) => String(model).split("/").pop().slice(0, 40);
 // error text that is safe to show to anybody: short, one line, no long ids or addresses
-const tidy = (e) => String((e && e.message) || e || "").replace(/\s+/g, " ").replace(/https?:\S+/g, "(link)").replace(/\b[0-9a-f]{16,}\b/gi, "(id)").slice(0, 160);
+export const tidy = (e) => String((e && e.message) || e || "").replace(/\s+/g, " ").replace(/https?:\S+/g, "(link)").replace(/\b[0-9a-f]{16,}\b/gi, "(id)").slice(0, 160);
 // estimated neurons of one call, from the usage the answer reports
-function neurons(model, out) {
+export function neurons(model, out) {
   const u = out && out.usage;
   if (!u) return 0;
   const [rin, rout, rcache] = RATES[shortName(model)] || UNKNOWN_RATE;
@@ -467,7 +518,7 @@ export async function convoTick(env, now, db, rand = Math.random) {
     const st = parse(m.convo_state, {});
     if (now - (Number(st.last) || 0) < EVERY) return { did: "wait" };
     const day = new Date(now * 1000).toISOString().slice(0, 10);
-    if (st.day !== day) { st.day = day; st.n = 0; st.neu = 0; }
+    if (st.day !== day) { st.day = day; st.n = 0; st.neu = 0; st.facts = { fixed: 0, rejected: 0 }; }
     if ((st.n || 0) >= DAILY_CAP) return { did: "cap" };
     const turn = Number(st.turn) || 0;
     const game = GAMES[turn % GAMES.length];
@@ -477,7 +528,7 @@ export async function convoTick(env, now, db, rand = Math.random) {
 
     const memAll = parse(m.convo_mem, {}), mem = memAll[game] && typeof memAll[game] === "object" ? memAll[game] : (memAll[game] = {});
     const ladder = game === "sc2" ? (await readMeta(db, ["state", "lines"])) || {} : {};
-    const plan = await makePlan(game, db, ladder, mem, rand);
+    const plan = await makePlan(game, db, ladder, mem, rand, now);
     st.turn = turn + 1;
     if (!plan) { st.last = now; await db.go(db.run(SET, "convo_state", JSON.stringify(st))); return { did: "nobody", game }; }
 
@@ -494,6 +545,7 @@ export async function convoTick(env, now, db, rand = Math.random) {
     for (const k of Object.keys(stats)) if (!models.some((x) => shortName(x) === k)) delete stats[k];
     const judgeStat = st.judge && typeof st.judge === "object" ? st.judge : (st.judge = { checked: 0, rejected: 0, unclear: 0 });
     const rejects = st.rejects && typeof st.rejects === "object" ? st.rejects : (st.rejects = {});
+    const factStat = st.facts && typeof st.facts === "object" ? st.facts : (st.facts = { fixed: 0, rejected: 0 });
     let got = {}, retry = "", model = "", name = "", tries = 0;
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       if (attempt > 0) { if ((st.n || 0) >= DAILY_CAP) break; st.n += 1; }
@@ -507,6 +559,8 @@ export async function convoTick(env, now, db, rand = Math.random) {
         if (u) { mine.tin += Number(u.prompt_tokens) || 0; mine.tout += Number(u.completion_tokens) || 0; }
         st.neu = quick((Number(st.neu) || 0) + neurons(model, out));
         got = readScript(out, game, plan);
+        if (got.fixed && got.fixed.length) { factStat.fixed += got.fixed.length; factStat.last_fix = got.fixed.slice(-3).join("; ").slice(0, 160); }
+        if (got.fact) { factStat.rejected += 1; factStat.why = String(got.why).slice(0, 160); }
       } catch (e) { threw = true; got = { why: "call failed: " + (tidy(e) || "no message") }; }
       if (got.lines) {
         const rep = repeats(game, got.lines, mem, plan);
@@ -527,7 +581,7 @@ export async function convoTick(env, now, db, rand = Math.random) {
       }
       if (got.lines) break;
       mine.dropped += 1; mine.err = got.why; mine.at = Math.floor(now); st.err = got.why;
-      const cat = got.quality ? String(got.why).split(":")[0].slice(0, 40) : "unusable";
+      const cat = got.quality ? String(got.why).split(":")[0].replace(/\s*\([ABC]\)/, "").slice(0, 40) : "unusable";
       rejects[cat] = (Number(rejects[cat]) || 0) + 1;
       if (!got.quality) {
         // an unusable answer: counts towards moving to the next model, and is not tried again this round
@@ -586,6 +640,7 @@ export async function convosView(env, url, now, db) {
       fails_in_a_row: Number(st.fails) || 0, last_error: typeof st.err === "string" ? st.err.slice(0, 200) : "",
       judge: { model: judge ? shortName(judge) : "off", ...(st.judge && typeof st.judge === "object" ? st.judge : {}) },
       thrown_away: st.rejects && typeof st.rejects === "object" ? st.rejects : {},
+      facts: st.facts && typeof st.facts === "object" ? st.facts : { fixed: 0, rejected: 0 },
       models: st.stat && typeof st.stat === "object" ? st.stat : {},
     };
   }

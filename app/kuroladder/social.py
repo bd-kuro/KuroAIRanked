@@ -1,6 +1,8 @@
 """Chat, friends, whispers and party, for whichever game's ladder. Everyone else is one of that ladder's bots: what
-they say one line at a time is picked from written lines by their mood, record and habit. That part is scripted
-chatter, not a language model. Nothing you type is sent anywhere, and the chat itself is kept on this PC only.
+they say one line at a time is picked from written lines by their mood, record and habit, filled with their real
+numbers (league, record, streak, last game). That part is scripted chatter, not a language model. The chat itself is
+kept on this PC only. Nothing you type is sent anywhere, with one exception you switch on yourself: smart whisper
+replies (whisper.py) send a whisper thread to the ladder service so the bot can answer what you wrote.
 
 Now and then two or three bots hold a short conversation with each other in general chat. Those are scripts with
 speakers A, B and C: the ladder service writes new ones with a text model and the app downloads them when it has
@@ -21,6 +23,7 @@ import threading
 import time
 
 from .convos import FALLBACK
+from .whisper import Whispers
 
 class _Rows:
     """What a query gave back, already read (so nothing is left open on the connection)."""
@@ -81,7 +84,7 @@ CONVO_QUIET = 3.0             # one-line chatter is this many times rarer while 
 CONVO_MAX_LINES = 9           # the longest script played (the service sends scripts this long only to apps that ask with max=9)
 
 
-class SocialBase:
+class SocialBase(Whispers):
     """Game-independent part. A game gives: bots (dict by id), online_ids, busy_ids, is_ranked(b), mins_left(id),
     row(b), fields(b), me(), top_name(), kv/set_kv, keep_online(id), and its own lines (GENERAL, REPLY, ...)."""
     MAX_PARTY = MAX_PARTY
@@ -101,6 +104,8 @@ class SocialBase:
             pass
         self.db.commit()
         self.queue = []            # [due, channel, bot_id, text]: things bots are about to say
+        self._incoming = []        # ... the same, handed over by the thread that asked the service for a whisper reply
+        self._incoming_lock = threading.Lock()
         self.convo = None          # the conversation going on in general chat: dict(id, lines=[[due, bot_id, text], ...])
         self.next_convo = time.time() + self.rng.uniform(*CONVO_FIRST)
         self._convo_fetch_at = 0.0
@@ -152,15 +157,20 @@ class SocialBase:
     # ------------------------------------------------------------------ the clock
     def general_line(self, b):
         streak, rec = b.get("streak", 0), b.get("recent") or []
+        kw = {}
         if rec and time.time() - rec[0][0] < 1200 and self.rng.random() < 0.6:
             kind = "win" if rec[0][1] else "loss"
+            kw = self._rec_kw(rec[0])                           # the game he just played (its hero), not a made-up one
         elif not rec and abs(streak) >= 2 and self.rng.random() < 0.35:
             kind = "win" if streak > 0 else "loss"
         elif streak <= -3 and self.rng.random() < 0.5:
             kind = "tilted"
         else:
             kind = self.rng.choice(["banter", "banter", "banter", "lfg"])
-        return self._fmt(self.rng.choice(self.GENERAL[kind]), b)
+        return self._fmt(self.rng.choice(self.GENERAL[kind]), b, **kw)
+
+    def _rec_kw(self, rec):
+        return {}
 
     def tick(self, now=None):
         """Called with the ladder's lock held, every half minute or so (and when a chat page asks)."""
@@ -180,6 +190,7 @@ class SocialBase:
             self._trim("general")
         self._convo_tick(now, online)
         # things bots were about to say
+        self.queue.extend(self.incoming_take())
         due = [q for q in self.queue if q[0] <= now]
         self.queue = [q for q in self.queue if q[0] > now]
         for _, channel, bid, text in due:
@@ -197,7 +208,9 @@ class SocialBase:
                 else:
                     self.db.execute("DELETE FROM friends WHERE bot_id=?", (b["id"],))
             elif row["state"] == "friend" and b["id"] in self.online_ids and b["id"] not in self.party and r.random() < gap / 5400.0:
-                self.post("w:%d" % b["id"], b["id"], b["name"], self._fmt(r.choice(self.WHISPER["open"]), b))  # a friend says something now and then
+                line = self.opener(b, "w:%d" % b["id"])                # a friend says something now and then (never the same line twice)
+                if line:
+                    self.post("w:%d" % b["id"], b["id"], b["name"], line)
         # party members drift off after a long time with no game
         idle = now - (self.kv("party_touch") or now)
         if self.party and idle > 3600 and not self.in_match() and r.random() < gap / 900.0:       # never in the middle of your game
@@ -375,9 +388,16 @@ class SocialBase:
             self.post(channel, 0, self.me()["name"], text)
             online = self._online()
             lines = next((ls for pat, ls in self.REPLY if re.search(pat, low)), self.REPLY_DEFAULT)
-            for i in range(min(len(online), r.choice([1, 1, 2, 2, 3]))):
-                b = r.choice(online)
-                self.later(r.uniform(2.5, 9) + i * r.uniform(2, 6), "general", b["id"], self._fmt(r.choice(lines), b))
+            # one to three different bots answer, each with a different line, none of the lines said in general lately
+            recent = {" ".join(x["text"].lower().split()) for x in self.db.execute("SELECT text FROM chat WHERE channel='general' ORDER BY id DESC LIMIT 40").fetchall()}
+            pool = [l for l in lines if l.lower() not in recent] or list(lines)
+            who = r.sample(online, min(len(online), r.choice([1, 1, 1, 2, 2, 3])))
+            for i, b in enumerate(who):
+                if not pool:
+                    break
+                line = r.choice(pool)
+                pool.remove(line)
+                self.later(r.uniform(2.5, 9) + i * r.uniform(2, 6), "general", b["id"], self._fmt(line, b))
         elif channel == "party":
             if not self.party:
                 raise ValueError("You're not in a party.")
@@ -392,15 +412,8 @@ class SocialBase:
             if not b or not row or row["state"] != "friend":
                 raise ValueError("You can only whisper friends.")
             self.post(channel, 0, self.me()["name"], text)
-            st = self.state_of(bid)
-            if st == "offline":
-                pass                                    # they see it when they are on; no answer now
-            elif re.search(self.WHISPER_PLAY, low):
-                kind = "play_busy" if st == "game" else "play_yes"
-                self.later(r.uniform(2, 8), channel, bid, self._fmt(r.choice(self.WHISPER[kind]), b, mins=self._mins_left(bid)))
-            else:
-                kind = "greet" if re.search(self.REPLY[0][0], low) else "default"
-                self.later(r.uniform(2, 9), channel, bid, self._fmt(r.choice(self.WHISPER[kind]), b))
+            if self.state_of(bid) != "offline":         # offline: they see it when they are on; no answer now
+                self.answer_whisper(b, text, channel)     # whisper.py: what you asked, his real numbers, never the same line twice
         else:
             raise ValueError("Unknown channel.")
         self.db.commit()

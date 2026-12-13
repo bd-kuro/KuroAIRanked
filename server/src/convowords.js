@@ -6,14 +6,18 @@
 // items in Dota, Dota heroes in StarCraft, StarCraft units in Dota, ...) is thrown away, and so is one in which no
 // line has a word that belongs to its own game.
 
+import { MAP_POOL } from "./convofacts.js";
+
 export const GLOSSARY = {
   sc2: `StarCraft II is a 1v1 strategy game. A player is one race and only ever has that race's units and buildings.
 Terran: SCV, marine, marauder, reaper, ghost, hellion, hellbat, widow mine, cyclone, siege tank, thor, viking, medivac, liberator, banshee, raven, battlecruiser (BC). Buildings: command center (CC), orbital command, planetary fortress, supply depot, barracks (rax), factory, starport, engineering bay, armory, bunker, missile turret. Also: MULE, scan, stim, reactor, tech lab.
 Zerg: drone, larva, overlord, overseer, queen, zergling (ling), baneling (bane), roach, ravager, hydralisk (hydra), lurker, mutalisk (muta), corruptor, brood lord, infestor, viper, swarm host, ultralisk. Buildings: hatchery (hatch), lair, hive, spawning pool, roach warren, evolution chamber, spire, spine crawler, spore crawler, nydus worm. Also: creep tumors, larva injects.
 Protoss: probe, zealot, stalker, sentry, adept, high templar, dark templar (DT), archon, immortal, colossus, disruptor, observer, warp prism, phoenix, oracle, void ray, tempest, carrier, mothership. Buildings: nexus, pylon, gateway, cybernetics core, forge, photon cannon, shield battery, robotics facility, stargate, twilight council, dark shrine. Also: chrono boost, blink, charge, psi storm, force field, warp-ins.
 Words players use: matchups TvZ, TvP, TvT, ZvP, ZvZ, PvP; minerals, gas, supply (max 200), supply block, workers, main, natural, third base, ramp, wall, scouting, macro, micro, APM, build order, upgrades (+1, +2, +3), drops, harass, timing attack, all-in, cheese, base trade, bio, mech, skytoss, ling bane, 12 pool, cannon rush, 4 gate, DT rush, hatch first, worker rush, floating minerals, MMR.
-Leagues, low to high: Bronze, Silver, Gold, Platinum (plat), Diamond, Master, Grandmaster (GM).
-There are no heroes, items, lanes, wards, levels or teammates in this game.`,
+Upgrades and spells that exist: stim, combat shield, concussive shells, siege mode, cloak, yamato, EMP, snipe, tactical nuke, interference matrix, anti-armor missile, auto-turret; metabolic boost (ling speed), adrenal glands, glial reconstitution (roach speed), burrow, tunneling claws, grooved spines, muscular augments, fungal growth, abduct, parasitic bomb, blinding cloud, transfuse, corrosive bile; warp gate, blink, charge, resonating glaives, psi storm, feedback, guardian shield, force field, chrono boost, strategic recall, time warp, shadow stride, revelation, graviton beam, battery overcharge.
+Leagues, low to high: Bronze, Silver, Gold, Platinum (plat), Diamond, Master, Grandmaster (GM). Tiers go 3 (low) to 1 (high), so "gold 1" is the top of Gold. Grandmaster has no tiers.
+This ladder: one act a month, 5 placement games before you get a league, MMR is shown. Maps in its pool: ${MAP_POOL.join(", ")}. No other map is played here.
+There are no heroes, items, lanes, wards, levels or teammates in this game. Nothing from Brood War or the campaign (no firebats, medics, goliaths, dragoons, reavers, mothership core).`,
   dota: `Dota 2 is a 5v5 game, Radiant against Dire. Every player controls one hero.
 Roles: pos 1 (safelane carry), pos 2 (mid), pos 3 (offlane), pos 4 (soft support), pos 5 (hard support).
 Heroes (a few of about 125): Pudge, Invoker, Anti-Mage (AM), Juggernaut, Phantom Assassin (PA), Sniper, Techies, Axe, Lion, Crystal Maiden (CM), Earthshaker, Tinker, Storm Spirit, Slark, Faceless Void, Spectre, Medusa, Legion Commander, Bristleback, Zeus, Rubick, Shadow Shaman, Ogre Magi, Witch Doctor, Windranger, Mirana, Tidehunter, Enigma, Riki, Lina, Drow Ranger, Phantom Lancer, Meepo, Wraith King, Ursa, Lifestealer, Huskar, Shadow Fiend (SF), Queen of Pain, Mars, Primal Beast, Dazzle, Io, Bounty Hunter, Spirit Breaker, Nature's Prophet, Magnus, Silencer, Luna, Sven.
@@ -28,30 +32,32 @@ This is not League of Legends and not StarCraft: use Dota's own names for everyt
 const ex = (cast, situation, text) => ({ cast, situation, lines: text.split(" / ").map((p) => ({ who: p[0], text: p.slice(3) })) });
 export const EXAMPLES = {
   sc2: [
-    ex({ A: "Silver 1 Zerg. Friendly. New to StarCraft, still learning the basics.", B: "Diamond 2 Protoss. Tryhard, talks timings." },
+    ex({ A: "Silver 1 Zerg. Friendly. Types: encouraging, laughs at himself; writes u and ur. FACTS: Silver 1, 2140 MMR; 18-15 this act; no clan; no game in the last 3 hours.",
+      B: "Diamond 2 Protoss. Tryhard. Types: talks timings, a bit smug; types all lowercase, almost no punctuation. FACTS: Diamond 2, 3790 MMR; 41-30 this act; clan tag [ASH]; no game in the last 3 hours." },
       "A asks how to stop oracle harass; B answers.",
-      "A: how do you stop oracles. lost 14 drones to one oracle last game / B: did you see the stargate? / A: i saw a building. it looked expensive / B: lol. stargate = one spore in each mineral line right away, and walk your queens over / A: one spore per base, got it / B: and pull the drones away from it while the queens shoot. queens win that fight"),
-    ex({ A: "Gold 3 Terran. Jokes and wild exaggeration.", B: "Gold 1 Protoss. Says little, dry.", C: "Platinum 2 Zerg. Complains about balance, funny about it." },
-      "A tells a game story; the others react.",
-      "A: lifted my command center and floated it into the corner when the game was lost / C: the classic flying building defense / A: he had 12 carriers and no idea where i was / B: how long / A: 9 minutes. then he found it, i typed gg like a gentleman / C: this is why i hate terran"),
-    ex({ A: "Platinum 3 Zerg. Complains a lot. Right now: has lost 4 games in a row.", B: "Platinum 1 Terran. Warm and helpful." },
+      "A: how do u stop oracles. lost like 14 drones to one / B: did you see the stargate / A: i saw a building. looked expensive / B: lmao. stargate means a spore in every mineral line right away / A: one spore per base got it / B: and walk the queens over. queens win that fight every time"),
+    ex({ A: "Gold 2 Terran. Cocky. Types: trash talks and swears; drops apostrophes. FACTS: Gold 2, 2712 MMR; last game 2 min ago: WON vs Protoss on Ley Lines, 14 min, +19 MMR.",
+      B: "Gold 1 Protoss. Salty. Types: complains about balance, sarcastic; says lol or lmao a lot. FACTS: Gold 1, 2788 MMR; last game 2 min ago: LOST vs Terran on Ley Lines, 14 min, -19 MMR." },
+      "A and B just played each other on Ley Lines; A won after 14 minutes.",
+      "B: gg. how did you know dts were coming / A: didnt. scanned the ramp for fun lol / B: 2 orbitals full of energy and you call it fun / A: ok i saw the twilight. turret was already up / B: next game im going blink and you cant scan that / A: run it back then"),
+    ex({ A: "Gold 3 Terran. Jokes and wild exaggeration. FACTS: Gold 3, 2630 MMR; last game 4 min ago: LOST vs Protoss on Persephone, 31 min, -21 MMR.", B: "Gold 1 Protoss. Says little.", C: "Platinum 2 Zerg. Complains about balance, funny about it." },
+      "A just lost a 31-minute game against a Protoss on Persephone: he lifted his command center and floated it to a corner.",
+      "A: lifted my cc and floated it into the corner when the game was gone / C: the flying building defense / A: guy had 12 carriers and no idea where i was / B: how long / A: whole game was 31 min. he found it eventually, i typed gg like a gentleman / C: and this is why nobody likes terran"),
+    ex({ A: "Platinum 3 Zerg. Complains a lot. FACTS: Platinum 3, 2990 MMR; lost his last 4.", B: "Platinum 1 Terran. Warm and helpful. Types: plain; asks short questions back." },
       "A vents about a losing streak; B helps.",
-      "A: 4 losses in a row. all to the same marine tank push at 7 minutes / B: are you scouting it? the third CC comes late with that build / A: i see it coming and i still lose / B: then it's the fight. don't run lings into sieged tanks, go around and hit the medivacs / A: i definitely run into sieged tanks / B: bile the tanks first, then go in. you'll hold the next one"),
-    ex({ A: "Masters 3 Protoss, just promoted. Warm. Right now: on a 6-game win streak.", B: "Diamond 1 Terran. Cocky, trash talks." },
+      "A: 4 in a row. all to the same marine tank push at like 7 min / B: you scouting it? third cc comes late with that build / A: i see it coming and still die / B: then its the fight. stop running lings into sieged tanks / A: i definitely run into sieged tanks / B: bile the tanks first then go in. you hold the next one"),
+    ex({ A: "Masters 3 Protoss. Warm. FACTS: Masters 3, 4700 MMR; won his last 6; that win promoted him to Masters.", B: "Diamond 1 Terran. Cocky, trash talks. Types: swears casually." },
       "A got promoted; B congratulates in his own way.",
-      "A: made masters. 6 wins in a row / B: congrats. who did you cheese / A: nobody. chargelot immortal archon every game / B: boring. respect though / A: turns out chrono boosting probes was the whole secret / B: gg. see you on ladder, i'm bringing ghosts"),
+      "A: MASTERS. 6 in a row / B: who did you cheese / A: nobody. chargelot immortal archon every game / B: boring as fuck. respect tho / A: turns out chrono on probes was the secret all along / B: gg. see you on ladder, im bringing ghosts"),
     ex({ A: "Gold 2 Protoss. Jokes, never fully serious.", B: "Gold 2 Zerg. Complains about balance." },
       "Which race is easiest; each defends his own.",
-      "A: zerg is the easiest race and i will not be taking questions / B: you a-move zealots into my base every game / A: with intention / B: i inject 4 hatcheries and spread creep. you press w and walk / A: warp-ins are a skill. sometimes the pylon is in the wrong place / B: hope i get you next game"),
-    ex({ A: "Platinum 1 Terran. Serious about improving.", B: "Masters 2 Terran. Says little.", C: "Platinum 3 Protoss. Plain." },
-      "A asks bio or mech; B answers, C chips in.",
-      "A: is mech worth learning or should i stay bio / B: bio. mech is slow and you'll lose a lot while you learn it / C: please learn mech, i like free wins / A: what about vs protoss / B: still bio. ghosts, medivacs, drop a lot, don't fight their army head on / A: ok. bio and drops it is"),
-    ex({ A: "Bronze 2 Zerg. Polite. New to StarCraft.", B: "Gold 1 Zerg. Jokes a lot." },
-      "A asks when to stop making drones.",
-      "A: how many drones before i make an army / B: honestly? as many as you can until you see something scary / A: what counts as scary / B: lots of lings at your natural. or having no scouting info, that's scary too / A: so send an overlord and a ling / B: yep. and keep 2 queens. they fix most problems"),
+      "A: zerg is the easiest race and i will not be taking questions / B: you a-move zealots into my base every game / A: with intention / B: i inject 4 hatcheries and spread creep. you press w and walk / A: warp-ins are a skill. sometimes the pylon is in the wrong place / B: queue up then, see who is easy"),
+    ex({ A: "Diamond 3 Zerg. Plays a lot every day. FACTS: Diamond 3, 3420 MMR; today 7-3 (+64 MMR).", B: "Diamond 2 Terran. Says little. FACTS: Diamond 2, 3610 MMR; today 2-4 (-41 MMR)." },
+      "Small talk about how the session is going.",
+      "A: 7-3 tonight. zvp finally clicking / B: 2-4 / A: oof. what killed you / B: widow mines. every time / A: overseer with the army bro, one per group / B: yeah. one more then bed"),
     ex({ A: "Diamond 2 Zerg. Plays a lot every day.", B: "Diamond 3 Protoss. Warm and helpful." },
       "A looks for a practice partner.",
-      "A: anyone want a bo3, i need ZvP practice against blink stalkers / B: sure. blink stalkers every game, no mercy / A: perfect. i keep losing my queens to the first blink / B: more spines at the natural and hold until roach speed is done / A: deal. queueing"),
+      "A: anyone want a bo3, need zvp practice vs blink stalkers / B: sure. blink stalkers every game, no mercy / A: perfect. i keep losing queens to the first blink / B: more spines at the natural and hold till roach speed is done / A: deal. queueing"),
   ],
   dota: [
     ex({ A: "Crusader 2. Plays pos 1 carry (Juggernaut). New to Dota.", B: "Ancient 4. Plays pos 1 carry (Medusa, Spectre). Serious about improving." },
@@ -210,6 +216,18 @@ const ONE_UNIT_UPSET = /\b(?:single|one|1|lone) (?:widow mine|ling|zergling|mari
 const BIG_LEAD = /\b(?:\d{2,3} supply (?:up|ahead)|supply (?:up|ahead) by \d{2,3})\b/;
 const JAB = /\b(?:skill issue|trash|garbage|get good|git gud|noob|clown|cringe|bad at|imagine (?:losing|being)|lmao you|cope|bozo|idiot|stupid|braindead|uninstall|back to (?:bronze|silver|gold))\b/;
 const REPLY_ONLY = /^(?:lol|lmao|true|same|real|fr|this|ok|k|yes|no|nah|facts|based|f|w|l|gz|grats|nice)[.!?]*$/;
+
+// One line on its own (a whisper): "" when it can be true in the game, otherwise why not. `race`: the speaker's race
+// (StarCraft II; "random" or "" is not checked).
+export function untrue(game, text, race = "") {
+  const t = String(text || "").toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  for (const re of WRONG[game] || []) { const m = t.match(re); if (m) return "word from another game: " + m[0].trim().slice(0, 24); }
+  for (const [re, why] of NONSENSE[game] || []) if (re.test(t)) return "not true in the game: " + why;
+  if (game === "sc2" && RACE_RX[race] && MINE.test(t) && !POINTS_AWAY.test(t)) {
+    for (const [r, re] of Object.entries(RACE_RX)) if (r !== race) { const m = t.match(re); if (m) return `out of character: a ${race} player with ${m[0].trim()}`; }
+  }
+  return "";
+}
 
 // "" when nothing is wrong, otherwise the reason. `races`: {A: "zerg", ...} (SC2 only; a Random player is not checked).
 export function sanity(game, lines, races = {}) {

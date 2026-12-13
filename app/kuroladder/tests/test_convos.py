@@ -178,7 +178,9 @@ def test_one_at_a_time_and_quieter_chatter_and_replies():
         after = [m["text"] for m in msgs[mine + 1:mine + 12]]
         assert "yo" in after, "the usual replies to what you say still come: %r" % after
         assert sum(1 for x in after if x.startswith("c")) >= 2, "and the conversation goes on: %r" % after
-        check_playback(s, convo_lines(s), {c["id"]: c["lines"] for c in s.served})
+        # (the conversation still going on when the two hours are up is not finished yet)
+        done = [g for g in convo_lines(s) if not (s.convo and g["id"] == s.convo["id"])]
+        check_playback(s, done, {c["id"]: c["lines"] for c in s.served})
 
 
 def test_never_blocks_and_can_be_switched_off():

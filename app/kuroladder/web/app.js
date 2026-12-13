@@ -1353,11 +1353,11 @@ async function pageChat(G, arg) {
   const chan = (k, label, n) => `<a class="chan ${G.channel === k ? "on" : ""}" href="#/${G.chat}/${encodeURIComponent(k)}">${label}${n ? `<span class="tag">${n}</span>` : ""}</a>`;
   const whisperable = v.friends.filter((f) => !v.threads.some((t) => t.id === f.id));
   $("#page").innerHTML = `<div class="row spread"><h1>${G.title} chat</h1><button class="btn" onclick="go('${G.friends}')">${G === SOC.sc2 ? "Bot friends" : "Friends"}${v.incoming.length ? ` <span class="badge red">${v.incoming.length}</span>` : ""}</button></div>
-    <p class="sub">Everyone here is a bot from your ${G.title} ladder. Their one-liners are scripted from their mood and record. The short conversations they have with each other in General are written by an AI model on the ladder service and downloaded when you have internet. Nothing you type leaves this PC${G === SOC.sc2 ? ", and your real friends on the shared ladder don't see this chat" : ""}.</p>
+    <p class="sub">Everyone here is a bot from your ${G.title} ladder. Their one-liners are scripted from their mood and record. The short conversations they have with each other in General are written by an AI model on the ladder service and downloaded when you have internet. ${v.smart ? "Smart whisper replies are on: what you whisper a bot is sent to the ladder service so the bot can answer it. Everything else you type stays on this PC" : "Nothing you type leaves this PC"}${G === SOC.sc2 ? ", and your real friends on the shared ladder don't see this chat" : ""}.</p>
     <div class="chat"><div class="chans">${chan("general", "General")}${G.party ? chan("party", "Party" + (v.party.length ? " (" + v.party.length + ")" : "")) : ""}
       <div class="navh" style="padding-left:12px">Whispers</div>${v.threads.map((t) => chan(t.channel, stateDot(t.state) + esc(t.name), t.unread)).join("") || ""}${whisperable.map((f) => chan("w:" + f.id, stateDot(f.state) + esc(f.name))).join("")}
       ${v.threads.length + whisperable.length ? "" : `<div class="small muted" style="padding:6px 12px">Add a friend to whisper them.</div>`}</div>
-      <div class="cmain"><div class="chead">${title}</div><div class="clog" id="clog">${v.messages.map(line).join("") || `<div class="empty">Nothing here yet.</div>`}</div>
+      <div class="cmain"><div class="chead">${title}${G.channel.startsWith("w:") ? `<label class="small muted" style="float:right;cursor:pointer" title="Sends this whisper thread (your last lines and the bot's) to the KuroLadder service, which writes the bot's answer with a text model. Needs a shared ladder account. Off: the bot answers with written lines, and nothing leaves this PC."><input type="checkbox" id="csmart"${v.smart ? " checked" : ""}> Smart replies</label>` : ""}</div><div class="clog" id="clog">${v.messages.map(line).join("") || `<div class="empty">Nothing here yet.</div>`}</div>
       <form class="cform" id="cform"><input type="text" id="cin" maxlength="300" autocomplete="off" placeholder="${G.channel === "party" && !v.party.length ? "Invite a friend to your party first" : "Say something"}"${G.channel === "party" && !v.party.length ? " disabled" : ""}><button class="btn red"${G.channel === "party" && !v.party.length ? " disabled" : ""}>Send</button></form></div></div>`;
   const log = $("#clog"); log.scrollTop = log.scrollHeight;
   G.last = v.messages.length ? v.messages[v.messages.length - 1].id : 0;
@@ -1374,6 +1374,7 @@ async function pageChat(G, arg) {
   };
   socTimer = setInterval(() => more().catch(() => {}), 2500);
   $("#cform").onsubmit = async (e) => { e.preventDefault(); const t = $("#cin").value.trim(); if (!t) return; $("#cin").value = ""; try { await api(G.api, { what: "say", channel: G.channel, text: t }); await more(); } catch (err) { toast(err.message); } };
+  if ($("#csmart")) $("#csmart").onchange = async (e) => { try { await api(G.api, { what: "smart", text: e.target.checked ? "on" : "off", channel: G.channel }); toast(e.target.checked ? "Smart replies on: your whispers to bots go to the ladder service." : "Smart replies off: nothing you type leaves this PC."); } catch (err) { toast(err.message); } };
   $("#cin").focus();
 }
 async function pageBotFriends(G) {

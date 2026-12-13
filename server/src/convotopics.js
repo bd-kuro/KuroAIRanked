@@ -81,8 +81,23 @@ const KNOWS = ["knows very little, mixes up basics", "knows the basics, makes cl
   "knows the standard builds, sloppy under pressure", "solid player who scouts and plans", "very good player, precise and confident", "one of the best on the ladder, calm and precise"];
 
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
-// A persona card for one bot of the roster: { id, name, race, league, card } (card is what the model reads).
-export function sc2Persona(b, lines, gmIds, rand = Math.random) {
+// How he types. A bot's habits come from his manner and his id, so he types the same way in every conversation.
+export const HABITS = ["types all lowercase, almost no punctuation", "drops apostrophes (im, dont, cant, thats)", "writes u and ur", "says ngl and tbh now and then",
+  "says lol or lmao a lot", "says bro now and then", "swears casually (shit, damn, fuck)", "ends some lines with ... when annoyed", "types fast with small typos he never fixes",
+  "uses gg, ez, rip, oof", "writes numbers as digits and shorthand (2base, 3rax, 1/1/1, +1)", "asks short questions back"];
+const DOTA_HABIT = { "writes numbers as digits and shorthand (2base, 3rax, 1/1/1, +1)": "writes item and hero shorthand (bkb, aghs, deso, tp, am, pa)" };
+export function voiceOf(id, manner, game = "sc2") {
+  const n = Math.abs(Number(id) || 0), sw = (h) => (game === "dota" && DOTA_HABIT[h]) || h;
+  const a = sw(HABITS[(n * 7) % HABITS.length]), b = sw(HABITS[(n * 13 + 5) % HABITS.length]);
+  const habits = [...new Set([a, b])];
+  if (manner === "toxic" && !habits.some((h) => /swears/.test(h))) habits.push(HABITS[6]);
+  const extra = manner === "quiet" ? ["very short lines, often 1 to 5 words"] : manner === "tryhard" ? ["mostly proper words, numbers and timings"] : manner === "meme" ? ["a CAPS word now and then"] : [];
+  return { text: extra.concat(habits).join("; "), habits };
+}
+// A persona card for one bot of the roster: { id, name, race, league, card, facts } (card is what the model reads).
+// `facts` (convofacts.js sc2Facts) is what the ladder knows about him: the card says it, and the script is checked
+// against it.
+export function sc2Persona(b, lines, gmIds, rand = Math.random, facts = null) {
   const lg = leagueOf(Number(b.mmr) || 0, lines, Array.isArray(gmIds) && gmIds.includes(b.id));
   const ranked = (Number(b.s_wins) || 0) + (Number(b.s_losses) || 0) >= 5;
   const race = RACE_NAME[b.race] ? b.race : "random";
@@ -90,11 +105,19 @@ export function sc2Persona(b, lines, gmIds, rand = Math.random) {
   const plays = styles ? styles[Math.floor(rand() * styles.length)] : "whatever race the game gives him, and has opinions about all three";
   const streak = Number(b.streak) || 0;
   const now = streak >= 3 ? `on a ${streak}-game win streak` : streak <= -3 ? `has lost ${-streak} games in a row` : streak > 0 ? "won his last game" : streak < 0 ? "lost his last game" : "";
-  const leagueText = ranked ? lg.name : "unranked, still in placements (about " + lg.name.split(" ")[0] + " level)";
+  // FACTS from elsewhere (a whisper from the private ladder: the app's own league lines) win over the roster's numbers
+  if (facts && facts.label) { lg.name = facts.ranked ? facts.league : lg.name; lg.rank = Number.isInteger(facts.rank) ? facts.rank : lg.rank; }
+  const isRanked = facts && facts.label ? facts.ranked : ranked;
+  const leagueText = isRanked ? lg.name : "unranked, still in placements (about " + lg.name.split(" ")[0] + " level)";
   // a "new player" who is already in Diamond has learned fast; the card should not say he is still learning the basics
   const bg = (b.bg === "new" || b.bg === "campaign") && lg.rank >= 4 ? "started not long ago and climbed fast" : BACKGROUND[b.bg];
-  const card = `${leagueText} ${RACE_NAME[race]}. Plays ${plays}. ${cap(MANNER[b.manner] || MANNER.neutral)}. ${bg ? cap(bg) + "." : ""} ${cap(KNOWS[lg.rank])}.${now ? " Right now: " + now + "." : ""}`;
-  return { id: b.id, name: String(b.name || ""), race, league: lg.name, rank: lg.rank, ranked, style: b.style, manner: b.manner, streak, talk: Number(b.talk) || 0.3, card: card.replace(/\s+/g, " ").trim() };
+  const voice = voiceOf(b.id, b.manner);
+  // (with FACTS on the card, the streak is said there, with the exact count)
+  let card = `${leagueText} ${RACE_NAME[race]}. Plays ${plays}. ${cap(MANNER[b.manner] || MANNER.neutral)}. ${bg ? cap(bg) + "." : ""} ${cap(KNOWS[lg.rank])}.${now && !facts ? " Right now: " + now + "." : ""}`;
+  card = card.replace(/\s+/g, " ").trim();
+  const full = card + ` Types: ${voice.text}.` + (facts && facts.text ? ` FACTS: ${facts.text}.` : "");
+  return { id: b.id, name: String(b.name || ""), race, league: lg.name, rank: lg.rank, ranked: isRanked, style: b.style, manner: b.manner, streak, talk: Number(b.talk) || 0.3,
+    card: full, base: card, voice, facts: facts || null };
 }
 
 // Questions with the facts of a good answer: [asker's race][the race he has trouble with].
@@ -142,19 +165,31 @@ const BUILDS = {
     ["skytoss or ground army", "ground with chargelot immortal archon is easier to control; skytoss is strong but slow to build and easy to punish"],
     ["how to use chrono boost", "chrono probes early, then the forge upgrades and the robo, never let it sit full"]],
 };
-// Funny or proud game stories a player of a race can tell.
+// What happened in a game a player just played, by his race and the result. Each fits the result it is listed under
+// (the game's real result, opponent's race, map and length come from his FACTS).
 const STORIES = {
-  terran: ["lifted his command center and floated it into a corner to survive a game that was lost", "a planetary fortress at his third base held off an entire army",
-    "his tank line held for 20 minutes and then he forgot to pay attention once", "a ghost nuke landed on the whole zerg army",
-    "he dropped the main with two medivacs and the opponent never came home"],
-  zerg: ["a nydus worm into the main while the opponent was attacking his base", "burrowed roaches waited under the ramp and won the game",
-    "he lost every drone to a runby and won anyway with queens and spines", "baneling landmines buried on the path killed the whole bio army",
-    "an ultralisk run through the mineral lines while the other army was away"],
-  protoss: ["a mothership recall saved his army at the last second", "one psi storm hit the entire opposing army", "a hidden pylon in a corner kept him alive in a base trade",
-    "a warp prism with immortals cleaned out a mineral line", "dark templar in the main and the opponent had no detection for six minutes"],
-  random: ["rolled the race he is worst at and won anyway", "rolled zerg in a mirror and both players forgot to make overlords"],
-  any: ["a 40 minute game that ended in a base trade", "forgot to make workers for three minutes and still won", "a wrong hotkey sent his whole army to the other side of the map",
-    "the opponent typed gg, then kept playing and won", "held an all-in by pulling every worker"],
+  terran: {
+    won: ["a planetary fortress at his third held off the whole attack while he dropped the main", "a widow mine drop killed a pile of workers and he never looked back",
+      "his tank line held a big attack and he counterattacked into a dead base", "two medivacs in the main kept the opponent busy for the whole game",
+      "he held an early push by pulling SCVs to repair the bunker"],
+    lost: ["he forgot to siege his tanks before the fight and the army melted", "he got supply blocked twice in the middle game and fell behind",
+      "he lifted his command center to survive a lost game and got found anyway", "he lost his whole bio army running into a bad engagement",
+      "the opponent's harass killed his SCVs while his army was across the map"],
+  },
+  zerg: {
+    won: ["a nydus worm into the main while the opponent was attacking his base", "burrowed roaches waited under the ramp and won the fight",
+      "baneling landmines on the path killed a whole group of units", "he out-droned the opponent and just remaxed twice", "a ling runby killed the opponent's third while the armies faced off"],
+    lost: ["he got greedy with drones and died to the first push", "he forgot to make overlords and sat supply blocked", "his queens were out of position when the harass came",
+      "he ran lings into a wall and lost them all", "he took the fight off creep and lost the whole army"],
+  },
+  protoss: {
+    won: ["one psi storm hit most of the opposing army", "a warp prism with immortals cleaned out a mineral line", "dark templar in the main and the opponent had no detection for minutes",
+      "he held with shield batteries and counterattacked", "chargelot immortal archon just walked over everything"],
+    lost: ["he lost his whole stalker army to a bad blink", "he forgot an observer and walked into hidden units", "his probes died to harass while he was warping in units in the wrong place",
+      "he floated a big bank and never spent it in time", "he moved out without his upgrades and lost the trade"],
+  },
+  any: { won: ["he was behind the whole game and held one big fight", "the opponent attacked into a bad position and he cleaned up"],
+    lost: ["a wrong hotkey sent his army the wrong way", "he forgot to make workers for a few minutes"] },
 };
 const TILT = ["lost to the same build several times in a row", "threw a big lead by attacking into a bad position", "kept forgetting upgrades and got out-traded",
   "lost a game where he was far ahead because he never scouted the counterattack", "got out-macroed by someone who never attacked", "missed a timing by seconds and lost the game"];
@@ -170,6 +205,8 @@ export const SC2_KINDS = {
   advice: { weight: 4, min: 5, max: 8, tone: ["helpful, with a bit of teasing", "patient and friendly", "blunt but useful", "nerdy and precise"] },
   build: { weight: 2, min: 4, max: 7, tone: ["relaxed shop talk", "friendly disagreement with reasons", "nerdy and precise"] },
   story: { weight: 3, min: 4, max: 7, tone: ["funny, the others react", "proud and a little smug", "deadpan storytelling", "amazed and laughing"] },
+  postgame: { weight: 4, min: 3, max: 6, tone: ["sporting, a bit of salt", "smug winner, sporting loser", "both laughing about it", "salty loser, gracious winner"] },
+  session: { weight: 2, min: 3, max: 6, tone: ["late night chat", "tired and funny", "competitive"] },
   tilt: { weight: 2, min: 4, max: 7, tone: ["tilted but funny, gets sympathy and one real tip", "grumpy, a friend talks him down", "self-deprecating"] },
   praise: { weight: 2, min: 3, max: 6, tone: ["warm, with light ribbing", "hyped", "respectful"] },
   banter: { weight: 2, min: 4, max: 7, tone: ["playful trash talk between regulars", "mock serious", "dry and sarcastic"] },
@@ -204,27 +241,48 @@ export function sc2Situation(kind, bots, rand = Math.random, size = 2) {
     id = `build:${A.race}:${k}`; cast = [A, B];
     text = `A (${raceN(A)}) asks about ${q} for ${RACE_NAME[A.race]}. B${B.race === A.race ? " (also " + RACE_NAME[A.race] + ")" : " (" + raceN(B) + ", answering from the other side)"} gives his view: ${a}. They go back and forth once or twice with reasons, not insults.`;
   } else if (kind === "story") {
-    const A = take(() => true);
+    // somebody who just played a game tells what happened in it (his real last game)
+    const A = take((b) => b.facts && b.facts.last && b.facts.last.ago < 2400);
     if (!A) return null;
-    const own = STORIES[A.race] || STORIES.random, all = own.concat(STORIES.any), k = Math.floor(rand() * all.length);
-    const opp = enemyOf(pickOne(["terran", "zerg", "protoss"], rand), rand);
-    id = `story:${k < own.length ? A.race : "any"}:${k < own.length ? k : k - own.length}`; cast = [A];
-    text = `A (${raceN(A)}) tells what just happened in his game against a ${RACE_NAME[opp]}: ${all[k]}. The others react, ask one question about it, and A answers. Units in the story belong to the right player: A only has ${A.race === "random" ? "the units of the race he rolled" : RACE_NAME[A.race] + " units"}, the opponent only ${RACE_NAME[opp]} units.`;
+    const L = A.facts.last, res = L.won ? "won" : "lost";
+    const myRace = A.race === "random" ? (L.myRace || "terran") : A.race;
+    const items = ((STORIES[myRace] || {})[res] || []).concat(STORIES.any[res]), k = Math.floor(rand() * items.length);
+    id = `story:${myRace}:${res}:${k}`; cast = [A];
+    text = `A (${raceN(A)}) just ${res} a ${L.mins}-minute game against a ${RACE_NAME[L.oppRace] || "player"} on ${L.map} (${L.delta >= 0 ? "+" : ""}${L.delta} MMR). What happened in it: ${items[k]}. The others react and ask one question; A answers. A only has ${RACE_NAME[myRace]} units, the opponent only ${RACE_NAME[L.oppRace] || "his race's"} units. Say he ${res}; the map, the length and the MMR are optional, and only these.`;
+  } else if (kind === "postgame") {
+    // two bots who just played each other, in general chat after the game
+    const ok = (b) => b.facts && b.facts.last && b.facts.last.ago < 1800 && pool.some((o) => o.id === b.facts.last.opp && o.facts && o.facts.last && o.facts.last.opp === b.id);
+    const A = take(ok);
+    if (!A) return null;
+    const B = pool.find((o) => o.id === A.facts.last.opp);
+    pool.splice(pool.indexOf(B), 1);
+    const L = A.facts.last;
+    id = `postgame:${L.won ? "w" : "l"}:${A.race}${B.race}`; cast = [A, B];
+    text = `A and B just played each other on ${L.map}: ${L.won ? "A won" : "B won"} after ${L.mins} minutes (A was ${RACE_NAME[L.myRace] || raceN(A)}, B was ${RACE_NAME[L.oppRace] || raceN(B)}). They talk about it in general chat: a gg, what decided it (something that fits these races and a ${L.mins}-minute game), maybe a rematch. The winner can be smug or gracious, the loser salty or sporting, as their cards say. Nobody gets the result wrong.`;
+  } else if (kind === "session") {
+    // how the night is going, with the real numbers
+    const A = take((b) => b.facts && b.facts.today && b.facts.today.w + b.facts.today.l >= 3);
+    if (!A) return null;
+    const B = take((b) => b.facts && b.facts.today && b.facts.today.w + b.facts.today.l >= 1) || take(() => true);
+    if (!B) return null;
+    const T = A.facts.today, played = B.facts && B.facts.today && B.facts.today.w + B.facts.today.l;
+    id = `session:${T.w > T.l ? "up" : T.w < T.l ? "down" : "even"}`; cast = [A, B];
+    text = `Small talk about how the session is going. A (${raceN(A)}) is ${T.w}-${T.l} today (${T.delta >= 0 ? "+" : ""}${T.delta} MMR); B ${played ? "answers with his own day as his FACTS say" : "has not played today and says so"}. One more game or bed, tilt or momentum.`;
   } else if (kind === "tilt") {
-    const A = take((b) => b.streak <= -2) || take(() => true);
+    const A = take((b) => b.streak <= -2) || take((b) => b.facts && b.facts.last && !b.facts.last.won && b.facts.last.ago < 3600);
     if (!A) return null;
     const B = take((b) => b.manner === "friendly" || b.manner === "neutral" || b.manner === "tryhard") || take(() => true);
     if (!B) return null;
     const k = Math.floor(rand() * TILT.length);
     id = `tilt:${k}`; cast = [A, B];
-    text = `A (${raceN(A)}) vents: he ${TILT[k]}${A.streak <= -2 ? " (" + -A.streak + " losses in a row now)" : ""}. B reacts in character: some sympathy or a joke, then one concrete, correct tip that fits A's race. A calms down a little by the end.`;
+    text = `A (${raceN(A)}) vents: ${A.streak <= -2 ? "he has lost " + -A.streak + " in a row, and " : "he just lost, and "}he ${TILT[k]}. B reacts in character: some sympathy or a joke, then one concrete, correct tip that fits A's race. A calms down a little by the end.`;
   } else if (kind === "praise") {
-    const A = take((b) => b.streak >= 3) || take((b) => b.rank >= 3 && b.ranked) || take(() => true);
+    const f = (b) => b.facts || {};
+    const A = take((b) => b.streak >= 3) || take((b) => f(b).promoted) || take((b) => f(b).last && f(b).last.won && f(b).last.mins >= 20 && f(b).last.ago < 3600);
     if (!A) return null;
     cast = [A];
-    const why = A.streak >= 3 ? `is on a ${A.streak}-game win streak` : pickOne([...(A.ranked ? ["just got promoted to " + A.league.split(" ")[0]] : ["just finished his placements"]),
-      "won a long, close game he is proud of", "finally beat a player he always lost to"], rand);
-    id = `praise:${A.streak >= 3 ? "streak" : why.slice(0, 12)}`;
+    const why = A.streak >= 3 ? `is on a ${A.streak}-game win streak` : f(A).promoted ? `just got promoted to ${f(A).promoted}` : `just won a ${f(A).last.mins}-minute game on ${f(A).last.map}`;
+    id = `praise:${A.streak >= 3 ? "streak" : f(A).promoted ? "promo" : "long"}`;
     text = `A (${raceN(A)}, ${A.ranked ? A.league : "in placements"}) ${why}. The others congratulate him (with some ribbing) and ask what changed; A names one real thing he does better now (for a ${raceN(A)}: a build, a habit, a unit).`;
   } else if (kind === "banter") {
     const k = Math.floor(rand() * BANTER.length), [what, need] = BANTER[k];
@@ -256,7 +314,9 @@ export function sc2Situation(kind, bots, rand = Math.random, size = 2) {
   }
   if (cast.length < 2) return null;
   const k = SC2_KINDS[kind];
-  return { kind, id, text, tone: pickOne(k.tone, rand), min: k.min, max: k.max, cast };
+  // a story about a lost game is not told proudly
+  const tones = kind === "story" && /^story:[a-z]+:lost/.test(id) ? ["funny, the others react", "deadpan storytelling", "self-deprecating", "salty but funny"] : k.tone;
+  return { kind, id, text, tone: pickOne(tones, rand), min: k.min, max: k.max, cast };
 }
 
 // ------------------------------------------------------------------ Dota 2
@@ -281,8 +341,9 @@ export function dotaPersona(rand = Math.random, want = {}) {
   const role = want.role || 1 + Math.floor(rand() * 5), heroes = ROLE_HEROES[role].slice().sort(() => rand() - 0.5).slice(0, 2);
   const manner = want.manner || pickOne(D_MANNERS, rand), streak = rand() < 0.3 ? -(2 + Math.floor(rand() * 4)) : rand() < 0.3 ? 2 + Math.floor(rand() * 5) : 0;
   const medal = MEDAL_NAMES[m] + (m < 7 ? " " + (1 + Math.floor(rand() * 5)) : ""), bg = pickOne(m >= 3 ? D_BG.slice(0, 4) : D_BG, rand);
-  const card = `${medal}. Plays ${ROLE[role]} (${heroes.join(", ")}). ${cap(MANNER[manner])}. ${cap(bg)}. ${cap(D_KNOWS[m])}.${streak >= 2 ? " Right now: won " + streak + " in a row." : streak <= -2 ? " Right now: lost " + -streak + " in a row." : ""}`;
-  return { role, medal, rank: m, heroes, manner, streak, talk: 0.5, card: card.replace(/\s+/g, " ") };
+  const voice = voiceOf(Math.floor(rand() * 1000), manner, "dota");
+  const card = `${medal}. Plays ${ROLE[role]} (${heroes.join(", ")}). ${cap(MANNER[manner])}. ${cap(bg)}. ${cap(D_KNOWS[m])}.${streak >= 2 ? " Right now: won " + streak + " in a row." : streak <= -2 ? " Right now: lost " + -streak + " in a row." : ""} Types: ${voice.text}.`;
+  return { role, medal, rank: m, heroes, manner, streak, talk: 0.5, voice, card: card.replace(/\s+/g, " ") };
 }
 const D_ADVICE = [
   [1, "when to buy Black King Bar", "when the enemy has a lot of stuns and you die before you can hit; buy it before the big fights, not after three deaths"],
@@ -334,4 +395,17 @@ export function pickKind(kinds, recentKinds, rand = Math.random) {
   let r = rand() * total;
   for (const k of names) if ((r -= kinds[k].weight) <= 0) return k;
   return names[names.length - 1];
+}
+
+// A Dota persona card for a bot of the app's own Dota ladder (a whisper): the same shape as dotaPersona's.
+// spec: { id, medal ("Legend 3", "Immortal", "Uncalibrated"), role (1-5), heroes: [names], manner, streak }
+export function dotaCardFor(spec) {
+  const word = String(spec.medal || "").split(" ")[0];
+  const m = Math.max(0, MEDAL_NAMES.indexOf(word));
+  const role = ROLE[spec.role] ? Number(spec.role) : 1, manner = MANNER[spec.manner] ? spec.manner : "neutral", streak = Number(spec.streak) || 0;
+  const heroes = (spec.heroes || []).slice(0, 3);
+  const voice = voiceOf(spec.id, manner, "dota");
+  const medal = MEDAL_NAMES.includes(word) ? String(spec.medal) : "Uncalibrated";
+  const card = `${medal}. Plays ${ROLE[role]}${heroes.length ? " (" + heroes.join(", ") + ")" : ""}. ${cap(MANNER[manner])}. ${cap(D_KNOWS[m])}.${streak >= 2 ? " Right now: won " + streak + " in a row." : streak <= -2 ? " Right now: lost " + -streak + " in a row." : ""} Types: ${voice.text}.`;
+  return { role, medal, rank: m, heroes, manner, streak, voice, card: card.replace(/\s+/g, " ") };
 }
