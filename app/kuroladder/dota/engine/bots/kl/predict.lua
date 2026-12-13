@@ -64,6 +64,8 @@ function M.Observe(bot, radius)
 	local m = U.mem(bot)
 	if m.obsAt == t then return T end
 	m.obsAt = t
+	local prune = T.pruneAt ~= t
+	T.pruneAt = t
 	radius = radius or 1200
 	for pass = 1, 2 do
 		local enemies = pass == 1
@@ -74,11 +76,21 @@ function M.Observe(bot, radius)
 		list = bot:GetNearbyHeroes(min(1600, radius + 400), enemies, BOT_MODE_NONE)
 		for i = 1, #list do if U.valid(list[i]) and list[i] ~= bot then observe(T, list[i], t) end end
 	end
-	-- shots that have landed
+	if not prune then return T end
+	-- shots that have landed: past their time, or (around their time) seen as the drop in the target's health
 	local shots, n = T.shots, 0
 	for i = 1, #shots do
 		local s = shots[i]
-		if s.land > t - 0.05 and U.valid(s.target) then n = n + 1 shots[n] = s end
+		local keep = s.land > t - 0.1 and U.valid(s.target)
+		if keep and s.land <= t + 0.08 then
+			local hp = s.target:GetHealth()
+			if s.hp ~= nil and hp <= s.hp - 0.7 * s.dmg then keep = false end
+		end
+		if keep then
+			s.hp = s.target:GetHealth()
+			n = n + 1
+			shots[n] = s
+		end
 	end
 	for i = n + 1, #shots do shots[i] = nil end
 	return T

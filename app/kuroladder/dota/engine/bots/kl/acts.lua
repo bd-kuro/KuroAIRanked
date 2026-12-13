@@ -65,9 +65,24 @@ function M.lane(ctx, intent)
 	end
 	if Move.LeaveTower(ctx) then return true end
 	if M.Spells(ctx) then return true end
+	-- overrun: their wave with little or none of ours left. A melee hero does not walk into it for a last hit.
+	local nE, nA = 0, 0
+	for _, c in ipairs(ctx.creeps.enemy) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nE = nE + 1 end end
+	for _, c in ipairs(ctx.creeps.ally) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nA = nA + 1 end end
+	plan.overrun = (nA == 0 and nE >= 3) or (nA <= 1 and nE >= 5)
+	plan.noWalk = plan.overrun and me.melee and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
 	local soon = res == "prep" and wait ~= nil and wait < me.aps + 0.25
+	if plan.noWalk then soon = false end
+	-- the wave is on the bot (its own creeps are gone or it drew them): walk them back toward its own side
+	if not soon and bot:WasRecentlyDamagedByCreep(0.8) and not Attack.Busy(ctx) then
+		local ec = Move.Centroid(ctx.creeps.enemy)
+		if ec ~= nil then
+			ctx.mem.dragAt = GameTime()
+			return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 350)))
+		end
+	end
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
 	if not soon and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))

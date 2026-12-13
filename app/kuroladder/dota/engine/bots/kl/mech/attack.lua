@@ -164,6 +164,7 @@ function M.LastHit(ctx, plan)
 	local best, bestScore, bestKind
 	local prep, prepWait
 	local reachWalk = (me.melee and 350 or 250)
+	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
 	local noLastHits = plan ~= nil and plan.lastHit ~= nil and plan.lastHit <= 0      -- a support leaves them to its core
 	for pass = 1, 2 do
@@ -179,7 +180,7 @@ function M.LastHit(ctx, plan)
 					local delay = M.LandDelay(ctx, c)
 					-- the bot's own estimate of when its hit lands is off by its timing error
 					local err = Rating.Noise(bot, "lh" .. id, 4) * P.lhErr
-					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err), me.aps)
+					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err), me.aps, 3.5)
 					local skip = false
 					if enemy then
 						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true end
