@@ -246,9 +246,8 @@ def test_a_due_poke_gives_way_to_a_ready_main_attack():
     assert small.pokes == 1 and not small.attacking
 
 
-def test_maxed_and_kill_pushes_wait_the_urgent_gap_trading_too():
-    """Pass 5 (was pass 4's "maxed waits half a gap, trading does not wait"): pass 4 ran 3.51 / 4.21 waves per
-    10 min at 4800 / 6000 because maxed move-outs and kill pushes did not count against the clock."""
+def test_maxed_waits_the_urgent_gap_but_trading_goes_at_once_as_one_long_wave():
+    """Pass 6: pass 5 held trading armies at home 3-6 min (out 11-36% of the time, banks to 29,585)."""
     b = wave_bot(4600)
     b.note_wave()
     b.supply_used, b.minerals, b.vespene = 196, 300, 200          # maxed, broke
@@ -257,12 +256,25 @@ def test_maxed_and_kill_pushes_wait_the_urgent_gap_trading_too():
     b._t += 3
     assert b.wave_clock_ok()
     b.note_wave()
-    b.minerals, b.vespene = 4000, 1000                            # maxed on a bank: trading waits as well
-    assert b.trading() and not b.wave_clock_ok()
-    b.supply_used = 120
-    assert not b.wave_clock_ok(urgent=True)                       # a kill push, same budget
-    b._t += kb.WAVE_URGENT_GAP * b.wave_gap() + 1
-    assert b.wave_clock_ok(urgent=True)
+    b.minerals, b.vespene = 4000, 1000                            # maxed on a bank: trading
+    assert b.trading() and b.wave_clock_ok()
+
+
+def test_trading_move_outs_are_one_wave():
+    random.seed(26)
+    b = wave_bot(4600)
+    b.supply_used, b.minerals, b.vespene = 198, 5000, 1000
+    b.tick(1.0)
+    b.tick(1.0)
+    assert b.attacking and sum("moving out" in ln for ln in b.lines) == 1
+    first = b.last_wave_t
+    for _ in range(3):                                            # it comes home and goes again, still trading
+        b.attacking, b.wave_tags = False, set()
+        b.tick(5.0)
+        b.tick(1.0)
+        assert b.attacking
+    assert sum("moving out" in ln for ln in b.lines) == 1 and b.last_wave_t == first
+    assert sum("trading: back out" in ln for ln in b.lines) == 3
 
 
 @pytest.mark.parametrize("league", ["Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster"])

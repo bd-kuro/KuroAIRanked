@@ -345,3 +345,46 @@ def test_research_waits_while_its_economy_is_hit_by_a_bigger_army(monkeypatch):
     b.samples = [dict(t=b._t - 60, wrk=44)]                       # it had 44 workers a minute ago
     b.supply_workers = 44 - kb.PRESSED_WORKERS
     assert b.hard_pressed()
+
+
+# ---- pass 6: 3000 Protoss problem game (gateways idle 4:20-6:40, research as the natural died) ----
+
+def test_research_waits_for_half_a_minute_after_a_town_hall_dies(monkeypatch):
+    b = bot_on_four_bases(3050, 1000, race=Race.Protoss)
+    started = []
+    monkeypatch.setattr(b, "can_afford", lambda up: True)
+    monkeypatch.setattr(b, "research", lambda up: started.append(up) or True)
+    b.army(10, value=100)
+    b.note_town_halls()
+    b.townhalls = FakeUnits(list(b.townhalls)[1:])                # the natural died
+    b.note_town_halls()
+    b.research_list([U.EXTENDEDTHERMALLANCE])
+    assert not started
+    b._t += kb.HALL_LOST_HOLD_S + 1
+    b.research_list([U.EXTENDEDTHERMALLANCE])
+    assert started == [U.EXTENDEDTHERMALLANCE]
+
+
+def test_short_of_army_it_buys_units_first_and_ignores_the_supply_target_slowdown(monkeypatch):
+    b = bot_on_four_bases(3050, 400, t=300.0, race=Race.Protoss)
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS), FakeUnit(T.NEXUS)])
+    b.gas_buildings = FakeUnits()
+    goal = b.supply_goal()
+    b.supply_workers = b.worker_target() + 4                     # workers over, army under
+    b.supply_used = int(goal) + 1
+    assert b.army_short() and b.army_first()
+    monkeypatch.setattr(kb.random, "random", lambda: 0.99)       # (not a "forgot to produce" roll)
+    assert b.wants_army()                                         # no above-target slowdown while short
+    b.supply_workers = 10                                         # plenty of army
+    assert not b.army_short() and not b.army_first()
+    assert not b.wants_army()                                     # the slowdown is back
+    b.threats = FakeUnits([FakeUnit(T.ZEALOT, (22, 22))])
+    assert b.army_first()                                         # attacked: units first too
+
+
+def test_protoss_macro_calls_units_before_its_tech_when_short(monkeypatch):
+    import inspect
+    src = inspect.getsource(kb.KuroBot.protoss_macro)
+    assert src.index("army_first()") < src.index("ROBOTICSBAY") and src.index("army_first()") < src.index("U.CHARGE")
+    src = inspect.getsource(kb.KuroBot.terran_macro)
+    assert src.index("army_first()") < src.index("ENGINEERINGBAY")

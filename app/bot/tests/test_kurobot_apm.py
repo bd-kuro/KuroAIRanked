@@ -142,3 +142,55 @@ def test_biggest_group_goes_first_when_the_army_is_owed_an_order():
     out = b.human_filter(stray + wave + econ_orders(50))
     army_out = [a for a in out if not a.unit.is_structure]
     assert len(army_out) == 25 and all(a.ability == A.ATTACK for a in army_out)
+
+
+# ---- pass 6: Blizzard's APM figure (pass 5 replays: 4800 PvP 356-510, TvT 740-970 against ~237) ----
+
+def test_hands_work_in_real_minutes_at_blizzards_figure_over_the_scale():
+    b = FakeBot(4800)
+    assert b.apm_real() == pytest.approx(b.apm_target() / kb.BLIZZARD_APM_SCALE)
+    assert kb.BLIZZARD_APM_SCALE == pytest.approx(1.4)
+
+
+@pytest.mark.parametrize("mmr", LEVELS)
+def test_one_army_unit_is_reordered_at_most_every_unit_reorder_s(mmr):
+    b = FakeBot(mmr, t=600.0)
+    b.human_filter([])                                  # (sets the limiter up)
+    u = unit()
+    passed = []
+    for i in range(int(60 / STEP)):
+        b._t = 600 + i * STEP
+        b.apm_tokens = 1e9                              # hands to spare: only the re-order pace limits
+        if b.human_filter([order(u, A.ATTACK, Point2((50 + i, 50)))]):
+            passed.append(b._t)
+    gaps = [y - x for x, y in zip(passed, passed[1:])]
+    want = min(max(60 / b.apm_real() * 2.2, kb.knob(kb.UNIT_REORDER_S, mmr)), 0.75 * kb.knob(kb.ARMY_WAIT, mmr))
+    assert min(gaps) >= want - 1e-6
+    assert len(passed) <= 60 / want + 1
+
+
+def test_army_unit_abilities_count_against_the_army_budget():
+    """Siege/unsiege, stim, blink and bile were economy orders (unlimited): pass 5 TvT 970 Blizzard APM."""
+    b = FakeBot(4800, t=600.0)
+    b.human_filter(econ_orders(400))                    # deep in debt
+    tanks = [unit(T.SIEGETANK) for _ in range(10)]
+    out = b.human_filter([order(t, A.SIEGEMODE_SIEGEMODE) for t in tanks])
+    assert out == []                                    # waits like an army order
+    b._t += kb.knob(kb.ARMY_WAIT, 4800) + STEP
+    b.human_filter([order(t, A.SIEGEMODE_SIEGEMODE) for t in tanks])
+    b._t += kb.knob(kb.ARMY_WAIT, 4800) + STEP
+    assert len(b.human_filter([order(t, A.SIEGEMODE_SIEGEMODE) for t in tanks])) == 10   # owed: one group
+    queen = unit(T.QUEEN)
+    larva = unit(T.LARVA)
+    econ = [order(queen, A.EFFECT_INJECTLARVA), order(larva, A.LARVATRAIN_DRONE)]
+    assert b.human_filter(econ) == econ                 # macro units stay economy
+
+
+def test_a_nearby_new_target_point_is_not_a_new_order():
+    b = FakeBot(4800, t=600.0)
+    u = unit()
+    u.orders = [SimpleNamespace(ability=SimpleNamespace(id=A.ATTACK, exact_id=A.ATTACK), target=Point2((50, 50)))]
+    near = kb.knob(kb.RETARGET_DIST, 4800)
+    assert b.human_filter([order(u, A.ATTACK, Point2((50 + near - 0.5, 50)))]) == []
+    b._t += 5
+    assert len(b.human_filter([order(u, A.ATTACK, Point2((50 + near + 0.5, 50)))])) == 1

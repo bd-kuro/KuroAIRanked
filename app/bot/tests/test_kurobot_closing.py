@@ -598,25 +598,30 @@ def test_a_kill_push_from_a_wave_already_out_is_not_a_new_wave():
     assert not any("going for the kill" in ln for ln in b.lines)
 
 
-def test_a_kill_push_from_home_waits_for_the_urgent_gap(monkeypatch):
+def test_a_kill_push_after_a_won_fight_does_not_wait_for_the_wave_clock(monkeypatch):
+    """Pass 6 (pass 5 made it wait 0.9 x the gap: 2000 bots won fights at 10:00 and 13:50 and pushed at 17:20)."""
     monkeypatch.setattr(kb, "closing_delay", lambda mmr, rng=None: 0.0)
-    b = FakeBot(3050)
+    b = FakeBot(2000)
     b.army(30, MID)
     b.attack_threshold = 999
     b.note_wave()                                         # a wave just went out (and came back)
-    b.next_poke_at = None                                 # (no poke in between: that would be a wave too)
+    b.next_poke_at = None
     b.enemy(2, (95, 95), value=600)
     b.tick()
     win_fight(b, killed=3000, lost=300)
-    for _ in range(20):
-        b.tick()
-    assert not b.closing                                  # decisive, but the clock says not yet
-    b._t = b.last_wave_t + kb.WAVE_URGENT_GAP * b.wave_gap()
-    b.won_fight_at = b._t                                 # (still a fresh win, and acted on)
     b.close_roll = True
-    b.tick()
-    b.tick()
-    assert b.closing and any("going for the kill" in ln for ln in b.lines), b.lines
+    for _ in range(8):
+        b.tick()
+    assert b.closing and any("going for the kill" in ln for ln in b.lines)
+    assert b._t - b.last_wave_t < 10                      # counted as a wave, but not held by the clock
+
+
+def test_kill_pushes_have_their_own_short_cooldown():
+    b = FakeBot(2000)
+    b.last_kill_push_t = b._t
+    assert not b.wave_clock_ok(urgent=True)
+    b._t += kb.KILL_PUSH_COOLDOWN_S + 1
+    assert b.wave_clock_ok(urgent=True)
 
 
 def test_a_trading_wave_stays_out_down_to_a_small_rest():

@@ -64,8 +64,10 @@ def test_invisible_actions_fill_the_apm_up_to_the_target(mmr):
     orders = b.orders_target() / 60
     play_hands(b, 600, orders)
     total_per_min = (2 * orders * 600 + b.sent) / 10
-    assert total_per_min == pytest.approx(b.apm_target(), rel=0.03)
-    assert b.sent / 10 == pytest.approx(b.apm_target() - 2 * b.orders_target(), rel=0.05, abs=1)
+    # (pass 6: per real minute, Blizzard's figure / BLIZZARD_APM_SCALE: pass 5 replays measured the 1.4)
+    want = b.apm_target() / kb.BLIZZARD_APM_SCALE
+    assert total_per_min == pytest.approx(max(want, 2 * b.orders_target()), rel=0.03)
+    assert b.sent / 10 == pytest.approx(max(0.0, want - 2 * b.orders_target()), rel=0.05, abs=1)
 
 
 def test_no_invisible_actions_when_orders_already_use_the_apm():
