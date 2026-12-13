@@ -3204,6 +3204,56 @@ def test_position_tables_from_real_replays(rt):
     clean(rt, "positions")
 
 
+def test_farm_loop_commits_to_its_camp(rt):
+    """S3 (6200): bots walked to camps that were there and cleared 0-5 per 10 minutes. The walk's 25 s ran on the
+    wall clock, so a push or a plan in between used it up and the camp was given up when the bot came back ("pulled
+    away"). Now the walk clock runs only while the bot walks in the loop (a 75 s wall limit stays), the loop's
+    desire is 0.78 while it is on its way to a camp (0.7 otherwise), a bot that follows a team plan leaves the loop to
+    it, and the trace counts camps given up after arriving (ga), on a walk that ran out (gw) and pulled away (pa)."""
+    def setoff(knobs=None):
+        g = farm_game(rt, mmr=5400, minute=16, knobs=knobs)
+        g.event("place", pid=0, x=-1300, y=-5500, seconds=999)
+        for pid in (1, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        b = g.with_bot(0)
+        b.kuroCampDone = g.time - 100
+        d, kind, tgt = farm_pick(g, 0)
+        assert kind == "camp"
+        return g, d, g.bot(0).kuroCamp.idx
+    g, d, idx = setoff()
+    assert d == pytest.approx(0.78)                                    # committed while on its way
+    g.F(R).Think(g.with_bot(0))
+    # pulled away for 30 s (no farm-loop frames), then back: still that camp
+    g.W.time = g.W.time + 30
+    no_lane_creeps(g)
+    d, kind, tgt = farm_pick(g, 0)
+    assert kind == "camp" and g.bot(0).kuroCamp.idx == idx
+    # the old wall clock: given up, counted as pulled away
+    g, d, idx = setoff({"kfarm_walk_clock": 0})
+    g.F(R).Think(g.with_bot(0))
+    g.W.time = g.W.time + 30
+    no_lane_creeps(g)
+    farm_pick(g, 0)
+    assert g.bot(0).kuroFarmWhy.pa == 1
+    # 25 s of walking in the loop that gets nowhere: given up, counted as a walk that ran out
+    g, d, idx = setoff()
+    for i in range(60):
+        g.W.time = g.W.time + 0.5
+        no_lane_creeps(g)
+        farm_pick(g, 0)
+        g.F(R).Think(g.with_bot(0))
+        if g.bot(0).kuroCamp is None or g.bot(0).kuroCamp.idx != idx:
+            break
+    assert g.bot(0).kuroFarmWhy.gw == 1, dict(g.bot(0).kuroFarmWhy)
+    # a bot that follows a team plan leaves the farm loop to it
+    g, d, idx = setoff({"plan_join_lo": 1, "plan_join_hi": 1})
+    g.S(R).PlanMake(g.with_bot(0), "push", hz.LANE_MID, 60, "test")
+    assert farm_pick(g, 0)[0] is None
+    clean(rt, "farm commits")
+
+
 def test_farm_does_not_stand_at_a_wave_under_the_enemy_tower(rt):
     """The wave is fighting under the enemy tier-1 and the core's last camp was a moment ago. Before: an enemy
     tower within 1300 meant "no creeps", the lane still counted as the place to be, and the core stood at it. Now
@@ -3480,7 +3530,7 @@ def test_trace_knob_reports_mode_shares(jit):
     lines = [c for c in jit.diag()["chat"] if re.search(r" KL\d ", c)]            # (KLR / KLH event lines are separate)
     assert len(lines) == 18, lines
     for line in lines:
-        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+ wl\d+ wt\d+ wc\d+ e\d+ c\d+ f\d+$", line), line
+        assert re.search(r": KL[012] \w{1,6} (\w+\d+ ?)+ h\d+ m\d+ lh\d+ s\d+ x\d+ w\d+ wl\d+ wt\d+ wc\d+ e\d+ c\d+ ga\d+ gw\d+ pa\d+ f\d+$", line), line
     speakers = set(line.split(" ")[2].rstrip(":") for line in lines)
     assert speakers == set(h[14:] for h in hz.RADIANT[:3] + hz.DIRE[:3]), speakers
     clean(jit, "trace")
