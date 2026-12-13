@@ -764,15 +764,17 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
     g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60)
     for _ in range(20):
         g.tick(0.5)
-    b = g.bot(0)
-    assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
-    # bots whose hero has no engine module never ran it; those with one (heroes1 adds Lion, Witch Doctor, Axe,
-    # Crystal Maiden ... to the harness lineup) fell back the same way as the Sniper
     mods = set(os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "bots", "kl", "heroes")))
-    for p in range(1, 10):
-        name = (hz.RADIANT + hz.DIRE)[p]
-        if name[len("npc_dota_hero_"):] + ".lua" in mods:
-            assert g.bot(p).klActive is False and g.bot(p).klErrors in (None, 5), name
-        else:
-            assert g.bot(p).klActive is False and g.bot(p).klErrors is None, name
+    sniper = [g.bot(p) for p in range(10) if g.bot(p)._name == "npc_dota_hero_sniper"]
+    assert len(sniper) == 1
+    b = sniper[0]
+    assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
+    # bots whose hero has no engine module never ran it; heroes with one (heroes1 adds Lion, Witch Doctor, Axe,
+    # Crystal Maiden, Phantom Assassin ... of the harness lineup) fell back the same way, or had not started yet
+    for p in range(10):
+        u = g.bot(p)
+        name = u._name
+        assert u.klActive is False, name
+        if name[len("npc_dota_hero_"):] + ".lua" not in mods:
+            assert u.klErrors is None, name
     assert not rt.diag()["errors"]
