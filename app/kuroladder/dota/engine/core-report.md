@@ -191,7 +191,8 @@ Sniper mid and a Sven safe lane on one side (both default to the engine), mixed 
 
 # Addendum 1 (13 Dec, after the first real game E1)
 
-Branch `engine` now holds `roles_core`, `teambrain`, `roles_sup` and `heroes1` as well. Nothing below has been in
+Branch `engine` now holds `roles_core`, `teambrain`, `roles_sup` and `heroes1` as well. Full suite on the head:
+935 passed, 1 xfailed. Nothing below has been in
 a real game yet; E1 ran the older commit 3a6df25.
 
 ## What E1 showed and what changed
