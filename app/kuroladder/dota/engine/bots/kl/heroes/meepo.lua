@@ -138,4 +138,33 @@ function H.Farm(ctx, group)
 	return nil
 end
 
+-- ------------------------------------------------------------------------------------------- the shared retreat
+-- One Meepo dies, all die: the main leaves when ANY Meepo is low with an enemy on it, not on its own hp alone (the
+-- clones do the same in minion/sub.lua, on the same knob). A strong player watches every Meepo's bar; a weak one
+-- notices only when it is nearly empty (GUESS: 0.15 instead of 0.3). The clones' own escape (poof to a far Meepo,
+-- Dig) stays in H.Think. Only the main proposes this: a clone's intent comes from minion/sub.lua.
+function H.LowestClone(ctx)
+	local low, lowHp = nil, 1
+	for _, u in ipairs(H.Clones(ctx)) do
+		local h = hpPct(u)
+		if h < lowHp then low, lowHp = u, h end
+	end
+	return low, lowHp
+end
+function H.Propose(ctx, out)
+	if ctx.bot.klKind ~= nil then return end                      -- a clone run by minion/sub.lua
+	local low, lowHp = H.LowestClone(ctx)
+	if low == nil then return end
+	local leave = U.knob("kl_meepo_leave", 0.3)
+	if not L.Knows(ctx, "meepowatch", 0.35) then leave = leave * 0.5 end
+	if lowHp >= leave or lowHp >= ctx.me.hpPct then return end    -- the main's own hp is the core's rule
+	-- enemies on the low Meepo, as this team sees them (shared vision: the view)
+	local cl, n = low:GetLocation(), 0
+	for _, v in pairs(ctx.view or {}) do
+		if v.alive and v.live and v.loc ~= nil and U.dist(v.loc, cl) <= 900 then n = n + 1 end
+	end
+	if n == 0 then return end
+	out[#out + 1] = { kind = "retreat", score = 0.9, src = "hero", ttl = 1.5, urgent = true,
+		why = string.format("meepo: a clone at %.0f%% with %d on it", lowHp * 100, n) }
+end
 return H

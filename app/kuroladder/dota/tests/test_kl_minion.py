@@ -91,7 +91,7 @@ def test_every_minion_file_loads_in_both_runtimes():
     for mod in (lupa.luajit21, lupa.lua51):
         lua = mod.LuaRuntime()
         check = lua.eval("function(s, n) local f, e = loadstring(s, n) return f ~= nil, e end")
-        for f in files + ["../entry.lua", "../heroes/hlib_heroes_d.lua"]:
+        for f in files + ["../entry.lua", "../heroes/lib/hlib_heroes_d.lua"]:
             src = open(os.path.join(ENGINE, "minion", f), encoding="utf-8").read()
             ok, err = check(src, f)
             assert ok, (mod.__name__, f, err)

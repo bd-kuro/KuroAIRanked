@@ -41,7 +41,7 @@ M.Kinds, M.Control, M.Spells, M.Behave = Kinds, Ctl, Spells, Behave
 local Brain, Fight, Sub = nil, nil, nil
 -- the heroes_d helpers' own default minion behaviour (D.Basic) steps aside for this layer
 do
-	local okD, D = pcall(require, GetScriptDirectory() .. "/kl/heroes/hlib_heroes_d")
+	local okD, D = pcall(require, GetScriptDirectory() .. "/kl/heroes/lib/hlib_heroes_d")
 	if okD and type(D) == "table" then D.layer = true end
 end
 local function brain()

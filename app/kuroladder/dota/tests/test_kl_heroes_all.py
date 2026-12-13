@@ -254,3 +254,15 @@ return { n = n, bad = table.concat(bad, " | "), nbad = #bad }
 """))
     assert r["n"] == 128 * 5, r["n"]
     assert r["nbad"] == 0, r["bad"]
+
+
+@pytest.mark.parametrize("kind", RUNTIMES)
+def test_minion_layer_reaches_the_batch_helper_in_lib(kind):
+    """minion/init.lua switches hlib_heroes_d's D.Basic off (D.layer) through a pcall'd require: after the helper
+    moved to heroes/lib/ a wrong path would fail silently and both defaults would order the same units."""
+    hx = harness(kind)
+    r = hx.lua_("""
+H.G.require("bots/kl/minion/init")
+return H.G.require("bots/kl/heroes/lib/hlib_heroes_d").layer == true
+""")
+    assert r is True

@@ -88,3 +88,51 @@ H.neutral(V(200, 0), 400) H.neutral(V(250, 80), 400) H.neutral(V(220, -80), 400)
 ctx = H.ctx(bot, { foes = {}, s = 1 })
 """, sit="farm")
     assert o["ability"] == "meepo_poof" and o["why"].startswith("poof farm"), o
+
+
+PROPOSE = """
+local c = H.hero("npc_dota_hero_meepo", { team = RAD, loc = V(-2500, 800), pid = 0, hp = %(chp)d, maxHp = 1000 })
+local v = H.hero("npc_dota_hero_juggernaut", { team = DIRE, loc = V(-2300, 800) })
+H.clones = { c, bot }
+ctx = H.ctx(bot, { foes = {}, s = %(s)s, perfect = %(perfect)s })
+-- the enemy on the far clone is in the team's view (shared vision), not on the main's screen
+local e = H.E(v)
+ctx.view[e.pid] = e
+%(extra)s
+local out = {}
+ctx.hero.Propose(ctx, out)
+local r = out[1]
+return r and { kind = r.kind, urgent = r.urgent, why = r.why } or { kind = "none" }
+"""
+
+
+def propose(hx, chp, s=1, extra=""):
+    return table(hx.lua_(SETUP % {"level": 12} + PROPOSE % {"chp": chp, "s": repr(float(s)), "perfect": "true" if s >= 1 else "false",
+                                                           "extra": extra}))
+
+
+def test_main_leaves_when_a_far_clone_is_low_with_an_enemy_on_it(hx):
+    o = propose(hx, 220)
+    assert o["kind"] == "retreat" and o["urgent"] is True and "clone at 22%" in o["why"], o
+
+
+def test_main_stays_while_every_clone_is_healthy_or_alone(hx):
+    assert propose(hx, 800)["kind"] == "none"
+    # low but nobody on it: it walks home by itself, the main keeps playing
+    assert propose(hx, 220, extra="for k in pairs(ctx.view) do ctx.view[k] = nil end")["kind"] == "none"
+    # a clone does not propose it (minion/sub.lua decides for clones)
+    assert propose(hx, 220, extra="bot.klKind = 'clone'")["kind"] == "none"
+
+
+def test_weak_meepo_notices_the_low_clone_later(hx):
+    # at 22% the top player leaves; most low-rated ones only once it is under ~15%
+    n = hx.lua_("""
+local n = 0
+for i = 1, 40 do
+""" + (SETUP % {"level": 12}).replace("H.reset()", "H.reset()") + """
+bot.klRng = { s = 1000 + i * 7919 }
+""" + PROPOSE.replace("return r and", "if r ~= nil then n = n + 1 end --") % {"chp": 220, "s": "0.05", "perfect": "false", "extra": ""} + """
+end
+return n
+""")
+    assert n < 20, n
