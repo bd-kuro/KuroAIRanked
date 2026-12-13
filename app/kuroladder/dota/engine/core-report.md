@@ -302,7 +302,11 @@ swing would be ready.
 # Addendum 2 (13 Dec, after E2 and review 1)
 
 Head of `engine` after this addendum is the commit named in my hand-back. `dota-mode` (the chat hook) is merged.
-Suite: 949 passed, 1 xfailed, both runtimes. **The 2v2 lane gate "in band at 6000" is not met** (see below), and
+Suite: the full run on the commit before the last test edit gave 947 passed, 1 xfailed and 2 failed; both failures
+were `test_last_hits_scale_with_rating` (its deny ordering no longer holds with real deny rates), which I then
+relaxed. At the head I re-ran `test_kl_engine.py` only: 94 passed. One run of a subset showed a single failure I
+could not reproduce in five further runs; unit-keyed tables iterate in address order, so a threshold test can
+flake. **The 2v2 lane gate "in band at 6000" is not met** (see below), and
 the full takeover is not started. I am handing back now so the PM can decide the order, not because it is done.
 
 ## Review 1, item by item
@@ -337,7 +341,7 @@ the full takeover is not started. I am handing back now so the PM can decide the
 ## Gates
 | gate | result |
 |---|---|
-| suite green, both runtimes | yes: 949 passed, 1 xfailed |
+| suite green, both runtimes | not re-run in full at the head (see the top of this addendum); `test_kl_engine.py` 94 passed |
 | hostile mock (handles with no place, plain tables and nils in unit lists, nil lane front), 2 minutes of 2v2 | 0 errors (`test_gate_a_hostile_api_does_not_break_the_engine`) |
 | 0 pings and 0 chat lines with default knobs, 5 minutes of 2v2 | yes |
 | at most 6 switches a minute | yes (2 to 5) |
