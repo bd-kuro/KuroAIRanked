@@ -28,6 +28,7 @@ PRESENCE = None
 LAST_PING = time.time()
 STARTED = time.time()
 BRAND = "not tried"
+DESKTOP_GRACE = 45          # seconds without a ping from the desktop window before a --desktop server stops
 DOTA = None
 DOTA_LOCK = threading.Lock()      # making the Dota ladder or a chat store: one at a time
 
@@ -291,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_get(self, name, q):
         L = LADDER
         if name == "ping":
-            return dict(ok=True, version=VERSION, brand=BRAND, stamp=STAMP)
+            return dict(ok=True, version=VERSION, brand=BRAND, stamp=STAMP, pid=os.getpid())
         if name.startswith("dota") and not dev_cfg().get("dota"):
             raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "state":
@@ -767,6 +768,8 @@ def main(open_window=True, port=None):
     global LADDER, PRESENCE, LAST_PING
     profile = os.path.join(data_dir(), "window")
     restarted = "--restart" in sys.argv
+    # started by the desktop app (kuroladder.desktop): it draws the window and pings while the window is open
+    desktop = "--desktop" in sys.argv
     if restarted:
         # we were started by an update: wait for the old copy to finish closing, reuse its window
         for _ in range(40):
@@ -877,6 +880,9 @@ def main(open_window=True, port=None):
                     shutdown()
                 if restarted and time.time() - LAST_PING > 4 * 60 and time.time() - STARTED > 120:
                     log("window gone after an update restart, exiting")
+                    shutdown()
+                if desktop and time.time() - LAST_PING > DESKTOP_GRACE and time.time() - STARTED > DESKTOP_GRACE:
+                    log("desktop window gone, exiting")
                     shutdown()
             except Exception:
                 pass

@@ -139,7 +139,9 @@ def _restart():
                 port = ["--port", f.read().strip()]
         except Exception:
             pass
-        subprocess.Popen([exe, "-m", "kuroladder", "--restart"] + port, cwd=app_root(), creationflags=flags,
+        # a server started by the desktop app stays one (it stops when the desktop window stops pinging it)
+        extra = ["--no-window", "--desktop"] if "--desktop" in sys.argv else []
+        subprocess.Popen([exe, "-m", "kuroladder", "--restart"] + port + extra, cwd=app_root(), creationflags=flags,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     except Exception:
         pass

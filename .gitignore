@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 dev.json
 my_links.json
+
+# installer build output
+installer/build/
+installer/Output/
