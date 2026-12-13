@@ -111,7 +111,11 @@ local function holdsSmoke(m)
 	return slot ~= nil and slot >= 0 and slot <= 5
 end
 
+local function plansOn() return knob("plans", 1) == 1 and okS and S and S.PlanMake ~= nil end
 local function finish(r, why)
+	if r.gank ~= nil and plansOn() and r.bot ~= nil then
+		pcall(S.PlanDrop, r.bot, r.gank.smoke and "smoke" or "gank", why)
+	end
 	if r.gank ~= nil then
 		r.last = { why = why, at = DotaTime(), n = r.gank.n, smoke = r.gank.smoke, reckless = r.gank.reckless, hunt = r.gank.hunt }
 		r.gank = nil
@@ -177,6 +181,18 @@ local function scan(bot, r, s)
 	-- who comes: two, or three (more often the better the caller); one more for each extra enemy it knows about
 	local size = 2 + bestOthers
 	if RandomFloat(0, 1) < slope("gank_three", 0.3, 0.7, s) then size = size + 1 end
+	-- with plans on, a pick-off is the team's plan while it runs: one only when no other plan is on, and who answers
+	-- is the plan's (S.PlanMember) instead of the roll below
+	local plan = nil
+	if plansOn() then
+		local okO, cur = pcall(S.PlanOf, bot)
+		if okO and cur ~= nil then return end
+		local okM, pl = pcall(S.PlanMake, bot, smoke and "smoke" or "gank", nil, knob("gank_time", 22) + (smoke and knob("smoke_walk", 20) or 0) + 5, smoke and "smoke" or "one alone", true)
+		if not okM or pl == nil then return end
+		plan = pl
+		pl.members[bot:GetPlayerID()] = { on = true, at = t }
+		pl.members[lead:GetPlayerID()] = { on = true, at = t }
+	end
 	local cands = {}
 	for i = 1, 5 do
 		local m = GetTeamMember(i)
@@ -186,18 +202,28 @@ local function scan(bot, r, s)
 			if smoke then ok = m == lead or GetUnitToUnitDistance(m, lead) < knob("smoke_group_range", 1100) + 200
 			else ok = (mp >= 2 and mp <= 4 and d < reach) or d < knob("gank_join", 1500) end
 			-- some do their own thing instead of answering the call
-			if ok and m ~= lead and RandomFloat(0, 1) < (1 - persona(m).team) * knob("gank_solo", 0.3) then ok = false end
+			if ok and m ~= lead then
+				if plan ~= nil then
+					local okJ, on = pcall(S.PlanMember, m)
+					if not (okJ and on) then ok = false end
+				elseif RandomFloat(0, 1) < (1 - persona(m).team) * knob("gank_solo", 0.3) then ok = false end
+			end
 			if ok then cands[#cands + 1] = { m, m == lead and -1 or d } end
 		end
 	end
 	table.sort(cands, function(a, b) return a[2] < b[2] end)
-	if #cands < 2 or #cands < 2 + bestOthers then return end
+	local function nogo()
+		if plan ~= nil then pcall(S.PlanDrop, bot, nil, "not enough", true) end
+	end
+	if #cands < 2 or #cands < 2 + bestOthers then return nogo() end
 	local members, n = {}, 0
 	for i = 1, math.min(size, #cands) do
 		members[cands[i][1]:GetPlayerID()] = true
 		n = n + 1
 	end
-	if not smoke and not members[bot:GetPlayerID()] then return end
+	if not smoke and not members[bot:GetPlayerID()] then return nogo() end
+	r.bot = bot
+	if plan ~= nil then pcall(S.PlanAnnounce, bot) end
 	r.gank = { target = best, pid = best ~= nil and best:GetPlayerID() or nil, loc = loc, seenAt = t, start = t,
 		till = t + knob("gank_time", 22) + (smoke and knob("smoke_walk", 20) or 0), members = members, n = n,
 		smoke = smoke, hunt = best == nil, reckless = mis == "over", caller = s }
@@ -262,11 +288,27 @@ local function check(r)
 	end
 end
 
+-- Defending (a team plan, kuro/skill.lua PlanThink): its followers go to the building and take on whoever is at it.
+local function defendPlan(bot)
+	if not plansOn() then return nil end
+	local ok, p = pcall(S.PlanOf, bot)
+	if not ok or p == nil or p.goal ~= "defend" or p.loc == nil then return nil end
+	local okM, on = pcall(S.PlanMember, bot)
+	if not (okM and on) then return nil end
+	return p
+end
 -- The desire to go on the gank right now, or nil to leave the roam mode's own answer alone.
 function G.Desire(bot, base)
-	if knob("ganks", 1) ~= 1 or not (okS and S) then return nil end
+	if not (okS and S) then return nil end
 	local s = skillOf(bot)
 	if s == nil then return nil end
+	local dp = defendPlan(bot)
+	if dp ~= nil then
+		if type(base) == "number" and base >= 0.9 then return nil end
+		if not bot:IsAlive() or bot:GetHealth() < knob("gank_leave_hp", 0.35) * bot:GetMaxHealth() then return nil end
+		return slope("def", 0.78, 0.86, s)
+	end
+	if knob("ganks", 1) ~= 1 then return nil end
 	local r, t = rec(bot), DotaTime()
 	if S.Closing then
 		local okC, lane = pcall(S.Closing, bot)
@@ -302,10 +344,26 @@ function G.Desire(bot, base)
 	return slope("gank", 0.72, 0.86, s)
 end
 function G.Active(bot)
+	if defendPlan(bot) ~= nil and bot:IsAlive() then return true end
 	local g = rec(bot).gank
 	return g ~= nil and g.members[bot:GetPlayerID()] == true and bot:IsAlive()
 end
 function G.Think(bot)
+	local dp = defendPlan(bot)
+	if dp ~= nil then
+		local best, hp = nil, 1e9
+		for _, f in ipairs(visibleFoes()) do
+			if GetUnitToLocationDistance(f, dp.loc) < knob("def_range", 1600) + 300 and f:GetHealth() < hp then best, hp = f, f:GetHealth() end
+		end
+		if best ~= nil and GetUnitToUnitDistance(bot, best) < 1600 then
+			bot:SetTarget(best)
+			if GetUnitToUnitDistance(bot, best) > bot:GetAttackRange() + 150 then bot:Action_MoveToLocation(best:GetLocation())
+			else bot:Action_AttackUnit(best, true) end
+			return
+		end
+		bot:Action_MoveToLocation(dp.loc)
+		return
+	end
 	local g = rec(bot).gank
 	if g == nil then return end
 	local tg = g.target

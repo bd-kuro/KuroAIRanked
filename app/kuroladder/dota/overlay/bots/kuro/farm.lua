@@ -134,7 +134,28 @@ local function safeLane(bot)
 	return best, bestLoc, bestReal or bestD
 end
 
+-- What a player sees in passing: an own camp it stands near with no neutral in it is empty for this minute.
+-- (O2: the farm loop's walking share stayed 55-99%: walking to camps that were already gone is one suspect.)
+local function seeCamps(bot)
+	if knob("kfarm_see", 1) ~= 1 then return end
+	local t = DotaTime()
+	if bot.kuroSeeAt ~= nil and t - bot.kuroSeeAt < 2 and t >= bot.kuroSeeAt then return end
+	bot.kuroSeeAt = t
+	local minute = math.floor(t / 60)
+	local near = nil
+	for i, c in ipairs(ownCamps(bot)) do
+		if cleared[i] ~= minute and GetUnitToLocationDistance(bot, c.location) < knob("kfarm_see_range", 700) then
+			near = near or (bot:GetNearbyNeutralCreeps(1300) or {})
+			local any = false
+			for _, n in pairs(near) do
+				if n ~= nil and not n:IsNull() and n:IsAlive() and GetUnitToLocationDistance(n, c.location) < 600 then any = true break end
+			end
+			if not any and (bot.kuroCamp == nil or bot.kuroCamp.idx ~= i) then cleared[i] = minute end
+		end
+	end
+end
 local function nearestCamp(bot, range)
+	pcall(seeCamps, bot)
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
 		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
@@ -334,6 +355,11 @@ function F.Think(bot)
 	bot.kuroFarmN = (bot.kuroFarmN or 0) + 1
 	if target.kind == "walk" or target.kind == "idle" or (target.kind == "camp" and GetUnitToLocationDistance(bot, target.loc) > 450) then
 		bot.kuroFarmW = (bot.kuroFarmW or 0) + 1
+		-- where the walking goes (trace: wl to a lane's wave, wt standing at a lane with no wave, wc to a camp)
+		local fw = bot.kuroFarmWhy or {}
+		bot.kuroFarmWhy = fw
+		local k = target.kind == "camp" and "wc" or (target.kind == "walk" and (GetUnitToLocationDistance(bot, target.loc) < 300 and "wt" or "wl")) or "wi"
+		fw[k] = (fw[k] or 0) + 1
 	end
 	if target.kind == "lane" then
 		local u = weakest(target.creeps)
@@ -375,10 +401,16 @@ function F.Think(bot)
 	local neutrals = bot:GetNearbyNeutralCreeps(800)
 	local u = neutrals and weakest(neutrals) or nil
 	if u == nil then
-		cleared[target.idx] = math.floor(DotaTime() / 60)                    -- empty: look elsewhere until the next minute
+		-- empty: look elsewhere until the next minute (trace: e = found empty on arrival, c = cleared by this bot)
+		local fw = bot.kuroFarmWhy or {}
+		bot.kuroFarmWhy = fw
+		if bot.kuroCampHit ~= target.idx then fw.e = (fw.e or 0) + 1 else fw.c = (fw.c or 0) + 1 end
+		bot.kuroCampHit = nil
+		cleared[target.idx] = math.floor(DotaTime() / 60)
 		bot.kuroCamp, bot.kuroCampDone = nil, DotaTime()
 		return
 	end
+	bot.kuroCampHit = target.idx
 	bot:SetTarget(u)
 	bot:Action_AttackUnit(u, true)
 end

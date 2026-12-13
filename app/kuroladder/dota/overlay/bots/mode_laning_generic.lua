@@ -90,7 +90,7 @@ function GetDesire()
 	local kuroStay = kuroSkill ~= nil and Kuro.Knob("lane_stay", 1) == 1 and J.GetPosition(bot) <= 3
 	if bot:WasRecentlyDamagedByAnyHero(kuroStay and Kuro.Knob("lane_stay_s", 2) or 5)
 	and #J.Utils.GetLastSeenEnemyIdsNearLocation(bot:GetLocation(), 800) > 0
-	and (not kuroStay or J.GetHP(bot) < Kuro.Knob("lane_stay_hp", 0.55)) then
+	and (not kuroStay or J.GetHP(bot) < Kuro.Knob("lane_stay_hp", 0.65)) then
 		local nLaneFrontLocation = GetLaneFrontLocation(GetTeam(), bot:GetAssignedLane(), 0)
 		local nDistFromLane = GetUnitToLocationDistance(bot, nLaneFrontLocation)
 		if not J.WeAreStronger(bot, 1200) or (nDistFromLane > 700 and J.GetHP(bot) < 0.7) then
@@ -122,6 +122,20 @@ function GetDesire()
 
 	if GetGameMode() == GAMEMODE_1V1MID or GetGameMode() == GAMEMODE_MO then
 		return 1
+	end
+
+	-- KuroLadder: a core stays at its wave between last hits. The base laning desire (0.2-0.45 with no creep about to
+	-- die) lost to rune, roam, attack and farm, and the cores were away from the wave most of the lane (O1, 6000:
+	-- offlaners Tiny and Nyx laning 43% of the first ten minutes, 20 and 25 last hits against a real 46-48; they took
+	-- nearly every creep they saw, too few came in reach). Positions 1-3 with a skill, in the laning phase, near their
+	-- lane and healthy: lane_hold_lo 0.55 .. lane_hold_hi 0.65 by skill.
+	if kuroSkill and Kuro.Knob("lane_hold", 1) == 1 and J.GetPosition(bot) <= 3 and J.IsInLaningPhase()
+	and J.GetHP(bot) > Kuro.Knob("lane_stay_hp", 0.65) then
+		local front = GetLaneFrontLocation(GetTeam(), botAssignedLane or bot:GetAssignedLane(), 0)
+		if GetUnitToLocationDistance(bot, front) < Kuro.Knob("lane_hold_range", 2500) then
+			local lo = Kuro.Knob("lane_hold_lo", 0.55)
+			return lo + (Kuro.Knob("lane_hold_hi", 0.65) - lo) * kuroSkill
+		end
 	end
 
 	if currentTime <= 10 then return 0.268 end
