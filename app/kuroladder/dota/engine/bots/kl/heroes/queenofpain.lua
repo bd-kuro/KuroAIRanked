@@ -135,7 +135,7 @@ local function seqStep(ctx)
 				local aim, n = H.WaveAim(ctx, nil, L.Foes(ctx, 1100))
 				if aim ~= nil and n >= 1 then return L.O(WAVE, "point", "seq sonic wave " .. n, 0.88, { loc = aim, clamp = true, instant = true }) end
 			end
-			if name == SS and v ~= nil and v.unit ~= nil and Cast.InRange(ctx, SS, v, 0) then return L.O(SS, "target", "seq shadow strike", 0.8, { target = v.unit, instant = true }) end
+			if name == SS and v ~= nil and v.alive and v.live and v.unit ~= nil and v.loc ~= nil and Cast.InRange(ctx, SS, v, 0) then return L.O(SS, "target", "seq shadow strike", 0.8, { target = v.unit, instant = true }) end
 		end
 	end
 	hm.seq = nil

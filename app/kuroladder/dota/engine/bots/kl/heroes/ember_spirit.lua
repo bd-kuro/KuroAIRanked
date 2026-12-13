@@ -290,7 +290,8 @@ local function pendingJump(ctx, sit)
 		return activate(ctx, j.loc, "remnant out", 0.9)
 	elseif j.kind == "engage" or j.kind == "burst" then
 		local v = j.target
-		if v == nil or not v.alive or v.loc == nil then hm.jump = nil return nil end
+		-- a record kept across frames: re-checked (seen now, alive, a place) before its place is used
+		if v == nil or not v.alive or not v.live or v.loc == nil then hm.jump = nil return nil end
 		hm.jump = nil
 		return activate(ctx, v.loc, j.kind == "burst" and "remnant burst" or "remnant in", 0.82)
 	end
@@ -388,9 +389,9 @@ local function fight(ctx)
 		local hp = L.Hp(v)
 		local need = ceil(max(0, hp - L.Dps(ctx, v) * 1.0) / max(1, dmg))
 		local keep = L.Knows(ctx, "keepcharge", 0.45) and 1 or 0
-		local sent = hm.burst and hm.burst.target == v and hm.burst.sent or 0
+		local sent = (hm.burst ~= nil and hm.burst.target == v and GameTime() - (hm.burst.at or 0) < 3) and hm.burst.sent or 0
 		if need >= 1 and need + 0 <= charges + sent - keep and me.mana >= manaOf(ctx, ACT) and L.Kills(ctx, "rb" .. v.pid, need * dmg + L.Dps(ctx, v), v, 0.6) then
-			hm.burst = { target = v, sent = sent + 1, need = need }
+			hm.burst = { target = v, sent = sent + 1, need = need, at = GameTime() }
 			local jump = nil
 			if sent + 1 >= need then jump = { kind = "burst", target = v, loc = v.loc } hm.burst = nil end
 			return sendRemnant(ctx, v.loc, string.format("remnant burst %d/%d", sent + 1, need), 0.85, jump)

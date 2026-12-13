@@ -107,7 +107,7 @@ local function seqStep(ctx)
 	if t > hm.seqTill then hm.seq = nil return nil end
 	if t < (hm.seqNext or 0) then return nil end
 	local v = hm.seqTarget
-	if v == nil or not v.alive or v.unit == nil then hm.seq = nil return nil end
+	if v == nil or not v.alive or not v.live or v.unit == nil or v.loc == nil then hm.seq = nil return nil end
 	while q[1] ~= nil do
 		local name = q[1]
 		table.remove(q, 1)
