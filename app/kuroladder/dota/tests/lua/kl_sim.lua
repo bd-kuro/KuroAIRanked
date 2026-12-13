@@ -35,6 +35,10 @@ BOT_MODE_PUSH_TOWER_TOP, BOT_MODE_PUSH_TOWER_MID, BOT_MODE_PUSH_TOWER_BOT, BOT_M
 	BOT_MODE_ITEM, BOT_MODE_WARD, BOT_MODE_RUNE, BOT_MODE_SECRET_SHOP, BOT_MODE_SIDE_SHOP, BOT_MODE_OUTPOST = 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 5, 6, 7, 23
 RUNE_STATUS_UNKNOWN, RUNE_STATUS_AVAILABLE, RUNE_STATUS_MISSING = 0, 1, 2
 RUNE_POWERUP_1, RUNE_POWERUP_2, RUNE_BOUNTY_1, RUNE_BOUNTY_2 = 0, 1, 2, 3
+PURCHASE_ITEM_SUCCESS = 0
+COURIER_ACTION_BURST, COURIER_ACTION_RETURN, COURIER_ACTION_SECRET_SHOP, COURIER_ACTION_RETURN_STASH_ITEMS, COURIER_ACTION_TAKE_STASH_ITEMS,
+	COURIER_ACTION_TRANSFER_ITEMS, COURIER_ACTION_TAKE_AND_TRANSFER_ITEMS = 0, 2, 3, 4, 5, 6, 7
+COURIER_STATE_IDLE, COURIER_STATE_AT_BASE, COURIER_STATE_MOVING, COURIER_STATE_DELIVERING_ITEMS, COURIER_STATE_RETURNING_TO_BASE, COURIER_STATE_DEAD = 0, 1, 2, 3, 4, 5
 local B_PASSIVE, B_NOTARGET, B_UNIT, B_POINT, B_AOE, B_CHANNEL, B_TOGGLE = 2, 4, 8, 16, 32, 128, 512
 S.B = { passive = B_PASSIVE, none = B_NOTARGET, target = B_UNIT, point = B_POINT, aoe = B_AOE, channel = B_CHANNEL, toggle = B_TOGGLE }
 
@@ -60,7 +64,15 @@ function AbilityRaw:GetName() return self._name end
 function AbilityRaw:GetLevel() return self._level end
 function AbilityRaw:IsHidden() return self._hidden == true end
 function AbilityRaw:IsPassive() return self._behavior == B_PASSIVE end
-function AbilityRaw:IsTalent() return false end
+function AbilityRaw:IsTalent() return self._talent == true end
+function AbilityRaw:GetMaxLevel() return self._ult and 3 or 4 end
+function AbilityRaw:CanAbilityBeUpgraded()
+	local o = self._owner
+	if (o._abilityPoints or 0) <= 0 or self._item then return false end
+	if self._level >= (self._ult and 3 or 4) then return false end
+	if self._ult then return (o._level or 1) >= 6 * (self._level + 1) end
+	return self._level < math.ceil((o._level or 1) / 2) + 0 or self._level == 0
+end
 function AbilityRaw:IsUltimate() return self._ult == true end
 function AbilityRaw:IsItem() return self._item == true end
 function AbilityRaw:IsTrained() return self._level > 0 end
@@ -123,7 +135,7 @@ local Raw = {}
 local ALWAYS = { IsNull = true, IsAlive = true, CanBeSeen = true, GetTeam = true, GetPlayerID = true, IsHero = true, GetUnitName = true,
 	IsCreep = true, IsTower = true, IsBuilding = true, IsIllusion = true }
 -- never of an enemy
-local NEVER = { GetGold = true, GetNetWorth = true, HasBuyback = true, GetBuybackCooldown = true, GetAbilityPoints = true }
+local NEVER = { GetGold = true, GetNetWorth = true, HasBuyback = true, GetBuybackCooldown = true, GetAbilityPoints = true, GetStashValue = true, GetCourierValue = true }
 
 function Raw:IsNull() return self._gone == true end
 function Raw:IsAlive() return self._alive end
@@ -317,6 +329,76 @@ function Raw:ActionImmediate_Buyback()
 		self._buybacks = (self._buybacks or 0) + 1
 	end
 end
+-- skill points, the shop, the courier (full takeover)
+function Raw:GetAbilityPoints() return self._abilityPoints or 0 end
+function Raw:ActionImmediate_LevelAbility(name)
+	local ab = self._abByName[name]
+	if ab == nil or not AbilityRaw.CanAbilityBeUpgraded(ab) then return end
+	ab._level = ab._level + 1
+	self._abilityPoints = self._abilityPoints - 1
+	self._skilled = self._skilled or {}
+	self._skilled[#self._skilled + 1] = name
+end
+local function itemCost(name) return (W.costOf and W.costOf(name)) or 100 end
+local function give(u, name)
+	for slot = 0, 8 do
+		if u._items[slot] == nil then
+			u._items[slot] = newAbility(u, { name = name, item = true, behavior = B_PASSIVE })
+			return true
+		end
+	end
+	return false
+end
+function Raw:ActionImmediate_PurchaseItem(name)
+	local buyer = self._kind == "courier" and W.byPid[self._pid] or self
+	local cost = itemCost(name)
+	if (buyer._gold or 0) < cost then return 1 end
+	if W.secret and W.secret[name] and Raw.DistanceFromSecretShop(self) > 0 then return 2 end
+	buyer._gold = buyer._gold - cost
+	buyer._bought = buyer._bought or {}
+	buyer._bought[#buyer._bought + 1] = name
+	if self._kind == "courier" then
+		self._carry = self._carry or {}
+		self._carry[#self._carry + 1] = name
+		buyer._courierValue = (buyer._courierValue or 0) + cost
+	elseif dist(self._loc, W.fountain[self._team]) < 1500 or (W.secret and W.secret[name]) then
+		give(self, name)
+	else
+		self._stash = self._stash or {}
+		self._stash[#self._stash + 1] = name
+		self._stashValue = (self._stashValue or 0) + cost
+	end
+	return PURCHASE_ITEM_SUCCESS
+end
+function Raw:GetStashValue() return self._stashValue or 0 end
+function Raw:GetCourierValue() return self._courierValue or 0 end
+function Raw:DistanceFromSecretShop()
+	local sh = W.secretShop and W.secretShop[self._team]
+	if sh == nil then return 9999 end
+	return max(0, dist(self._loc, sh) - 300)
+end
+function Raw:GetNearbyTrees() return W.trees or {} end
+function Raw:ActionImmediate_Courier(c, action)
+	local owner = W.byPid[c._pid]
+	W.courierOrders = W.courierOrders or {}
+	W.courierOrders[#W.courierOrders + 1] = action
+	if action == COURIER_ACTION_TAKE_STASH_ITEMS then
+		c._carry = c._carry or {}
+		for _, n in ipairs(owner._stash or {}) do c._carry[#c._carry + 1] = n end
+		owner._courierValue = (owner._courierValue or 0) + (owner._stashValue or 0)
+		owner._stash, owner._stashValue = {}, 0
+		c._state = COURIER_STATE_MOVING
+	elseif action == COURIER_ACTION_TRANSFER_ITEMS then
+		for _, n in ipairs(c._carry or {}) do give(owner, n) end
+		c._carry, owner._courierValue = {}, 0
+		c._state = COURIER_STATE_AT_BASE
+		c._loc = Vector(W.fountain[c._team].x, W.fountain[c._team].y, 0)
+	elseif action == COURIER_ACTION_SECRET_SHOP then
+		local sh = W.secretShop and W.secretShop[c._team]
+		if sh ~= nil then c._loc = Vector(sh.x, sh.y, 0) end
+		c._state = COURIER_STATE_IDLE
+	end
+end
 function Raw:ActionImmediate_Chat(text) W.chat[#W.chat + 1] = { self._pid, text } end
 function Raw:ActionImmediate_Ping(x, y) W.pings[#W.pings + 1] = { self._pid, x, y } end
 
@@ -400,6 +482,14 @@ function S.neutral(def)
 		_dmg = def.dmg or 20, _range = 100, _ap = 0.4, _spa = 1.35, _ms = 300, _armor = 1, _hull = 16, _still = true, _facing = 0, _turn = 0.5 }
 	return add(u)
 end
+-- A courier for a hero (pid): W.couriers[i]
+function S.courier(hero, i)
+	local u = add({ _kind = "courier", _name = "npc_dota_courier", _team = hero._team, _pid = hero._pid, _loc = Vector(W.fountain[hero._team].x, W.fountain[hero._team].y, 0),
+		_hp = 100, _dmg = 0, _range = 0, _ap = 1, _spa = 1, _ms = 400, _hull = 16, _state = COURIER_STATE_AT_BASE, _vision = 0 })
+	W.couriers = W.couriers or {}
+	W.couriers[i] = u
+	return u
+end
 function S.tower(def)
 	local u = { _kind = "tower", _name = "npc_dota_tower", _team = def.team, _loc = Vector(def.loc[1], def.loc[2], 0), _hp = def.hp or 1800, _dmg = def.dmg or 100,
 		_range = 700, _ap = 0.6, _spa = def.spa or 0.9, _projSpeed = 750, _ms = 0, _armor = 12, _hull = 144, _facing = 0, _turn = 100, _vision = 1900 }
@@ -444,6 +534,10 @@ function IsLocationVisible(loc)
 	return false
 end
 function GetIncomingTeleports() return W.teleports end
+function GetItemCost(name) return (W.costOf and W.costOf(name)) or 0 end
+function IsItemPurchasedFromSecretShop(name) return W.secret ~= nil and W.secret[name] == true end
+function GetCourier(i) return W.couriers and W.couriers[i] or nil end
+function GetCourierState(c) return c._state or COURIER_STATE_AT_BASE end
 function GetLinearProjectiles() return W.linear or {} end
 function GetRuneStatus(id) local r = W.runes and W.runes[id] return r and r.status or RUNE_STATUS_UNKNOWN end
 function GetRuneSpawnLocation(id) local r = W.runes and W.runes[id] return r and r.loc or Vector(0, 0, 0) end

@@ -309,6 +309,15 @@ function M.LastHit(ctx, plan)
 		local a = ctx.W.allies[plan.protect]
 		if a ~= nil and a.alive and a.unit ~= nil then core = a.unit end
 	end
+	-- whatever the plan says, a support (pos 4, 5) beside a living core of its team leaves the last hits to him
+	if not noLastHits and ctx.pos ~= nil and ctx.pos >= 4 and U.knob("kl_sup_yield", 1) == 1 and not (plan ~= nil and plan.lastHitForce) then
+		for _, a in ipairs(ctx.allies) do
+			if a.alive and (a.pos or 9) <= 3 and a.unit ~= nil and U.dist(a.loc, me.loc) < 1500 then
+				noLastHits, core = true, a.unit
+				break
+			end
+		end
+	end
 	-- lastHit between 0 and 1: only the safe ones (no walking toward a hero that wins the trade)
 	local safeOnly = plan ~= nil and plan.lastHit ~= nil and plan.lastHit > 0 and plan.lastHit < 1
 	local take = plan ~= nil and plan.take or nil

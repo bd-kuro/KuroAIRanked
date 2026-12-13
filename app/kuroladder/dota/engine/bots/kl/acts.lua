@@ -153,6 +153,11 @@ function M.lane(ctx, intent)
 		local ok, p2 = pcall(ctx.hero.Lane, ctx, plan)
 		if ok and type(p2) == "table" then plan = p2 end
 	end
+	if ctx.mem.laneCareful ~= nil and GameTime() < ctx.mem.laneCareful then
+		plan.posture = "safe"
+		plan.harass = 0
+		plan.careful = true
+	end
 	ctx.lanePlan = plan
 	-- not at the lane: go there (teleport when it is far and safe)
 	local front = GetLaneFrontLocation(ctx.team, intent.lane or ctx.lane, 0)

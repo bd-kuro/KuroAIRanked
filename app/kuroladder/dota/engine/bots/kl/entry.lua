@@ -176,6 +176,67 @@ function M.AbilityThink(bot)
 	end
 	return true
 end
+-- ------------------------------------------------------------------------------------------ full takeover
+-- Knob kl_takeover (default 1): an engine bot is run from bot_generic.lua's Think alone. Valve's modes and the old
+-- base decide nothing for it: the engine moves, fights, casts, levels up, buys and uses the courier itself, and an
+-- engine error falls back to kl/own/safe.lua (walk to the tower, or attack-move to the lane), never to the old base.
+function M.Takeover(bot)
+	return M.Active(bot) and U.knob("kl_takeover", 1) == 1
+end
+local Own = nil
+local function own()
+	if Own == nil then
+		Own = { Skills = require(GetScriptDirectory() .. "/kl/own/skills"), Shop = require(GetScriptDirectory() .. "/kl/own/shop"),
+			Safe = require(GetScriptDirectory() .. "/kl/own/safe") }
+	end
+	return Own
+end
+function M.TakeoverThink(bot)
+	if not bot.klActive then return end
+	local O = own()
+	if resting(bot) then O.Safe.Think(bot) return end
+	local ok, err = xpcall(function()
+		if not bot:IsAlive() then
+			Brain.Decide(bot)                              -- (keeps the clock of time spent dead)
+			M.Buyback(bot)
+		else
+			Brain.Decide(bot)
+			Brain.Act(bot)
+		end
+		local ctx = Brain.Context(bot)
+		O.Skills.Think(ctx)
+		O.Shop.Think(ctx)
+		if U.nilNew ~= nil then
+			U.note(bot, "KLN nil place at " .. U.nilNew)
+			U.nilNew = nil
+		end
+	end, trace)
+	if not ok then
+		fail(bot, "think", err)
+		O.Safe.Think(bot)
+	end
+end
+-- Illusions and summons of a takeover bot: hit what the hero is hitting, else stay with it.
+function M.MinionThink(bot, unit)
+	pcall(function()
+		if unit == nil or unit:IsNull() or not unit:IsAlive() then return end
+		local t = GameTime()
+		if unit.klMinionAt ~= nil and t - unit.klMinionAt < 0.4 and t >= unit.klMinionAt then return end
+		unit.klMinionAt = t
+		local target = bot:GetAttackTarget()
+		if target ~= nil and not target:IsNull() and target:IsAlive() and target:CanBeSeen() then
+			unit:Action_AttackUnit(target, false)
+			return
+		end
+		local hl, ul = bot:GetLocation(), unit:GetLocation()
+		if hl ~= nil and ul ~= nil and U.dist(hl, ul) > 350 then unit:Action_MoveToLocation(hl) end
+	end)
+end
+-- Is the old base's purchase / level-up / courier / item code switched off for this bot?
+function M.OwnsAll(bot)
+	return bot.klActive == true and U.knob("kl_takeover", 1) == 1
+end
+
 -- From BuybackUsageThink: the team brain decides buybacks for an engine bot. Returns true when the engine has
 -- answered (bought back or decided not to); false = let the old base's rule run.
 function M.Buyback(bot)
@@ -195,6 +256,7 @@ function M.Buyback(bot)
 end
 -- May the old base use items this frame? Not while the bot is inside a swing, a cast or a combo.
 function M.ItemsFree(bot)
+	if M.OwnsAll(bot) then return false end
 	if not bot.klActive or resting(bot) then return true end
 	local ok, busy = pcall(Brain.Busy, bot)
 	return not (ok and busy)
