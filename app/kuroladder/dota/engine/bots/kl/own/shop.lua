@@ -11,6 +11,7 @@ local U = require(GetScriptDirectory() .. "/kl/util")
 local Rating = require(GetScriptDirectory() .. "/kl/rating")
 local Skills = require(GetScriptDirectory() .. "/kl/own/skills")
 local Inv = require(GetScriptDirectory() .. "/kl/own/inv")
+local Bear = require(GetScriptDirectory() .. "/kl/own/bear")
 local M = {}
 
 local function opt(path)
@@ -234,6 +235,11 @@ function M.Think(ctx)
 	end
 	if firstObserver(ctx, gold) then return end
 	if (ctx.pos or 1) >= 4 and supportBuy(ctx, gold) then return end
+	-- Lone Druid: the bear's items first (own/bear.lua), and handing over what he carries for it
+	if Bear.IsDruid(ctx) then
+		Bear.Transfer(ctx)
+		if Bear.Buy(ctx, gold, keep, parts, cost, secret, buy) then return end
+	end
 	-- the build
 	local e = nextPart(ctx, q)
 	local c = courierOf(bot)

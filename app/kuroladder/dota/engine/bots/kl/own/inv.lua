@@ -189,6 +189,11 @@ function M.FreeSlots(ctx)
 	return main, bag
 end
 
+-- Lone Druid: items he carries for his bear (own/bear.lua) are not his to sell
+local function bearHeld(m, n)
+	return (m.forBear ~= nil and (m.forBear[n] or 0) > 0) or (m.forBearOf ~= nil and m.forBearOf[n] == true)
+end
+
 -- ------------------------------------------------------------------------------------------------ the queue's parts
 -- Items the build still needs as parts (not sold): a stick before a wand, boots before treads.
 local function needed(ctx)
@@ -377,7 +382,7 @@ function M.Think(ctx)
 	for slot = 0, 8 do
 		local n = inv.slot[slot]
 		local from = n and M.JUNK[n]
-		if from ~= nil and not M.KEEP[n] and not need[n] and (mins >= from or (full and waiting)) then
+		if from ~= nil and not M.KEEP[n] and not need[n] and not bearHeld(m, n) and (mins >= from or (full and waiting)) then
 			local sc = score(ctx, n)
 			if pickScore == nil or sc < pickScore then pick, pickScore, pickName = slot, sc, n end
 		end
@@ -386,7 +391,7 @@ function M.Think(ctx)
 	if pick == nil and full and waiting then
 		for slot = 0, 8 do
 			local n = inv.slot[slot]
-			if n ~= nil and not M.KEEP[n] and not need[n] and not isNeutral(n) and not isToken(n) then
+			if n ~= nil and not M.KEEP[n] and not need[n] and not isNeutral(n) and not isToken(n) and not bearHeld(m, n) then
 				local sc = score(ctx, n)
 				if pickScore == nil or sc < pickScore then pick, pickScore, pickName = slot, sc, n end
 			end

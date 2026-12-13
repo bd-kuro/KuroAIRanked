@@ -379,7 +379,7 @@ local function give(u, name, item)
 end
 S.give = give
 function Raw:ActionImmediate_PurchaseItem(name)
-	local buyer = self._kind == "courier" and W.byPid[self._pid] or self
+	local buyer = self._payer or (self._kind == "courier" and W.byPid[self._pid]) or self
 	local cost = itemCost(name)
 	if (buyer._gold or 0) < cost then return 1 end
 	if W.secret and W.secret[name] and Raw.DistanceFromSecretShop(self) > 0 then return 2 end
@@ -495,7 +495,17 @@ function Raw:Action_PickUpItem(it)
 		end
 	end
 end
-function Raw:Action_DropItem(it, loc) error("kl_sim: Action_DropItem used") end
+function Raw:Action_DropItem(it, loc)
+	W.orders = W.orders + 1
+	for slot = 0, 8 do
+		if self._items[slot] == it then
+			self._items[slot] = nil
+			W.dropped = W.dropped or {}
+			W.dropped[#W.dropped + 1] = { item = it, location = Vector(loc.x, loc.y, 0), owner = self, playerid = self._pid }
+			return
+		end
+	end
+end
 function GetItemStockCount(name) if W.stock == nil or W.stock[name] == nil then return 5 end return W.stock[name] end
 -- buildings by id: W.towerIds[team][TOWER_x] = unit, W.raxIds[team][BARRACKS_x] = unit; the glyph
 function GetGlyphCooldown() return math.max(0, (W.glyphReady and W.glyphReady[W.current._team] or -1) - W.time) end

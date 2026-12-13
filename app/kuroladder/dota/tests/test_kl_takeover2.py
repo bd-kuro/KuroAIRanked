@@ -539,3 +539,64 @@ def test_scan_on_a_contested_roshan(kind):
             for _, c in ipairs(S.W.chat) do if tostring(c[2]):find("no scan") then notes = notes + 1 end end
             return #scans, notes""", api)
         assert out == ((1, 0) if api else (0, 1)), (api, out)
+
+
+# ------------------------------------------------------------------------------------------------ Lone Druid's bear
+BEAR = r"""
+local o = ...
+Bear = require("bots/kl/own/bear")
+bear = S.hero({ name = "npc_dota_lone_druid_bear2", team = TEAM_RADIANT, pid = 9, loc = o.bearLoc, hp = 1500, script = function() end })
+bear._payer = hero
+local realList = GetUnitList
+function GetUnitList(kind) if kind == UNIT_LIST_ALLIES then return { hero, bear } end return realList(kind) end
+"""
+
+
+def test_bear_buys_its_items_in_the_shop(kind):
+    """Lone Druid under takeover: the bear's build is bought before the Druid's own, with the Druid's gold; in a shop's
+    range the bear buys for itself."""
+    a = scene(kind, time=-60, loc=[-6800, -6400], name="npc_dota_hero_lone_druid", pos=1, gold=1500)
+    a.run(BEAR, a.table({"bearLoc": [-6750, -6400]}))
+    out = a.run("""
+        for i = 1, 10 do S.W.time = S.W.time + 0.5 as_ctx(function(ctx) Shop.Think(ctx) end) end
+        local names = {}
+        for s = 0, 8 do local it = bear._items[s] if it then names[#names + 1] = it._name end end
+        return table.concat(names, ","), #(hero._bought or {}), hero._gold""")
+    assert out[0].startswith("item_quelling_blade,item_boots"), out
+    assert out[2] < 1500 - 100 - 500, out
+
+
+def test_druid_carries_bear_items_and_hands_them_over(kind):
+    """The bear out of a shop's range: the Druid buys its part, carries it, and when the bear is next to him (calm)
+    drops it at its feet and the bear picks it up. Nothing for the bear is sold by the Druid's inventory."""
+    a = scene(kind, time=300, loc=[-6800, -6400], name="npc_dota_hero_lone_druid", pos=1, gold=700)
+    a.run(BEAR, a.table({"bearLoc": [-2000, -2000]}))
+    out = a.run("""
+        as_ctx(function(ctx) ctx.mem.bearQ, ctx.mem.bearI = { { part = "item_boots", of = "item_boots" }, { part = "item_blades_of_attack", of = "item_phase_boots" } }, 1 end)
+        for i = 1, 4 do S.W.time = S.W.time + 0.5 as_ctx(function(ctx) Shop.Think(ctx) end) end
+        local res = { druidHas = hero:FindItemSlot("item_boots") >= 0 }
+        bear._loc = Vector(hero._loc.x + 150, hero._loc.y, 0)
+        for i = 1, 30 do
+            S.W.time = S.W.time + 0.1
+            as_ctx(function(ctx) Shop.Think(ctx) Inv.Think(ctx) end)
+            S.step(0.1)
+        end
+        res.bearHas = bear:FindItemSlot("item_boots") >= 0
+        res.druidGone = hero:FindItemSlot("item_boots") < 0
+        res.sold = #(hero._sold or {})
+        return res""")
+    assert dict(out) == {"druidHas": True, "bearHas": True, "druidGone": True, "sold": 0}
+
+
+def test_bear_keeps_the_buyback_reserve(kind):
+    a = scene(kind, time=1500, loc=[-6800, -6400], name="npc_dota_hero_lone_druid", pos=1, gold=2500)
+    a.run(BEAR, a.table({"bearLoc": [-6750, -6400]}))
+    out = a.run("""
+        Team.BuybackReserve = function() return 2000 end
+        as_ctx(function(ctx) ctx.mem.bearQ, ctx.mem.bearI = { { part = "item_mithril_hammer", of = "item_basher" } }, 1 end)
+        for i = 1, 6 do S.W.time = S.W.time + 0.5 as_ctx(function(ctx) Shop.Think(ctx) end) end
+        local first = bear:FindItemSlot("item_mithril_hammer")
+        hero._gold = 3700
+        for i = 1, 6 do S.W.time = S.W.time + 0.5 as_ctx(function(ctx) Shop.Think(ctx) end) end
+        return first, bear:FindItemSlot("item_mithril_hammer")""")
+    assert out[0] < 0 and out[1] >= 0, out
