@@ -194,6 +194,21 @@ function L.DisableUp(v)
 	return false
 end
 
+-- Is this incoming threat (acts.Threatened: { kind, ability, eta, ... }) a disable or a big nuke by the data tables?
+-- What a player sees: the projectile's look tells him which spell it is.
+function L.ThreatBad(th, minDmg)
+	if th == nil or th.ability == nil then return false end
+	local ok, name = pcall(th.ability.GetName, th.ability)
+	if not ok or type(name) ~= "string" then return false end
+	local row = Cast.Data[name] or Cast.ItemData[name]
+	if row == nil then return false end
+	local e = row.effect or {}
+	if e.stun or e.hex or e.root or e.silence or e.sleep or e.fear or e.taunt or e.cyclone then return true end
+	local d = row.damage
+	if type(d) == "table" then d = d[#d] end
+	return type(d) == "number" and d >= (minDmg or 300)
+end
+
 -- ------------------------------------------------------------------------------------------- lines and cones
 -- distance of p from the segment a-b, and how far along it (0..1)
 function L.SegDist(a, b, p)

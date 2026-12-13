@@ -140,4 +140,11 @@ function H.Farm(ctx, group)
 	if n >= 3 then return L.O(FURY, "self", "fury farm " .. n, 0.35) end
 	return nil
 end
+-- Dodge: Blade Fury's debuff immunity takes a disable / big nuke that is still in flight
+function H.Dodge(ctx, th)
+	if th.kind ~= "tracking" or th.eta < 0.05 or not Cast.Ready(ctx, FURY) or not L.ThreatBad(th, 300) then return nil end
+	if not L.Knows(ctx, "furydodge", 0.4) then return nil end
+	return L.O(FURY, "self", "fury dodge", 0.95)
+end
+
 return H

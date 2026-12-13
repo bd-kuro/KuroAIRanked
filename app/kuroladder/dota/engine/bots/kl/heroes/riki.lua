@@ -118,4 +118,11 @@ function H.Think(ctx, sit)
 	end
 	return nil
 end
+-- Dodge: Tricks of the Trade hides him from a disable in flight
+function H.Dodge(ctx, th)
+	if th.kind ~= "tracking" or th.eta < 0.35 or not Cast.Ready(ctx, TRICKS) or not L.ThreatBad(th, 300) then return nil end
+	if not L.Knows(ctx, "tricksdodge", 0.5) then return nil end
+	return L.O(TRICKS, "point", "tricks dodge", 0.95, { loc = ctx.me.loc, walk = false })
+end
+
 return H

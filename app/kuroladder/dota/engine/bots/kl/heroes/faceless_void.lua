@@ -120,4 +120,13 @@ function H.Think(ctx, sit)
 	end
 	return nil
 end
+-- Dodge: Time Walk out of a disable in flight (projectiles miss him while he walks)
+function H.Dodge(ctx, th)
+	if th.kind ~= "tracking" or th.eta < 0.3 or not Cast.Ready(ctx, WALK) or not L.ThreatBad(th, 300) then return nil end
+	if not L.Knows(ctx, "walkdodge", 0.5) then return nil end
+	local to = (ctx.sit == "fight" and ctx.fight.target and ctx.fight.target.live and ctx.fight.target.loc) or ctx.safe
+	if to == nil then return nil end
+	return L.O(WALK, "point", "time walk dodge", 0.95, { loc = U.toward(ctx.me.loc, to, walkRange(ctx) - 20), walk = false })
+end
+
 return H

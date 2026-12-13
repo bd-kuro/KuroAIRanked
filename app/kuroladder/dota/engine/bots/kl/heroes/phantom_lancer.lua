@@ -84,4 +84,12 @@ function H.Think(ctx, sit)
 	end
 	return nil
 end
+-- Dodge (the core asks when a projectile is coming): Doppelganger disjoints it; a strong PL does it for disables
+function H.Dodge(ctx, th)
+	if th.kind ~= "tracking" or th.eta < 0.12 or not Cast.Ready(ctx, DOPPEL) or not L.ThreatBad(th, 250) then return nil end
+	if not L.Knows(ctx, "doppeldodge", 0.45) then return nil end
+	local to = ctx.safe and U.toward(ctx.me.loc, ctx.safe, 400) or ctx.me.loc
+	return L.O(DOPPEL, "point", "doppel dodge", 0.95, { loc = to, walk = false })
+end
+
 return H

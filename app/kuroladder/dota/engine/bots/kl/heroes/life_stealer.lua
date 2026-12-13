@@ -93,4 +93,12 @@ function H.Think(ctx, sit)
 	end
 	return nil
 end
+-- Dodge: Rage (debuff immunity) before a disable in flight lands
+function H.Dodge(ctx, th)
+	local r = rage(ctx)
+	if th.kind ~= "tracking" or th.eta < 0.05 or r == nil or not L.ThreatBad(th, 350) then return nil end
+	if not L.Knows(ctx, "ragedodge", 0.35) then return nil end
+	return L.O(r, "self", "rage dodge", 0.95)
+end
+
 return H
