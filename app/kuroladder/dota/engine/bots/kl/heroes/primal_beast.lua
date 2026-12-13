@@ -65,9 +65,10 @@ local function charging(ctx)
 	local o = m.ons
 	if o == nil then return nil end
 	local lc = ctx.mem.lastCast
-	if lc ~= nil and lc.name == ONS and lc.at >= o.created then
-		if GameTime() - lc.at > 2.4 then m.ons = nil return nil end
-		return lc.at
+	if o.at == nil and lc ~= nil and lc.name == ONS and lc.at >= o.created then o.at = lc.at end   -- kept: later casts replace lastCast
+	if o.at ~= nil then
+		if GameTime() - o.at > 2.4 then m.ons = nil return nil end
+		return o.at
 	end
 	if GameTime() > o.till then m.ons = nil end
 	return nil
