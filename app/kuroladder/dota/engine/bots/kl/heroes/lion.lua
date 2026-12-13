@@ -143,7 +143,7 @@ function H.Think(ctx, sit)
 				and L.Kills(ctx, "sf" .. v.pid, Cast.Damage(ctx, SPIKE, v) + fingerDmg(ctx, v), v, 1.0) and free(ctx, v, 0.4) then
 				return spikeOrder(ctx, v, "spike for finger", 0.85)
 			end
-			local dangerous = (v.pos ~= nil and v.pos <= 3) or (v.dmg or 0) > me.dmg * 1.3 or L.Knows(ctx, "hexfirst", 0.6) == false
+			local dangerous = ((L.PosOf(v, ctx) or 5) <= 3) or (v.dmg or 0) > me.dmg * 1.3 or L.Knows(ctx, "hexfirst", 0.6) == false
 			if Cast.Ready(ctx, HEX) and free(ctx, v, 0.35) and Cast.InRange(ctx, HEX, v, 150) and (dangerous or not Cast.Ready(ctx, SPIKE)) then
 				return L.O(HEX, "target", "hex focus", 0.8, { target = v.unit })
 			end
@@ -153,7 +153,7 @@ function H.Think(ctx, sit)
 			-- the other hero: Hex a second enemy while the focus is spiked
 			if Cast.Ready(ctx, HEX) then
 				for _, w in ipairs(foes) do
-					if w ~= v and free(ctx, w, 0.35) and Cast.InRange(ctx, HEX, w, 50) and ((w.pos or 5) <= 3 or (w.dmg or 0) > 80) then
+					if w ~= v and free(ctx, w, 0.35) and Cast.InRange(ctx, HEX, w, 50) and ((L.PosOf(w, ctx) or 5) <= 3 or (w.dmg or 0) > 80) then
 						return L.O(HEX, "target", "hex second", 0.7, { target = w.unit })
 					end
 				end

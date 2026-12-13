@@ -9,15 +9,28 @@ import lupa.luajit21
 from kl_heroes_common import ENGINE, Harness, need_core, table
 
 HEROES = os.path.join(ENGINE, "heroes")
+# hero-layer files that are not hero modules: the loader, the generic player, the shared helpers (hlib*.lua) and
+# anything under a subfolder (heroes/lib/: per-batch helpers). They are compiled but never asked for a hero name.
 CORE_HEROES = {"init.lua", "generic.lua"}
 
 
 def files():
-    return sorted(f for f in os.listdir(HEROES) if f.endswith(".lua"))
+    """Every .lua file of the hero layer, subfolders included, as paths relative to heroes/."""
+    out = []
+    for root, _dirs, names in os.walk(HEROES):
+        for f in names:
+            if f.endswith(".lua"):
+                out.append(os.path.relpath(os.path.join(root, f), HEROES).replace(os.sep, "/"))
+    return sorted(out)
+
+
+def is_hero_module(f):
+    return "/" not in f and f not in CORE_HEROES and not f.startswith("hlib")
 
 
 @pytest.mark.parametrize("mod", [lupa.luajit21, lupa.lua51], ids=["luajit21", "lua51"])
 def test_every_hero_file_compiles(mod):
+    assert "lib/hlib_heroes_a.lua" in files() and "lib/hlib_heroes_d.lua" in files()
     lua = mod.LuaRuntime()
     check = lua.eval("function(src, name) local f, err = loadstring(src, name) return err end")
     bad = {}
@@ -31,9 +44,9 @@ def test_every_hero_file_compiles(mod):
 def test_hero_modules_name_their_hero_and_real_spells():
     need_core()
     hx = Harness("luajit21")
-    for f in files():
-        if f in CORE_HEROES or f == "hlib.lua":
-            continue
+    mods = [f for f in files() if is_hero_module(f)]
+    assert len(mods) >= 128, len(mods)
+    for f in mods:
         short = f[:-4]
         src = """
 local mod = H.G.require("bots/kl/heroes/%s")

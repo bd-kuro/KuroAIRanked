@@ -29,6 +29,7 @@ end
 
 -- a creep about to die that her hit cannot take in time: the dagger's last hit
 function H.LastHit(ctx, creep, hpAtHit)
+	if not U.seen(creep) then return nil end                -- rev 4: every unit checked with U.seen
 	if not Cast.Ready(ctx, DAGGER) or ctx.me.manaPct < 0.25 then return nil end
 	local d = U.dist(ctx.me.loc, creep:GetLocation())
 	if d <= ctx.me.range + 150 then return nil end
