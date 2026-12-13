@@ -165,6 +165,84 @@ function D.Basic(ctx, unit, o)
 	return nil
 end
 
+-- Neutral creep actives (their rows are not in kl/data/abilities.lua): how each is cast. Names from kl/data/units.lua;
+-- the kinds are GUESSES from the tooltips: "aoe" (no target, hits around the creep), "unit" (enemy unit),
+-- "point" (enemy place), "heal" / "buff" (ally unit). range / radius are rough.
+D.NEUTRAL = {
+	centaur_khan_war_stomp = { kind = "aoe", radius = 250, disable = true },
+	big_thunder_lizard_slam = { kind = "aoe", radius = 300, disable = true },
+	polar_furbolg_ursa_warrior_thunder_clap = { kind = "aoe", radius = 300, disable = true },
+	spawnlord_master_stomp = { kind = "aoe", radius = 300, disable = true },
+	eimermole_miners_slam = { kind = "aoe", radius = 250 },
+	giant_wolf_intimidate = { kind = "aoe", radius = 300 },
+	mud_golem_hurl_boulder = { kind = "unit", range = 800, disable = true },
+	mud_golem_hurl_big_boulder = { kind = "unit", range = 800, disable = true },
+	dark_troll_warlord_ensnare = { kind = "unit", range = 550, disable = true },
+	satyr_trickster_purge = { kind = "unit", range = 350, disable = true },
+	satyr_soulstealer_mana_burn = { kind = "unit", range = 600 },
+	harpy_storm_chain_lightning = { kind = "unit", range = 900 },
+	ice_shaman_incendiary_bomb = { kind = "unit", range = 700 },
+	spawnlord_master_freeze = { kind = "unit", range = 600, disable = true },
+	kobold_disarm = { kind = "unit", range = 400 },
+	warpine_raider_seed_shot = { kind = "unit", range = 600 },
+	enraged_wildkin_hurricane = { kind = "unit", range = 600, disable = true },
+	black_dragon_fireball = { kind = "point", range = 750 },
+	satyr_hellcaller_shockwave = { kind = "point", range = 800 },
+	ogre_bruiser_ogre_smash = { kind = "point", range = 300, disable = true },
+	forest_troll_high_priest_heal = { kind = "heal", range = 350 },
+	ogre_magi_frost_armor = { kind = "buff", range = 600 },
+}
+
+-- The castable abilities of a controlled unit (slots 0..5): { {name, ab, spec}, ... }; spec from D.NEUTRAL, else
+-- made from the data row (summons that have one), else skipped.
+function D.UnitSpells(unit)
+	local out = {}
+	for slot = 0, 5 do
+		local ok, ab = pcall(unit.GetAbilityInSlot, unit, slot)
+		if ok and ab ~= nil then
+			local okN, name = pcall(ab.GetName, ab)
+			if okN and type(name) == "string" and D.UnitReady(unit, name) ~= nil then
+				local spec = D.NEUTRAL[name]
+				local row = Cast.Data[name]
+				if spec == nil and row ~= nil and row.behavior ~= "passive" then
+					local e = row.effect or {}
+					local kind = (row.behavior == "target" and "unit") or (row.behavior == "point" and "point") or "aoe"
+					if row.team == "ally" then kind = (e.heal and "heal") or "buff" end
+					spec = { kind = kind, range = Cast.AtLevel(row.castRange, 1) or 0, radius = Cast.AtLevel(row.radius, 1) or 250,
+						disable = (e.stun or e.hex or e.root or e.silence or e.sleep or e.cyclone) ~= nil }
+				end
+				if spec ~= nil then out[#out + 1] = { name = name, ab = ab, spec = spec } end
+			end
+		end
+	end
+	return out
+end
+-- A cast for a controlled creep (persuaded / dominated neutrals, summons): a disable or nuke on the focus or the
+-- nearest enemy hero in reach, an area spell with a hero in it, a heal / buff on a hurt ally. Nil when nothing fits.
+function D.CreepSpell(ctx, unit)
+	local here = uloc(unit)
+	if here == nil then return nil end
+	for _, s in ipairs(D.UnitSpells(unit)) do
+		local sp = s.spec
+		local reach = math.max(sp.range or 0, sp.radius or 0, 150)
+		if sp.kind == "heal" or sp.kind == "buff" then
+			local a = D.AllyInTrouble(ctx, reach + 300, sp.kind == "heal" and 0.6 or 0.8)
+			if a ~= nil and a.unit ~= nil then return D.MO("cast", "creep " .. s.name, { ability = s.name, on = "target", target = a.unit }) end
+		else
+			local v = ctx.fight and ctx.fight.target
+			if v == nil or not v.live or v.unit == nil or v.loc == nil or U.dist(here, v.loc) > reach + 50 then v = D.FoeNear(ctx, here, reach + 50) end
+			if v ~= nil and not L.Immune(v) and not (sp.disable and L.Disabled(v)) then
+				if sp.kind == "unit" then return D.MO("cast", "creep " .. s.name, { ability = s.name, on = "target", target = v.unit }) end
+				if sp.kind == "point" then return D.MO("cast", "creep " .. s.name, { ability = s.name, on = "point", loc = v.loc }) end
+				if sp.kind == "aoe" and U.dist(here, v.loc) <= (sp.radius or 250) - 30 then
+					return D.MO("cast", "creep " .. s.name, { ability = s.name, on = "self" })
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- ------------------------------------------------------------------------------------------- geometry
 -- Units (handles or records) in the strip from `a` past `b` (the shot's line continued `len` beyond b), width w,
 -- other than `skip`: what a ricochet / continuing projectile meets behind its first target.
