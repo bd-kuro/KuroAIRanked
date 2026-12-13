@@ -191,8 +191,11 @@ function M.Timeline(bot, target, horizon, except)
 				local speed = projSpeed(a)
 				local fly = speed > 0 and max(0, d - U.hull(target)) / speed or 0
 				local dmg = physical(target, a:GetAttackDamage())
+				-- a creep or a tower keeps swinging at its target; a hero is counted for the one swing it is in
+				-- (heroes pick their hits: assuming a second one made the bot swing early when it never came)
+				local repeats = a:IsHero() and 1 or 12
 				local guard = 0
-				while fire + fly <= stop and guard < 12 do
+				while fire + fly <= stop and guard < repeats do
 					ev[#ev + 1] = { fire + fly, dmg }
 					fire = fire + spa
 					guard = guard + 1

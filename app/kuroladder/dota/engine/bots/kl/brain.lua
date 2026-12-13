@@ -167,6 +167,7 @@ end
 -- The core's own intents.
 local function coreIntents(ctx, out)
 	local me, m, P = ctx.me, ctx.mem, ctx.P
+	local bot = ctx.bot
 	local F = ctx.fight
 	local t = ctx.t
 	-- survive
@@ -177,8 +178,15 @@ local function coreIntents(ctx, out)
 		-- only when they can actually reach it or are hitting it; the lane spot keeps it out of their reach otherwise
 		-- (review 1: one harass hit used to count as "pressed": 380 intent switches in ten minutes. In lane the bot
 		-- now leaves only when it is dying, or focused: hit by a hero, under kl_lane_focus_hp, and the read says leave.)
-		local focused = me.lastHitByHero < 1.5 and me.hpPct < U.knob("kl_lane_focus_hp", 0.5) and F.shouldLeave
-		if inLane then dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 0.7) and not F.shouldFight end
+		-- (L3, the first lane-only game: Sven spent 22% of ten minutes in retreats to his tower. A core that is
+		-- being harassed backs off inside the lane: m.laneCareful makes the lane executor stand out of their reach
+		-- and take only what it can. It leaves the lane only when they can kill it and are on it.)
+		local onMe = me.lastHitByHero < 2
+		local focused = onMe and me.hpPct < U.knob("kl_lane_focus_hp", 0.35) and F.shouldLeave
+		if inLane then
+			dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 1.0) and onMe and not F.shouldFight
+			if (onMe and me.hpPct < 0.6) or F.odds < 0.35 then m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 4) end
+		end
 		if dying or (inLane and focused) or (not inLane and F.shouldLeave) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = U.knob("kl_retreat_hold", 3),
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
@@ -188,7 +196,14 @@ local function coreIntents(ctx, out)
 	if m.healing then
 		if me.hpPct > U.knob("kl_heal_done", 0.85) and me.manaPct > 0.5 then m.healing = false end
 	elseif me.hpPct < healFrom and not F.shouldFight then
-		m.healing = true
+		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
+		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
+		local regen = false
+		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
+			local okS, slot = pcall(bot.FindItemSlot, bot, n)
+			if okS and type(slot) == "number" and slot >= 0 and slot <= 8 then regen = true end
+		end
+		if not regen or me.hpPct < U.knob("kl_heal_hard", 0.15) then m.healing = true else m.laneCareful = GameTime() + 6 end
 	end
 	if m.healing then
 		out[#out + 1] = { kind = "heal", score = (F.seen or 0) > 0 and 0.8 or 0.72, src = "core", ttl = 2, why = string.format("hp %.0f%%", me.hpPct * 100) }

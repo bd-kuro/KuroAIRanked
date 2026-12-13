@@ -379,3 +379,76 @@ Lineup knobs: `kl_lane_only` 1, `trace` 1, `trace_ping` 0. Stop at 10:30. Read p
 2. `KLS 10`: `near` against `lh` (is the bot where creeps die), `try=got/early/late/lost/dropped`, `err`, `bias`,
    `lead`, `sw` (should be under 60), `t=` (lane share should be above 80).
 3. Any `KLE` or `KLN` line.
+
+---
+
+# Addendum 3 (13 Dec, after the lane-only game L3; full takeover v1)
+
+## What L3 (24e4958, lane only, 6000) showed
+- 0 `KLE`, 0 `KLN`, 0 pings. `KLA`: the creeps' attack animation, the projectile list and last-attack times all
+  exist in the real game (risk 2 is closed).
+- When a bot tries, it mostly gets the creep: Sven 22 of 30, Sniper 25 of 30, Viper 40 of 53. **Viper had 44 last
+  hits at 10:00, inside the 6000 band (44 to 61).** Sniper had 29 and Sven 22: under it.
+- The `t=` buckets are lane / fight / retreat / heal / old-base / other / dead, in percent.
+  Sven: 72 / 1 / **22** / 5. Sniper: 72 / 3 / 8 / **16**. Axe: 69 / 7 / 5 / **20**.
+  So the missing creeps are time away: Sven kept retreating to his tower (three seconds at a time, 87 intent
+  switches), Sniper and Axe walked home to heal and walked back.
+- `near` (creeps that died within 900) against `seen` (creeps the bot judged takeable): creeps are only judged
+  while the bot is in its lane executor, so every second spent retreating or walking home is a creep not seen.
+
+## Changes since 24e4958 for the lane
+1. **A harassed core backs off inside the lane** instead of retreating to its tower: for 4 seconds it stands out
+   of their reach (never further than walk-in distance from the creeps), does not harass, and keeps last-hitting.
+   It leaves the lane only when they can kill it in about three seconds and are on it, or when it is hit under 35%
+   health with a losing read.
+2. **Walking home only without anything to heal with** (salve, tango, bottle, wand, faerie fire in the bag) or
+   under 15% health. With regeneration in the bag it stays, careful, and uses it.
+3. **Other heroes are counted for one swing only** in the prediction (a hero's second swing at the same creep was
+   assumed and often never came: early hits).
+4. **A support beside a living core leaves the last hits to him** whatever its role plan says.
+
+Arena 2v2 at 6000 after 3 and 4 (before 1 and 2, four seeds, five minutes): cores 7.5 and 10.5 last hits, supports
+3.2 and 3.5 (were 4.5 and 7.2). The arena is still far under the band; the real game is closer to it than the
+arena (Viper in band). I have not re-measured after 1 and 2: L4 is the measurement.
+
+## Full takeover v1 (knob `kl_takeover`, default 1)
+For an engine bot `bot_generic.lua`'s `Think` is now the whole bot (`kl/entry.lua TakeoverThink`):
+- the engine's loop (lane, fights, retreats, spells, items);
+- **skill-up** from the bot's build (`kl/own/skills.lua`; talents from the build when it names one);
+- **buying and the courier** (`kl/own/shop.lua`): the build broken into shop parts, bought as gold allows above the
+  team's buyback reserve; stash to hero by courier; secret-shop parts bought by the courier at the secret shop; a
+  Town Portal Scroll from 2:00; a salve when hurt in lane with none;
+- **consumables**: salve, clarity, wand / stick, faerie fire, mango, tango;
+- **buyback** through the team brain; **minions** follow and hit the hero's target;
+- **fail-safe** `kl/own/safe.lua`: walk to the tower when hurt, else attack-move to the lane front. An engine
+  error no longer hands the bot to the old base.
+The old base's purchase, level-up, courier and item code is switched off for a takeover bot by hooks.
+Tests: `test_takeover_levels_up_buys_and_uses_the_courier`, `test_takeover_error_falls_back_to_the_native_safe_behaviour`,
+`test_the_build_wires_the_takeover`.
+
+**Not verified in a game, and the first thing L4 will show:**
+- whether Dota treats a `Think` in `bot_generic.lua` as a full takeover for these bots (if a bot stands still at
+  the fountain, set `kl_takeover` 0: the mode-mirroring path is still there);
+- whether purchases from our `Think` go through, and the courier actions;
+- selling, backpack swaps, neutral items, wards, dust, smoke, Midas, armlet, glyph, scan, picking up dropped items
+  and the Aegis are **not** written. Under takeover nobody does them. Supports will not buy or place wards unless
+  the role's own ward executor carries them.
+- Farming, pushing, defending and Roshan after the lanes are the role and team intents with thin executors; with
+  no old base behind them this is untested.
+
+## State of the tests
+- Full suite on the takeover commit (before the last lane changes): 953 passed, 1 xfailed, 1 failed. The failure
+  was `test_teams.py::test_startup_is_quick_with_the_full_roster`, a wall-clock test, on a machine running several
+  other agents' test suites (load average 7).
+- `test_kl_engine.py` after the lane changes: 98 passed, and the frame-cost test failed for the same reason. Against
+  the arena's own physics measured under the same load the engine costs what it did (about 17 times the physics,
+  0.13 ms per bot-frame on a quiet machine). Its limit is now loose enough for a loaded machine.
+- I did not re-run the full suite at the head.
+
+## For L4
+Knobs: `kl_lane_only` 1, `trace` 1, `trace_ping` 0, and `kl_takeover` 1 (default) or 0 to compare. Read:
+1. Do engine bots move at 0:00, skill a spell, and leave the fountain with starting items? (takeover works)
+2. `KLS 10` `t=`: retreat and heal shares for the cores (target: under 8% together).
+3. `near`, `seen`, `lh` for Sven and Sniper against L3.
+4. Deaths before 10:00 for the cores: the back-off rule keeps them in lane longer; if they die more, lower
+   `kl_lane_dying` (1.0) or raise `kl_lane_focus_hp` (0.35).

@@ -6,6 +6,20 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 5 (full takeover v1, after L3).**
+  1. **Full takeover** (knob `kl_takeover`, default 1): an engine bot is run from `bot_generic.lua`'s `Think` only
+     (`kl/entry.lua TakeoverThink`). No Valve mode and no old-base code decides anything for it, so **"base" intents
+     no longer exist under takeover**: what a role or the team does not propose, and the core does not do itself,
+     does not happen. New files: `kl/own/skills.lua` (skill-up from the build), `kl/own/shop.lua` (buying, courier),
+     `kl/own/safe.lua` (fail-safe). `Skills.Build(ctx)` returns the bot's `kuro/builds.lua` pick
+     (`buy`, `sell`, `skills`, `talents`).
+  2. **Hero modules:** do not rely on the old base's ability or item usage for anything. Consumables the core now
+     uses itself: salve, clarity, wand / stick, faerie fire, mango, tango. Not written by anyone yet: wards, dust,
+     smoke, Midas, armlet, neutral items, glyph, scan, picking up items.
+  3. **Lane:** `plan.careful` / `ctx.mem.laneCareful` (set by the core when the bot is harassed or hurt) forces
+     `posture = "safe"` and no harass for a few seconds. A support beside a living core never takes last hits unless
+     its plan sets `lastHitForce = true`.
+
 - **13 Dec, rev 4 (after E2 and review 1).**
   1. **Lane first.** Until a bot's lane ends: old-base modes are not offered (wards and shops only, capped 0.44);
      `src = "team"` intents are capped at `kl_lane_cap` 0.45 for everyone; role and hero intents are capped for
