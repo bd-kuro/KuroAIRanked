@@ -2,7 +2,7 @@
 //
 // POST /whisper (signed in): the app sends the thread so far (its last lines, both sides) and who the bot is; the
 // answer is { text, model } or { fallback: true, why } (the app then answers with its own written lines). The app
-// only calls this when the person has switched "smart replies" on, because it sends what they typed.
+// calls this while the person's "smart replies" box is on (on by default since 13 Dec 2026; the box turns it off).
 //
 // The reply is checked like the general chat's scripts (convos.js): the content filter, the game's own words, things
 // that are not true in the game, the bot's own facts (convofacts.js), plus rules for whispers: no asking for personal

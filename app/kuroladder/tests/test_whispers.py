@@ -102,8 +102,10 @@ def test_smart_replies_and_fallback(monkeypatch):
         monkeypatch.setattr(whisper, "service_token", lambda: "1.abc")
         monkeypatch.delenv("KL_NO_WORLD", raising=False)
         s.service_answer = lambda p: dict(text="ley lines again, 14 min of pain")
+        assert s.smart_on(), "on by default: a save that never touched the box counts as on"
+        s.set_smart(False)
         talk(s, "how did your last game go")
-        assert not s.asked, "smart replies are off until switched on: nothing is sent"
+        assert not s.asked, "switched off: nothing is sent"
         s.set_smart(True)
         assert talk(s, "what happened in that game", wait=2) == "ley lines again, 14 min of pain"
         p = s.asked[-1]

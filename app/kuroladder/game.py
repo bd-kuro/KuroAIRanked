@@ -1155,6 +1155,7 @@ class Ladder:
                 won = outcome == "win"
                 if mode == "ranked" and b:
                     delta, placement = self.rate_ranked(c, res, p, b, won, my_race, now, before, score)
+                    self.last_ranked = dict(bot_id=b["id"], map=c.get("map") or "", duration=int(res.get("duration") or 0), ts=now)   # (botdm.py: the game's real map and length)
                     cb = getattr(self, "on_ranked_result", None)      # chat and bot friends hear about it (social_sc2.py)
                     if cb:
                         try:

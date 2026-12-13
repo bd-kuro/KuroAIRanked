@@ -173,6 +173,19 @@ class Orgs:
         if mine:
             self._inbox(text, now)
 
+    def _dm(self, kind, o, why, squad="academy"):
+        """A player of that org whispers you about it now and then (botdm.py; on the shared ladder the service writes it)."""
+        if getattr(self, "_quiet", False) or not o:
+            return
+        ids = [c["id"] for k in ("main", "academy") for c in o.get(k) or [] if c["id"] > 0 and c["id"] in self.L.sim.bots]
+        if not ids:
+            return
+        try:
+            from .botdm import queue_event
+            queue_event(self.L, kind, o["name"], self.rng.choice(ids), "; ".join(why or [])[:200], squad)
+        except Exception:
+            pass
+
     def _inbox(self, text, now, link="orgs"):
         try:
             self.L.living._add([], [dict(ts=now, kind="org", text=text, ids=[], link=link)])
@@ -601,6 +614,7 @@ class Orgs:
             o = min(orgs, key=lambda o: (len(o["academy"]), len(o["main"]), o["name"]))
             s["scout"] = dict(org=o["name"], since=now, why=reasons)
             self._inbox(f"Scouts from {o['name']} have been watching your games: {'; '.join(reasons)}.", now)
+            self._dm("scout", o, reasons)
             self._log(s, now, "scout", f"{o['name']} are scouting {self._name(0)}.", [0], o["name"])
             if score < 3:
                 return
@@ -614,6 +628,8 @@ class Orgs:
         s["offer"] = dict(org=org["name"], tag=org["tag"], kind=kind, tier={"main": "t1", "academy": "t2"}.get(kind, "trial"), ts=now,
                           until=now + OFFER_DAYS * 86400, text=text, why=why)
         self._inbox(text + " Answer on the Orgs page.", now)
+        if kind == "trial":
+            self._dm("trial", org, why)
 
     def _my_games(self, since):
         r = self.L.store.one("SELECT COUNT(*) n, SUM(outcome='win') w FROM matches WHERE kind IN ('ranked','event','legend') AND outcome IN ('win','loss') AND ts >= ?", (since,))

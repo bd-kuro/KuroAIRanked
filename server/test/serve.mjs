@@ -12,8 +12,19 @@ let said = 0;
 // The service checks that a script is about its game (src/convowords.js), so the stand-in talks about the game it was asked for.
 // It writes only A and B, makes no claim about anyone's league or streak (the service checks those against the ladder,
 // src/convofacts.js), and answers whispers (src/whispers.js) with {"text": ...}.
+const DM_LINES = ["gg, that one was sweaty", "ggs, nice hands", "gg wp, you read that well", "ok gg, i need a rematch", "gg, my macro fell apart",
+  "gg, good scouting", "gg, i got greedy", "gg, fun game honestly"];
+const DM_ORG = ["our scouts keep bringing you up lol", "heard your name in practice chat today", "the org's been watching your games, keep it up"];
+const DM_BACK = ["yo, you around? been a while", "you alive? ladder missed you", "back on tonight?"];
+const DM_GRATS = ["grats man, deserved", "ok you're climbing fast", "nice run, keep going"];
 const fakeAI = { run: async (model, input) => {
   const n = ++said, all = JSON.stringify(input.messages), dota = /Dota 2/.test(all.slice(0, 400));
+  // whispers a bot sends first (src/botdms.js): a short line that differs each time (the service never repeats one)
+  if (/sending another player a private whisper first/.test(all.slice(0, 400))) {
+    const ev = String(input.messages[1].content).split("EVENT: ")[1] || "";
+    const pool = /the org/.test(ev) ? DM_ORG : /friends list/.test(ev) ? DM_BACK : /promoted|placed|in a row/.test(ev) ? DM_GRATS : DM_LINES;
+    return { response: JSON.stringify({ text: pool[n % pool.length] }) };
+  }
   if (/answering a private whisper/.test(all.slice(0, 400))) return { response: JSON.stringify({ text: `whisper reply ${n}: ${dota ? "need a pos 5?" : "queueing in a sec, gl"}` }) };
   if (/You check short chat logs/.test(all.slice(0, 300))) return { response: '{"follows":true,"facts":true,"people":true,"ending":true}' };
   // every line carries its number between the words, so the service's repetition check lets each script through
@@ -24,7 +35,8 @@ const fakeAI = { run: async (model, input) => {
     { who: "B", text: w(dota ? "buy wards and a tp then" : "scout at 2 min then") },
     { who: "A", text: w("fair, queueing") }] }) };
 } };
-const env = makeEnv(process.env.KL_FAKE_AI ? { AI: fakeAI } : {});
+// DM_CHANCE=1 in front: every real event may start a bot's whisper (the caps still apply), for tests
+const env = makeEnv({ ...(process.env.KL_FAKE_AI ? { AI: fakeAI } : {}), ...(process.env.DM_CHANCE ? { DM_CHANCE: process.env.DM_CHANCE } : {}) });
 const start = Math.floor(Date.now() / 1000);
 if (process.env.KL_FAKE_AI) for (let k = 8; k > 0; k--) await advance(env, start - k * 240);
 await advance(env, start);

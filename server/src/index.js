@@ -14,6 +14,7 @@ import SEED4 from "./seed4.js";
 import { convoTick, convosView } from "./convos.js";
 import { whisper, whisperDiag } from "./whispers.js";
 import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
+import { DM_SCHEMA, dmAfterGame, dmFromPing, dmDeliver, dmTick, dmDiag } from "./botdms.js";
 import { SCENE_SCHEMA, PER_TICK as SCENE_PER_TICK, PER_DAY as SCENE_PER_DAY, KEEP as SCENE_KEEP, botGameItems, humanGameItems, cupItems, sceneInsertSql, sceneRows, sceneRoom, sceneView } from "./scene.js";
 
 const VERSION = 1;
@@ -313,6 +314,8 @@ const SCHEMA = [
     PRIMARY KEY (player_id, race))`,
   // the scene (schema 12): short news items written from real games and cups (server/src/scene.js)
   ...SCENE_SCHEMA,
+  // whispers bots send a person first (schema 12 too): server/src/botdms.js
+  ...DM_SCHEMA,
 ];
 const SCHEMA_VERSION = 12;
 const SEED3_FIRST = JSON.parse(SEED3.chunks[0])[0][0];      // the first id of the December 12 batch
@@ -900,6 +903,7 @@ function newDay(env, t) {
     run(env, "DELETE FROM scene WHERE id <= (SELECT MAX(id) FROM scene) - ?1", SCENE_KEEP),
     run(env, "DELETE FROM holds WHERE until < ?1", t),
     run(env, "DELETE FROM friend_games WHERE created < ?1", t - 30 * 86400),
+    run(env, "DELETE FROM bot_dms WHERE created < ?1", t - 14 * 86400),
   ];
 }
 
@@ -1402,7 +1406,15 @@ async function ping(env, p, body, now, req) {
   const hold = res[2].results[0] || null;
   // clans: only for an app that asks (1.9.4 and older never do, and get the answer they always got)
   const clan = body.clans ? `,"clan":${JSON.stringify(await clanMine(clanDb(env), -p.id, now).catch(() => null))}` : "";
-  return json(`{"world":${world},"me":${JSON.stringify(mine(p))},"friends":${JSON.stringify(friends)},"hold":${JSON.stringify(hold)}${clan}}`);
+  // whispers bots send first (src/botdms.js): only for an app that asks with dms:1. A check-in after a day away and the
+  // app's org news may start one; what is written is handed over here, never while he is in a game.
+  let dms = "";
+  if (body.dms) {
+    await dmFromPing(env, convoDb(env), p, body, now);
+    const st = body.status && typeof body.status === "object" ? body.status : {};
+    dms = `,"dms":${JSON.stringify(await dmDeliver(env, convoDb(env), p, body, now, !!hold || st.s === "playing" || st.s === "found"))}`;
+  }
+  return json(`{"world":${world},"me":${JSON.stringify(mine(p))},"friends":${JSON.stringify(friends)},"hold":${JSON.stringify(hold)}${clan}${dms}}`);
 }
 
 // Find an opponent: a bot near your MMR that is online and not in a game, the way the app picks one.
@@ -1517,6 +1529,10 @@ async function result(env, p, body, now, ctx) {
     const items = humanGameItems({ who: -p.id, name: p.name, b: b.id, bName: b.name, before, bBefore, after: e.mmr, won, placement, streak: e.streak }, now);
     if (items.length) await go(run(env, sceneInsertSql, sceneRows(items)));
   } catch (err) { /* the scene is a nicety */ }
+  // now and then this game makes a bot whisper him first: gg / salt / a rematch ask from this bot, or a clan mate or a recent
+  // opponent noticing a promotion or a streak (src/botdms.js: caps, and the text is written later by the cron). Never throws.
+  await dmAfterGame(env, convoDb(env), { pid: p.id, bot: b, won, map, dur, before, after: e.mmr, placementDone: placement && e.placements_left === 0,
+    ranked: !!e.ranked, streak: e.streak, lastOpps: safeParse(p.last_opps), botBefore: bBefore, botAfter: b.mmr }, now);
   return json({ counted: true, race, before, after: e.mmr, delta, placement, placements_left: e.placements_left, ranked: !!e.ranked,
     bot: { before: bBefore, after: b.mmr }, progress: earned, me: mine(p) });
 }
@@ -1658,6 +1674,7 @@ export default {
     try { await tick(env, now); } finally {
       await clanTick(clanDb(env), now);            // clans: bots join, leave and answer invitations (never throws)
       await convoTick(env, now, convoDb(env));     // bot conversations for general chat: does nothing without the AI binding
+      await dmTick(env, now, convoDb(env));        // whispers bots send people first: written lines without the AI binding (never throws)
     }
   },
 
@@ -1688,6 +1705,7 @@ export default {
         if (path === "/convos") {
           const v = await convosView(env, url, now, convoDb(env));
           if (v.diag) v.diag.whispers = await whisperDiag(env, convoDb(env));      // bot replies to whispers (src/whispers.js)
+          if (v.diag) v.diag.dms = await dmDiag(env, convoDb(env));                // whispers bots send first (src/botdms.js)
           return json(v);
         }
         if (path === "/clans") return json(await clansView(clanDb(env), now));
@@ -1774,7 +1792,8 @@ async function admin(env, req, path, body, now) {
     const r = await tick(env, Number(body.now) || now, Number(body.steps) || 10);
     const clans = body.clans === false ? null : await clanTick(clanDb(env), Number(body.now) || now);
     const convo = await convoTick(env, Number(body.now) || now, convoDb(env));
-    return json({ ...r, ...(convo.did === "off" ? {} : { convo }), ...(clans ? { clans } : {}) });
+    const dms = await dmTick(env, Number(body.now) || now, convoDb(env));
+    return json({ ...r, ...(convo.did === "off" ? {} : { convo }), ...(clans ? { clans } : {}), ...(dms.wrote ? { dms } : {}) });
   }
   if (path === "/admin/procup") return json({ ran: await runProCup(env, now, seasonKey(now), String(body.week || "test-" + Math.floor(now))) });
   if (path === "/admin/ban") { await run(env, "UPDATE players SET banned=?1 WHERE name_l=?2", body.undo ? 0 : 1, String(body.name || "").toLowerCase()).run(); return json({ ok: true }); }

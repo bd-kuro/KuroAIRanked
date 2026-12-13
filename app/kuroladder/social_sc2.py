@@ -1,6 +1,7 @@
 """The StarCraft II ladder's chat and bot friends: the lines ladder players say, and where the people come from.
 Works on the private ladder and on the shared one (there it only ever talks about and with the ladder's bots; the
-real people on the shared ladder are not in it, and nothing typed here leaves this PC)."""
+real people on the shared ladder are not in it). General chat stays on this PC; whispers to bots go to the
+KuroLadder service while smart replies are on (whisper.py)."""
 
 import os
 import re
@@ -8,6 +9,7 @@ import threading
 import time
 
 from .core import data_dir, league_label
+from .botdm import BotDMs
 from .social import DB, SocialBase
 
 RACE = {"terran": "Terran", "zerg": "Zerg", "protoss": "Protoss", "random": "Random"}
@@ -115,7 +117,7 @@ REQUEST_NOTE = ["gg, add me", "good game, that was close", "wp, rematch sometime
 PARTY = {"join": ["here"], "busy": ["in a game, about {mins} min"], "no": ["can't right now"], "win": ["gg"], "loss": ["gg"], "found": ["gl"], "leave": ["cya"]}
 
 
-class Sc2Social(SocialBase):
+class Sc2Social(BotDMs, SocialBase):
     GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY = GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY
     REPLY_LINES = REPLY_LINES
     MAX_PARTY = 0               # one against one: no party
@@ -127,6 +129,8 @@ class Sc2Social(SocialBase):
         db.executescript("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);")
         self._cache = (0.0, {})
         super().__init__(db)
+        self.dm_init()                              # bots whispering you first (botdm.py)
+        ladder.dm_social = self                     # online.py asks it for your bot friends' ids (a check-in after a day away)
 
     @property
     def bots(self):
@@ -285,6 +289,12 @@ class Sc2Social(SocialBase):
             return self._fmt(line, b, **kw)
         return self._fmt(r.choice(GENERAL["banter"]), b)
 
+    def tick(self, now=None):
+        now = now or time.time()
+        super().tick(now)
+        self.dm_tick(now)                           # whispers bots send you first: never while you are in a game (botdm.py)
+        self.db.commit()
+
     def mins_left(self, bid):
         g = self.L.sim.in_game(bid)
         return max(1, int(12 - (time.time() - (g.get("start") or time.time())) / 60)) if g else 0
@@ -326,6 +336,11 @@ class Sc2Social(SocialBase):
             if live and self.rng.random() < 0.12:
                 self.incoming(live, self._fmt(self.rng.choice(self.REQUEST_NOTE), live))
                 self.db.commit()
+            if live:
+                try:
+                    self.dm_after_game(live, won)       # now and then he (or a clan mate, a recent opponent) whispers you first
+                except Exception:
+                    pass
 
     def bot_state(self, bid):
         with self.lock:

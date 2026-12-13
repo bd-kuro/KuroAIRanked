@@ -434,7 +434,25 @@ class OnlineLadder(Ladder):
                 self.last_ping = now
                 try:
                     if token:
-                        r = self.net.call("/ping", dict(status=self.my_status(), clans=1))
+                        # dms: bots whispering me first (botdm.py, server/src/botdms.js). The service sees my games; this PC adds
+                        # my bot friends (for a check-in after a day away) and the org news (orgs are kept here).
+                        from . import botdm
+                        soc = getattr(self, "dm_social", None)
+                        events = botdm.take_events(self)
+                        body = dict(status=self.my_status(), clans=1, dms=1, dm_events=events)
+                        try:
+                            body["dm_friends"] = soc.dm_friend_ids() if soc else []
+                        except Exception:
+                            body["dm_friends"] = []
+                        try:
+                            r = self.net.call("/ping", body)
+                        except Exception:
+                            botdm.put_back_events(self, events)          # this PC writes them if the service stays away
+                            raise
+                        if isinstance(r.get("dms"), list):
+                            botdm.received(self, r["dms"])
+                        elif events:
+                            botdm.put_back_events(self, events)          # an older service: written here
                         world, friends = r.get("world") or {}, r.get("friends") or []
                         clans_for(self).take_mine(r.get("clan"))
                         with self.lock:

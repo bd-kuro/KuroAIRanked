@@ -2,9 +2,11 @@
 
 Two ways to answer, and the second is the fallback of the first:
 
-1. Smart replies (off until you switch them on in a whisper thread): the app sends the thread (its last lines, yours
-   and the bot's), who the bot is and his ladder numbers to the ladder service, which writes the reply with a text
-   model and checks it (server/src/whispers.js). This is the only part of the chat that sends what you type anywhere.
+1. Smart replies (on unless you switch them off in a whisper thread; 13 Dec 2026: on by default, and a save that never
+   touched the box counts as on): the app sends the thread (its last lines, yours and the bot's), who the bot is and
+   his ladder numbers to the KuroLadder service, which writes the reply with a text model and checks it
+   (server/src/whispers.js). This is the only part of the chat that sends what you type anywhere. It needs a shared
+   ladder account on this PC; without one, or with the box off, the written lines below answer.
 2. Written lines, on this PC: the app reads what you asked (a greeting, his league, his last game, a game invite, a
    tip, ...) and answers from lines filled with the bot's real numbers: his league and MMR, his record, his streak,
    his last game. Nothing a bot says about himself is made up, and he does not say the same line twice in a thread.
@@ -92,7 +94,9 @@ class Whispers:
 
     # ------------------------------------------------------------------ settings
     def smart_on(self):
-        return bool(self.kv(self.SMART_KEY) or False)
+        """On unless switched off: a save that never touched the box (None) is on."""
+        v = self.kv(self.SMART_KEY)
+        return True if v is None else bool(v)
 
     def set_smart(self, on):
         self.set_kv(self.SMART_KEY, bool(on))

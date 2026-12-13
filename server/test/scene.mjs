@@ -52,8 +52,9 @@ let t = T0 + 3 * 86400 + 60;
 await adv(newW, t);
 assert.equal(sql("SELECT value FROM meta WHERE key='schema'")[0].value, "12", "schema 12");
 const after = sql("SELECT name, sql FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite%' ORDER BY name");
-assert.deepEqual(after.filter((x) => x.name !== "scene"), tables, "every other table and index exactly as it was");
-assert.ok(after.some((x) => x.name === "scene"), "the scene table");
+const NEW12 = ["scene", "bot_dms", "bot_dms_pid"];      // schema 12: the scene, and whispers bots send first (src/botdms.js)
+assert.deepEqual(after.filter((x) => !NEW12.includes(x.name)), tables, "every other table and index exactly as it was");
+for (const n of NEW12) assert.ok(after.some((x) => x.name === n), "new in 12: " + n);
 const k2 = sql("SELECT COUNT(*) n, SUM(wins+losses) g FROM bots")[0];
 assert.equal(k2.n, keep.n); assert.ok(k2.g >= keep.g && k2.g < keep.g + 200, "the bots carry on (one minute of games)");
 assert.ok(sql("SELECT COUNT(*) n FROM games")[0].n >= games0);

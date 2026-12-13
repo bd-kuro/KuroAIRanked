@@ -1,8 +1,9 @@
 """Chat, friends, whispers and party, for whichever game's ladder. Everyone else is one of that ladder's bots: what
 they say one line at a time is picked from written lines by their mood, record and habit, filled with their real
 numbers (league, record, streak, last game). That part is scripted chatter, not a language model. The chat itself is
-kept on this PC only. Nothing you type is sent anywhere, with one exception you switch on yourself: smart whisper
-replies (whisper.py) send a whisper thread to the ladder service so the bot can answer what you wrote.
+kept on this PC. What you type in general chat stays here. Whispers to bots are the exception while smart replies are
+on (the default; the box in a whisper thread turns them off): the thread is sent to the KuroLadder service so a text
+model can write the bot's answer (whisper.py). Bots also whisper you first now and then (botdm.py).
 
 Now and then two or three bots hold a short conversation with each other in general chat. Those are scripts with
 speakers A, B and C: the ladder service writes new ones with a text model and the app downloads them when it has
@@ -409,10 +410,15 @@ class SocialBase(Whispers):
             bid = int(channel[2:])
             b = self.bots.get(bid)
             row = self.db.execute("SELECT state FROM friends WHERE bot_id=?", (bid,)).fetchone()
-            if not b or not row or row["state"] != "friend":
+            # friends, and anyone who whispered you first (botdm.py): the thread goes on if you answer
+            started = b and self.db.execute("SELECT 1 FROM chat WHERE channel=? AND sender=? LIMIT 1", (channel, bid)).fetchone()
+            if not b or not ((row and row["state"] == "friend") or started):
                 raise ValueError("You can only whisper friends.")
             self.post(channel, 0, self.me()["name"], text)
-            if self.state_of(bid) != "offline":         # offline: they see it when they are on; no answer now
+            # offline: they see it when they are on; no answer now. Someone who whispered you in the last half hour is
+            # still at his PC (botdm.py: the thread goes on when you answer)
+            last = self.db.execute("SELECT MAX(ts) FROM chat WHERE channel=? AND sender=?", (channel, bid)).fetchone()[0] or 0
+            if self.state_of(bid) != "offline" or time.time() - last < 1800:
                 self.answer_whisper(b, text, channel)     # whisper.py: what you asked, his real numbers, never the same line twice
         else:
             raise ValueError("Unknown channel.")
