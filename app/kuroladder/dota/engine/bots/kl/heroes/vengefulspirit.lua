@@ -10,6 +10,12 @@
 -- Nether Swap (ultimate, unit 850-1100, ally or enemy): swaps places, 150-450 damage on an enemy. Strong use: the save
 --   of a team-mate about to die (she is healthier and further back), pulling a lone enemy hero into her team (her team
 --   around her, that hero cut off from his); weak use: swapping into their team herself with nobody to follow.
+-- (Wave's armor / attack reduction is not in the data table: the numbers above are the tooltip as remembered, GUESS.)
+-- Roles: as pos 5 / 4 the Missile is the lane kill and the peel, Wave harasses with spare mana, the swap saves the
+--   cores (pos 1-3 only); as pos 1 (right-click under her own aura) the same spell rules, the build (builds_data for
+--   her position) is what changes.
+-- Combo: Missile (stun) -> Swap the lone hero into her team -> Wave through them; the steps follow from the order of
+--   the rules below on consecutive frames (Missile first, then the pull, then Wave at whoever is lined up).
 local U = require(GetScriptDirectory() .. "/kl/util")
 local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
 local Fight = require(GetScriptDirectory() .. "/kl/fight")
@@ -46,6 +52,18 @@ function H.Think(ctx, sit)
 		end
 		if sit == "retreat" and L.Dist(ctx, foes[1]) < 500 and not L.Immune(foes[1]) then
 			return L.O(MISSILE, "target", "missile chaser", 0.86, { target = foes[1].unit, walk = false })
+		end
+		-- peel: the enemy on a hurt team-mate (a hero within reach of him, not already held); a weak VS forgets
+		if (sit == "fight" or sit == "retreat" or sit == "lane") and L.Knows(ctx, "vspeel", 0.35) then
+			for _, a in ipairs(L.Allies(ctx, range + 400)) do
+				if (a.hpPct or 1) < L.Est(ctx, "vspeelhp", 0.45) then
+					for _, w in ipairs(L.Foes(ctx, range, me.loc)) do
+						if U.dist(w.loc, a.loc) < (w.melee and 350 or (w.range or 500) + 100) and not L.Immune(w) and not L.Disabled(w) then
+							return L.O(MISSILE, "target", "missile peel", 0.88, { target = w.unit })
+						end
+					end
+				end
+			end
 		end
 		if go and v ~= nil and not L.Immune(v) and L.Dist(ctx, v) < range + 150 and (not L.Disabled(v) or L.Sloppy(ctx, "vsstack", 0.6, 5)) then
 			return L.O(MISSILE, "target", "missile", 0.8, { target = v.unit })
