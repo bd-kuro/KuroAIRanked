@@ -215,7 +215,8 @@ function M.lane(ctx, intent)
 	end
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
-	local soon = res == "prep" and wait ~= nil and wait < me.aps + 0.25
+	-- (a melee hero has to be standing at the creep when its moment comes: it goes there two seconds ahead)
+	local soon = res == "prep" and wait ~= nil and wait < (me.melee and U.knob("kl_melee_prep_s", 2.0) or me.aps + 0.25)
 	if plan.noWalk then soon = false end
 	-- a last hit the right-click will not get (out of reach, or the attack still cooling): the hero's spell for it
 	if res == "prep" and ctx.hero.LastHit ~= nil and wait ~= nil and wait < 0.5 and U.seen(creep)

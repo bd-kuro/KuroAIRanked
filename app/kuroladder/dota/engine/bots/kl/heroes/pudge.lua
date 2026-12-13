@@ -123,7 +123,7 @@ local function dismemberTarget(ctx)
 	for _, v in ipairs(list) do
 		if L.Kills(ctx, "dk" .. v.pid, dismemberDmg(ctx, v) + L.Dps(ctx, v) * 1.5, v, 2.75) then return v, "kill" end
 	end
-	return L.MostValuable(list), "core"
+	return L.MostValuable(list, ctx), "core"
 end
 
 function H.Think(ctx, sit)

@@ -547,6 +547,7 @@ local o = ...
 Bear = require("bots/kl/own/bear")
 bear = S.hero({ name = "npc_dota_lone_druid_bear2", team = TEAM_RADIANT, pid = 9, loc = o.bearLoc, hp = 1500, script = function() end })
 bear._payer = hero
+bear._ownerPid = 0
 local realList = GetUnitList
 function GetUnitList(kind) if kind == UNIT_LIST_ALLIES then return { hero, bear } end return realList(kind) end
 """

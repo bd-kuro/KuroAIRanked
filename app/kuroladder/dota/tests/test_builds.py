@@ -118,8 +118,11 @@ def test_data_covers_the_pool():
     played = [(h, p + 1) for h in HEROES for p in range(5) if POOL[h]["pos"][p] >= 30]
     missing = [x for x in played if x not in have]
     assert len(missing) <= 0.1 * len(played), missing
+    # Heroes the old base cannot play stay banned from its drafts; the engine plays them, so their rows may exist
+    # (tools/dota_builds/extra_heroes.py: Dark Willow, Io), and then every position has one.
     for h in setup.BLOCKED_HEROES:
-        assert D.heroes[h] is None
+        if D.heroes[h] is not None:
+            assert all(D.heroes[h][p] is not None for p in range(1, 6)), h
 
 
 def pick(lua, B, hero, pos, s, seed, persona=None):

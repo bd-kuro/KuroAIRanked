@@ -188,7 +188,7 @@ function M.TryOpen(ctx, target, kind)
 	m.try = { target = target, kind = kind, at = GameTime(), land = GameTime() + (M.LandDelay(ctx, target)), fly = fly,
 		lh = ctx.bot:GetLastHits(), dn = ctx.bot:GetDenies() }
 end
-function M.TryClose(ctx, outcome, diedAt)
+function M.TryClose(ctx, outcome, diedAt, unsure)
 	local m = ctx.mem
 	local tr = m.try
 	if tr == nil then return end
@@ -204,6 +204,7 @@ function M.TryClose(ctx, outcome, diedAt)
 	-- (what a player does by feel). Bounded, and only from swings that went out.
 	if tr.kind == "lh" or tr.kind == "deny" then
 		local step = U.knob("kl_lh_adapt", 0.012)
+		if unsure then step = 0 end
 		if outcome == "late" then m.lhLead = math.min(U.knob("kl_lh_adapt_max", 0.2), (m.lhLead or 0) + step)
 		elseif outcome == "early" then m.lhLead = math.max(-0.1, (m.lhLead or 0) - step * 1.5) end
 	end
@@ -229,8 +230,12 @@ function M.TryStep(ctx)
 			-- give the scoreboard a moment to credit the kill before calling it someone else's
 			if t - tr.diedAt > 0.25 then
 				-- dead before the hit arrived = late; alive when it arrived and killed by someone after = early
-				if tr.diedAt <= landed + 0.07 then return M.TryClose(ctx, "late", tr.diedAt) end
-				return M.TryClose(ctx, "early")
+				-- (L6 arena: a creep that died a frame or two AFTER the bot's hit was being called "late", which
+				-- pushed the lead up, which made the hits earlier still.) Late only if it was dead before the hit
+				-- arrived; within two frames either way nothing is learned from it.
+				if tr.diedAt < landed - 0.04 then return M.TryClose(ctx, "late", tr.diedAt) end
+				if tr.diedAt > landed + 0.04 then return M.TryClose(ctx, "early") end
+				return M.TryClose(ctx, "late", tr.diedAt, true)
 			end
 		elseif t > landed + 0.2 then
 			return M.TryClose(ctx, "early")
@@ -298,6 +303,12 @@ function M.LastHit(ctx, plan)
 	Predict.Observe(bot, 1200)
 	local seenSet = ctx.mem.lhSet
 	if seenSet == nil then seenSet = setmetatable({}, { __mode = "k" }) ctx.mem.lhSet = seenSet end
+	-- why each enemy creep in view was not (yet) a try, for the trace (stats.lua counts it when the creep dies
+	-- unseen): "plan" = the lane plan forbade it, "far" = outside the scan, "lapse", "walk" = too long a walk,
+	-- "wait" = no moment came when one hit would kill it
+	local why = ctx.mem.lhWhy
+	if why == nil then why = setmetatable({}, { __mode = "k" }) ctx.mem.lhWhy = why end
+	ctx.mem.lhScanAt = GameTime()
 	local best, bestScore, bestKind
 	local prep, prepWait
 	local prepEnemy, prepEnemyWait
@@ -341,7 +352,9 @@ function M.LastHit(ctx, plan)
 			end
 			if allowed and enemy and safeOnly then
 				for _, v in ipairs(ctx.foes) do
-					if v.live and v.loc and U.dist(v.loc, c:GetLocation()) < (v.range or 150) + 250 and ctx.fight.odds < 0.5 then allowed = false end
+					-- (L6: Axe, 1 against 2, was allowed half the creeps that died beside him: a lane like that reads
+					-- under 0.5 all day.) Only creeps right under a hero's nose, and only when the bot is hurt.
+					if v.live and v.loc and U.dist(v.loc, c:GetLocation()) < (v.range or 150) + 100 and ctx.fight.odds < 0.35 and me.hpPct < 0.6 then allowed = false end
 				end
 				if allowed and U.dist(me.loc, c:GetLocation()) > U.reach(bot, c) + 350 * plan.lastHit then allowed = false end
 			end
@@ -350,9 +363,12 @@ function M.LastHit(ctx, plan)
 				local okT, v = pcall(take, ctx, c, enemy)
 				if okT and v == false then allowed = false end
 			end
+			if enemy and not allowed then why[c] = "plan" end
 			if allowed then
 				local d = U.dist(me.loc, c:GetLocation())
+				if enemy then why[c] = "far" end
 				if d <= U.reach(bot, c) + reachWalk then
+					if enemy then why[c] = "wait" end
 					local id = idOf(c)
 					local dmg = M.Damage(ctx, c)
 					local delay = M.LandDelay(ctx, c)
@@ -367,7 +383,7 @@ function M.LastHit(ctx, plan)
 					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err + contest), me.aps, 3.5)
 					local skip = false
 					if enemy then
-						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true end
+						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true why[c] = "lapse" end
 					else
 						if not Rating.Roll(bot, "dn" .. id, P.denyRate * denyShare, 8) then skip = true end
 					end
@@ -386,6 +402,7 @@ function M.LastHit(ctx, plan)
 						if w.go and walkT > U.knob("kl_lh_max_walk", 0.45) then
 							w.go = false
 							w.wait = 0
+							if enemy then why[c] = "walk" end
 						end
 						if w.go then
 							-- the creep worth most first; a last hit before a deny

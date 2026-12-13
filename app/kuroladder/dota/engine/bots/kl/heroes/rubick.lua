@@ -100,14 +100,15 @@ function H.Think(ctx, sit)
 		hm.seen = lc.at
 		if lc.name == TK then
 			local c = ctx.mem.casting
-			hm.lifted, hm.liftedAt = c and c.target or nil, lc.at
+			hm.lifted, hm.liftedAt = L.RecOf(ctx, c and c.target or nil), lc.at
 		end
 	end
 
 	-- 1. a lifted enemy: throw it onto his friends, or toward us
 	if hm.lifted ~= nil and t - (hm.liftedAt or 0) < 1.5 and Cast.Ready(ctx, LAND) and L.Knows(ctx, "throw", 0.45) then
-		local v = hm.lifted
-		local p = Cast.LocOf(v)
+		local v = L.Fresh(ctx, hm.lifted)                 -- kept from the cast frame: re-read live (point 9)
+		local p = v ~= nil and Cast.LocOf(v) or nil
+		if p == nil then hm.lifted = nil end
 		if p ~= nil then
 			local maxd = Cast.Val(ctx, TK, "max_land_distance")
 			if maxd <= 0 then maxd = 375 end

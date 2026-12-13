@@ -152,7 +152,12 @@ function Raw:IsHero() return self._kind == "hero" end
 function Raw:IsCreep() return self._kind == "creep" or self._kind == "neutral" end
 function Raw:IsTower() return self._kind == "tower" end
 function Raw:IsBuilding() return self._kind == "tower" or self._kind == "ancient" end
-function Raw:IsIllusion() return false end
+function Raw:IsIllusion() return self._illusion == true end
+-- summons, illusions and hero-like units (minion layer tests)
+function Raw:GetPlayerOwnerID() return self._ownerPid or self._pid or -1 end
+function Raw:GetRemainingLifespan() if self._dieAt ~= nil then return math.max(0, self._dieAt - W.time) end return 9999 end
+function Raw:HasScepter() return self._scepter == true end
+function Raw:IsNightmared() return false end
 function Raw:IsAncientCreep() return self._ancientCreep == true end
 function Raw:GetUnitName() return self._name end
 function Raw:GetLocation() return self._loc end
@@ -269,6 +274,7 @@ local function order(self, o)
 	self._orders = (self._orders or 0) + 1
 	self._lastOrder = o
 	if W.time < (self._stunUntil or -1) then return end
+	if self._deaf then return end                 -- a unit the game does not let the script order (test)
 	-- an order during the attack point cancels the swing
 	local a = self._atk
 	if a ~= nil and a.swingAt ~= nil and not a.fired then
@@ -303,8 +309,13 @@ local function order(self, o)
 end
 function Raw:Action_AttackUnit(target, once) order(self, { kind = "attack", target = target, once = once }) end
 function Raw:Action_MoveToLocation(loc) order(self, { kind = "move", loc = Vector(loc.x, loc.y, 0) }) end
-function Raw:Action_AttackMove(loc) order(self, { kind = "move", loc = Vector(loc.x, loc.y, 0) }) end
+function Raw:Action_AttackMove(loc) order(self, { kind = "move", loc = Vector(loc.x, loc.y, 0), amove = true }) end
 function Raw:Action_ClearActions() order(self, { kind = "stop" }) end
+function Raw:Action_UseAbilityOnTree(ab, id)
+	local p = W.treeLoc and W.treeLoc[id] or self._loc
+	self._treeCasts = (self._treeCasts or 0) + 1
+	order(self, { kind = "cast", ab = ab, loc = Vector(p.x, p.y, 0), tree = id })
+end
 function Raw:Action_UseAbility(ab) order(self, { kind = "cast", ab = ab }) end
 function Raw:Action_UseAbilityOnEntity(ab, target) order(self, { kind = "cast", ab = ab, target = target }) end
 function Raw:Action_UseAbilityOnLocation(ab, loc) order(self, { kind = "cast", ab = ab, loc = Vector(loc.x, loc.y, 0) }) end
@@ -612,6 +623,34 @@ function S.tower(def)
 	return add(u)
 end
 
+-- A unit a hero controls: an illusion, a summon, a dominated creep, or a hero-like unit with its own bot script.
+-- def: owner (hero), name, kind ("summon" default; "hero" for a Tempest Double / Meepo clone; "bear"), loc, hp, dmg,
+--   range, ap, spa, ms, armor, illusion, life (seconds), bot (runs the think function as its own bot), abilities
+function S.unit(def)
+	local o = def.owner
+	local ranged = (def.range or 150) > 300
+	local u = { _kind = def.kind or "summon", _name = def.name, _team = def.team or o._team, _pid = def.pid or o._pid, _ownerPid = o._pid,
+		_loc = Vector(def.loc[1], def.loc[2], 0), _hp = def.hp or 500, _maxHp = def.maxHp, _mana = def.mana or 300, _maxMana = def.maxMana,
+		_dmg = def.dmg or 30, _dmgVar = 0, _range = def.range or 150, _ap = def.ap or 0.4, _spa = def.spa or 1.4,
+		_projSpeed = def.projSpeed or (ranged and 900 or 0), _ms = def.ms or 320, _armor = def.armor or 2, _level = def.level or o._level or 1,
+		_lane = def.lane or o._lane, _illusion = def.illusion == true, _facing = 0, _turn = 0.6, _hull = def.hull or 24,
+		_vision = def.vision, _invis = def.invis, _scepter = def.scepter, _mods = def.mods, _minionOf = (not def.bot) and o or nil,
+		_subBot = def.bot == true, _bot = def.bot == true, _gold = 0, _magicRes = def.magicRes }
+	if def.life ~= nil then u._dieAt = W.time + def.life end
+	u.assignedRole = def.pos
+	add(u)
+	for i, a in ipairs(def.abilities or {}) do
+		local ab = newAbility(u, a)
+		u._abilities[i] = ab
+		u._abByName[a.name] = ab
+	end
+	for slot, a in pairs(def.items or {}) do
+		a.item = true
+		u._items[slot] = newAbility(u, a)
+	end
+	return u
+end
+
 -- ---------------------------------------------------------------------------------------- the world
 function S.new(cfg)
 	cfg = cfg or {}
@@ -682,13 +721,16 @@ function GetLaneFrontLocation(team, lane, delta)
 	end
 	return Vector(0, 0, 0)
 end
+function GetTreeLocation(id) return W.treeLoc and W.treeLoc[id] or nil end
 function GetUnitList(kind)
 	local team = W.current._team
 	local out = {}
 	for i = 1, #W.units do
 		local u = W.units[i]
 		if u._alive then
-			if kind == UNIT_LIST_ENEMY_HEROES then
+			if kind == UNIT_LIST_ALLIES then
+				if u._team == team and u._kind ~= "ancient" then out[#out + 1] = u end
+			elseif kind == UNIT_LIST_ENEMY_HEROES then
 				if u._kind == "hero" and u._team ~= team and visibleTo(u, team) then out[#out + 1] = u end
 			elseif kind == UNIT_LIST_ALLIED_HEROES then
 				if u._kind == "hero" and u._team == team then out[#out + 1] = u end
@@ -897,6 +939,7 @@ function S.step(dt)
 	end
 	for i = 1, #W.units do
 		local u = W.units[i]
+		if u._alive and u._dieAt ~= nil and W.time >= u._dieAt then u._alive = false u._diedAt = W.time end
 		if u._alive then stepUnit(u, dt) end
 	end
 	local shots, n = W.shots, 0
@@ -924,13 +967,28 @@ function S.frame(dt, think)
 	dt = dt or 1 / 30
 	for i = 1, #W.units do
 		local u = W.units[i]
-		if u._kind == "hero" and u._alive then
+		if (u._kind == "hero" or u._subBot) and u._alive then
 			if u._script ~= nil then
 				W.current = u
 				u._script(u, W, dt)
 			elseif u._bot and think ~= nil then
 				W.current = u
 				local ok, err = xpcall(function() think(u) end, debug.traceback)
+				if not ok then
+					W.errors[#W.errors + 1] = tostring(err)
+					if W.strict ~= false then error(err, 0) end
+				end
+			end
+		end
+	end
+	-- the bots' own units: MinionThink(unit) with GetBot() = the owner, as Dota calls it from bot_generic.lua
+	if W.minionThink ~= nil then
+		for i = 1, #W.units do
+			local u = W.units[i]
+			local o = u._minionOf
+			if o ~= nil and u._alive and o._bot then
+				W.current = o
+				local ok, err = xpcall(function() W.minionThink(o, u) end, debug.traceback)
 				if not ok then
 					W.errors[#W.errors + 1] = tostring(err)
 					if W.strict ~= false then error(err, 0) end

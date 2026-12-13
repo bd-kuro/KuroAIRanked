@@ -212,7 +212,7 @@ local function coreIntents(ctx, out)
 	-- (L5: Sniper walked home five times, 33% of the lane, harassed down by Viper with nobody able to kill him.)
 	-- Home at 22% health; or at 35% when it has just had to run for its life and has nothing to heal with.
 	local healFrom = U.knob("kl_heal_hp", 0.22) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
-	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.35)) end
+	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.4)) end
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
 		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false end

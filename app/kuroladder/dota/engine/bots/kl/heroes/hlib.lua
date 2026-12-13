@@ -73,7 +73,7 @@ function L.Foes(ctx, r, from)
 	local out = {}
 	local c = from or ctx.me.loc
 	for _, v in ipairs(ctx.foes) do
-		if v.live and v.unit ~= nil and v.loc ~= nil and U.dist(c, v.loc) <= r then out[#out + 1] = v end
+		if v.live and v.alive ~= false and v.unit ~= nil and v.loc ~= nil and U.dist(c, v.loc) <= r then out[#out + 1] = v end
 	end
 	table.sort(out, function(a, b) return U.dist2(c, a.loc) < U.dist2(c, b.loc) end)
 	return out
@@ -146,7 +146,7 @@ function L.Hp(v)
 end
 function L.HpPct(v)
 	local hp = L.Hp(v)
-	local mx = v.maxHp or (v.unit and v.unit:GetMaxHealth()) or 1
+	local mx = v.maxHp or (v.unit ~= nil and U.seen(v.unit) and v.unit:GetMaxHealth()) or 1
 	return hp / max(1, mx)
 end
 -- the hero with the lowest hp-to-kill among a list (E records)
@@ -159,14 +159,55 @@ function L.Weakest(list)
 	return best
 end
 -- the core / the support among visible foes: cores have more damage (as seen); position guess when there is one
-function L.MostValuable(list)
+function L.MostValuable(list, ctx)
 	local best, bv
 	for _, v in ipairs(list) do
 		local val = (v.dmg or 50) / max(0.3, v.aps or 1.6) + (v.level or 1) * 4
-		if v.pos ~= nil and v.pos <= 2 then val = val * 1.3 end
+		local p = L.PosOf(v, ctx)
+		if p ~= nil and p <= 2 then val = val * 1.3 end
 		if bv == nil or val > bv then best, bv = v, val end
 	end
 	return best
+end
+
+-- Could this enemy interrupt a cast right now, as far as the bot knows? Its kit (data tables) has a stun / hex /
+-- silence / sleep / fear / taunt it could have at its level, and that spell was not seen used recently (v.cds).
+-- A bot cannot know more than that (no cooldown reads on enemy handles).
+local HeroData = nil
+function L.DisableUp(v)
+	if v == nil or v.name == nil then return true end
+	if HeroData == nil then
+		local ok, d = pcall(require, GetScriptDirectory() .. "/kl/data/heroes")
+		HeroData = (ok and type(d) == "table") and d or false
+	end
+	local hd = HeroData and HeroData[v.name]
+	if hd == nil or hd.abilities == nil then return true end
+	local t = GameTime()
+	for _, an in ipairs(hd.abilities) do
+		local row = Cast.Data[an]
+		local e = row and row.effect
+		if e ~= nil and row.behavior ~= "passive" and (e.stun or e.hex or e.silence or e.sleep or e.fear or e.taunt) then
+			local lvlOk = (not row.ult) or (v.level or 1) >= 6
+			local cooling = v.cds ~= nil and v.cds[an] ~= nil and v.cds[an] > t
+			if lvlOk and not cooling then return true end
+		end
+	end
+	return false
+end
+
+-- Is this incoming threat (acts.Threatened: { kind, ability, eta, ... }) a disable or a big nuke by the data tables?
+-- What a player sees: the projectile's look tells him which spell it is.
+function L.ThreatBad(th, minDmg)
+	if th == nil or th.ability == nil then return false end
+	local ok, name = pcall(th.ability.GetName, th.ability)
+	if not ok or type(name) ~= "string" then return false end
+	local row = Cast.Data[name] or Cast.ItemData[name]
+	if row == nil then return false end
+	local e = row.effect or {}
+	if e.stun or e.hex or e.root or e.silence or e.sleep or e.fear or e.taunt or e.cyclone then return true end
+	local d = row.damage
+	if type(d) == "table" then d = d[#d] end
+	return type(d) == "number" and d >= (minDmg or 300)
 end
 
 -- ------------------------------------------------------------------------------------------- lines and cones
@@ -267,7 +308,8 @@ function L.Has(ctx, name)
 	return Cast.Handle(ctx, name) ~= nil
 end
 function L.Scepter(ctx)
-	local ok, v = pcall(ctx.bot.HasScepter, ctx.bot)
+	local bot = ctx.bot
+	local ok, v = pcall(function() return bot:HasScepter() end)
 	if ok and v then return true end
 	return L.Has(ctx, "item_ultimate_scepter") or L.Has(ctx, "item_ultimate_scepter_2")
 end
@@ -298,6 +340,13 @@ function L.Build(ctx)
 			end
 		end
 	end
+	if next(set) == nil then
+		-- no builds_data row for this hero: the generic default build (heroes/generic.lua section 4)
+		local okG, G = pcall(require, GetScriptDirectory() .. "/kl/heroes/generic")
+		if okG and type(G) == "table" and G.Build then
+			for _, name in ipairs(G.Build(ctx.name, ctx.pos).build or {}) do set[name] = true end
+		end
+	end
 	m.build = set
 	return set
 end
@@ -313,5 +362,203 @@ end
 
 -- the point `d` units from the bot along its line to loc
 function L.Toward(ctx, loc, d) return U.toward(ctx.me.loc, loc, d) end
+
+-- ------------------------------------------------------------------------------------------- mid heroes (heroes_mid)
+-- Helpers the mobile mids (Ember, QoP, Storm, SK, DK) share: where the bot is going, how dangerous a place is, the
+-- spell it cast last, and a way to put a travel spell in front of an intent whose executor walks without casting.
+
+-- Did the bot cast `name` since `since`? (the core records every cast it issues in ctx.mem.lastCast)
+function L.CastSince(ctx, name, since)
+	local lc = ctx.mem.lastCast
+	return lc ~= nil and lc.name == name and lc.at >= (since or -1e9), lc and lc.at
+end
+-- danger at a place as the bot reads it (towers, enemies in sight, guesses about the unseen); 0 when unknown
+local ThreatMod = nil
+function L.DangerAt(ctx, loc)
+	if loc == nil then return 0 end
+	if ThreatMod == nil then
+		local ok, T = pcall(require, GetScriptDirectory() .. "/kl/threat")
+		ThreatMod = (ok and type(T) == "table") and T or false
+	end
+	if not ThreatMod then return 0 end
+	local ok, d = pcall(ThreatMod.At, ctx, loc)
+	return (ok and type(d) == "number") and d or 0
+end
+-- Where the running intent takes the bot: loc, kind (nil when it is not a walk somewhere: lane, fight, retreat)
+local GOAL_KINDS = { farm = true, push = true, defend = true, hold = true, group = true, rune = true, gank = true, follow = true,
+	stack = true, pull = true, roshan = true, ward = true, shop = true }
+function L.Goal(ctx)
+	local it = ctx.intent or ctx.mem.intent
+	if it == nil then return nil end
+	local kind = it.kind
+	if kind == "custom" and it.data ~= nil and it.data.wrapped ~= nil then it = it.data.wrapped kind = it.kind end
+	if kind == "base" then
+		local f = ctx.bot.kuroFarm                          -- the old base's farm loop says where it is going
+		if it.data ~= nil and it.data.kind == "farm" and type(f) == "table" and f.loc ~= nil then return f.loc, "farm" end
+		return nil
+	end
+	if not GOAL_KINDS[kind] then return nil end
+	local loc = it.loc
+	if loc == nil and it.data ~= nil and type(it.data.route) == "table" and it.data.route[1] ~= nil then loc = it.data.route[1].loc end
+	if loc == nil and U.isRec(it.target) then loc = it.target.loc end
+	if loc == nil and it.target ~= nil and not U.isRec(it.target) and U.valid(it.target) then loc = it.target:GetLocation() end
+	return loc, kind
+end
+-- The intent the bot is about to choose among `out` (score x the role's weights; no noise): for hooks that want
+-- to help it along (H.Propose).
+function L.Leading(ctx, out)
+	local w = ctx.role and ctx.role.Weights and ctx.role.Weights(ctx) or nil
+	local best, bs
+	for i = 1, #out do
+		local it = out[i]
+		local s = it.score or 0
+		if w ~= nil and w[it.kind] ~= nil and not it.urgent then s = s * w[it.kind] end
+		if bs == nil or s > bs then best, bs = it, s end
+	end
+	return best, bs
+end
+-- Intents whose executor walks without asking the hero layer for a spell (the gank walk to a target out of sight, a
+-- rune). A mobile hero puts its travel spell in front of them: a custom intent that casts `fn(ctx, goal, it)`'s
+-- order when there is one and otherwise runs the wrapped intent's own executor.
+local WRAP = { gank = "roam", rune = "rune" }
+function L.WrapTravel(ctx, out, fn, why)
+	local best, bs = L.Leading(ctx, out)
+	if best == nil or WRAP[best.kind] == nil or best.urgent then return nil end
+	if U.isRec(best.target) and best.target.live then return nil end        -- in sight: the fight executor casts spells
+	local goal = best.loc or (U.isRec(best.target) and best.target.loc) or nil
+	if goal == nil then return nil end
+	local o = fn(ctx, goal, best)
+	if o == nil then return nil end
+	local wrapped = best
+	local it = { kind = "custom", score = math.min(0.95, bs + 0.05), src = "hero", ttl = 0.5, modeKind = WRAP[best.kind],
+		data = { wrapped = wrapped }, why = (why or "travel") .. " > " .. (wrapped.why or wrapped.kind),
+		act = function(c, me)
+			local o2 = fn(c, goal, wrapped)
+			if o2 ~= nil then
+				local r = Cast.Issue(c, o2)
+				if r == "cast" or r == "walk" or r == "wait" then return true end
+			end
+			if wrapped.act ~= nil then return wrapped.act(c, wrapped) end
+			local okA, Acts = pcall(require, GetScriptDirectory() .. "/kl/acts")
+			if okA and type(Acts) == "table" and Acts[wrapped.kind] ~= nil then return Acts[wrapped.kind](c, wrapped) end
+			return false
+		end }
+	out[#out + 1] = it
+	return it
+end
+-- the creeps (lane and neutral, enemy side) the bot can see within r of loc
+function L.CreepsAt(ctx, loc, r)
+	local out = {}
+	for _, list in ipairs({ ctx.creeps.enemy, ctx.creeps.neutral or {} }) do
+		for i = 1, #list do
+			local c = list[i]
+			if U.valid(c) and U.dist(c:GetLocation(), loc) <= r then out[#out + 1] = c end
+		end
+	end
+	return out
+end
+-- The bot's physical hit on a unit (low end of its roll, armour from the unit)
+function L.HitDmg(ctx, u, mult)
+	local dmg = ctx.me.dmg * (mult or 1)
+	local ok, var = pcall(ctx.bot.GetBaseDamageVariance, ctx.bot)
+	if ok and type(var) == "number" and var > 0 then dmg = dmg - 0.4 * var end
+	return Cast.Resist(u, dmg, "physical")
+end
+-- A rough read of how much magic damage a hero record brings (seen spells are not tracked per school): its
+-- level-based nuke guess, more for int heroes
+function L.MagicThreat(v)
+	if v == nil then return 0 end
+	local hd = L.HeroData and L.HeroData[v.name or ""]
+	local attr = hd and hd.attr or "str"
+	local base = (attr == "int" and 1.4) or (attr == "all" and 1.1) or 0.8
+	return base * (80 + 45 * (v.level or 1))
+end
+do
+	local ok, d = pcall(require, GetScriptDirectory() .. "/kl/data/heroes")
+	L.HeroData = (ok and type(d) == "table") and d or {}
+end
+
+-- ------------------------------------------------------------------------------------------- positions
+-- The position (1..5) a hero plays. A team-mate's record carries it (W.allies[pid].pos from U.position, INTERFACES
+-- rev 6); a bare handle of our side goes through U.position. An enemy record has none in the real game (the view
+-- does not know their lobby roles), so it is read the way a player reads it: the hero (its usual roles in the data:
+-- carry against support) and its level against the other enemies this bot has seen (cores out-level supports).
+-- GUESS: the weights. Returns nil only for nil.
+function L.PosOf(v, ctx)
+	if v == nil then return nil end
+	if not U.isRec(v) then
+		if type(v) == "userdata" or type(v) == "table" then return U.position(v) end
+		return nil
+	end
+	if v.pos ~= nil then return v.pos end
+	if rawget(v, "ally") == true then return v.unit ~= nil and U.position(v.unit) or nil end
+	local hd = L.HeroData[v.name or ""]
+	local r = hd and hd.roles or {}
+	local score = (r.carry or 0) - (r.support or 0)
+	if ctx ~= nil and ctx.view ~= nil and v.level ~= nil then
+		local sum, n = 0, 0
+		for _, w in pairs(ctx.view) do
+			if w.alive ~= false and w.level ~= nil then sum, n = sum + w.level, n + 1 end
+		end
+		if n >= 2 then score = score + 0.6 * (v.level - sum / n) end
+	end
+	if score >= 1.5 then return 1 end
+	if score >= 0.5 then return 2 end
+	if score > -0.5 then return 3 end
+	if score > -1.5 then return 4 end
+	return 5
+end
+
+-- ------------------------------------------------------------------------------------------- kept across frames
+-- INTERFACES rev 3 point 9: anything a hero file keeps in its memory across frames (a Duel target after the blink,
+-- the lifted enemy, the charge target, the grasp anchor) is re-checked before it is used. Returns the thing as it is
+-- now, or nil when it cannot be used:
+--   enemy record -> this bot's view record for that pid now, only when live, alive, with a place and a handle;
+--   ally record  -> the ally record now (ctx.allies), alive, with a place and a unit in sight;
+--   unit handle  -> the handle while U.seen (there, alive, in sight, with a place).
+function L.Fresh(ctx, x)
+	if x == nil then return nil end
+	if U.isRec(x) then
+		if rawget(x, "enemy") == true then
+			local v = (ctx.view ~= nil and x.pid ~= nil and ctx.view[x.pid]) or x
+			if v.alive and v.live and v.loc ~= nil and v.unit ~= nil then return v end
+			return nil
+		end
+		local a = x
+		for _, b in ipairs(ctx.allies or {}) do if b.pid ~= nil and b.pid == x.pid then a = b break end end
+		if a.alive and a.loc ~= nil and a.unit ~= nil and U.seen(a.unit) then return a end
+		return nil
+	end
+	if type(x) == "userdata" or type(x) == "table" then
+		if U.seen(x) then return x end
+	end
+	return nil
+end
+-- Is a kept target known to be gone for good (dead, or a handle that is no more)? Unseen is not gone.
+function L.Gone(ctx, x)
+	if x == nil then return true end
+	if U.isRec(x) then
+		local v = x
+		if rawget(x, "enemy") == true and ctx.view ~= nil and x.pid ~= nil and ctx.view[x.pid] ~= nil then v = ctx.view[x.pid] end
+		return v.alive == false
+	end
+	if type(x) ~= "userdata" and type(x) ~= "table" then return true end
+	if type(x.IsNull) ~= "function" then return true end     -- not a unit handle at all (rev 4: never IsNull on one)
+	if U.seen(x) then return false end
+	local okN, null = pcall(x.IsNull, x)
+	if okN and null then return true end
+	local okS, seen = pcall(x.CanBeSeen, x)                 -- nothing else is asked of a handle out of sight
+	if not (okS and seen) then return false end
+	local okA, alive = pcall(x.IsAlive, x)
+	return okA and alive == false
+end
+-- The record for a handle when there is one (an enemy hero in this bot's view, an ally hero near), else the handle:
+-- what to keep across frames, so that L.Fresh can re-read it by pid later.
+function L.RecOf(ctx, x)
+	if x == nil or U.isRec(x) then return x end
+	for _, v in pairs(ctx.view or {}) do if v.unit ~= nil and v.unit == x then return v end end
+	for _, a in ipairs(ctx.allies or {}) do if a.unit ~= nil and a.unit == x then return a end end
+	return x
+end
 
 return L

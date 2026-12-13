@@ -523,3 +523,54 @@ ladder build it now falls back to `Heroes.NextSkill(ctx)` and `Heroes.Build(ctx)
    walking less; if not, they are standing away from the wave and I need the replay position.
 3. Axe `try=` dropped (was 14).
 4. Sven's deaths and `t=` dead (was 10).
+
+---
+
+# Addendum 6 (13 Dec, after L6)
+
+L6 (e37275b): heal trips fixed (Sniper 7%, Sven 9%). Sniper 36, Viper 39, Sven 27, Axe 29 at 10:00. Every core is
+still under its band.
+
+## 1. "No creeps in sight" for 29 to 38% of lane time
+The sixth `ln=` number (1 to 8%) rules out travel. I cannot tell the rest from the trace, and I did not fix it.
+What I can say:
+- "Creeps in sight" means an enemy lane creep within 1200 that the team sees. Waves arrive every 30 s; once one is
+  dead there are none until the next arrives. In the arena a laner alone sees none for 15 to 16% of lane time and
+  9 to 23% in the 2v2, so a share in the teens is the wave rhythm itself.
+- The real 29 to 38% is about twice that. The likeliest extra is a pushed lane: our creeps fighting under their
+  tower while the bot stands outside its range (it keeps 140 beyond the tower's reach unless two of our creeps are
+  tanking), or their creeps dying to our tower before they reach the bot.
+- To settle it I need, from the L6 replay, where Sven and Axe stand at three or four moments when their lane has
+  no enemy creep within 1200 of them: beside our creeps, behind our tower, or outside theirs.
+
+## 2. Creeps that die near the bot and are never judged (Axe 32 of 63, Sven 44 of 57)
+Three causes found, and one new trace field so L7 shows the rest.
+- **Axe's lane plan.** The pos 3 role plays "only safe last hits" when it reads the lane as lost, and the core then
+  skipped every creep within 250 of an enemy hero's reach whenever the read was under 0.5. One against two reads
+  under 0.5 all game. Now only creeps right under a hero's nose (his reach + 100), with the read under 0.35 and the
+  bot under 60% health.
+- **Melee walk-in.** A creep more than about 135 beyond reach is not swung at (the walk makes the timing a guess).
+  A melee hero now walks to the creep whose moment comes within 2 seconds (`kl_melee_prep_s`); for these heroes
+  that was already about 1.9 s, so I do not expect a gain from it.
+- **A feedback loop in the timing.** A creep that died a frame or two after the bot's hit was recorded as "late"
+  (it was early). Each "late" made the next swing earlier. In the arena this had taken a lone melee laner from
+  about 20 last hits in four minutes to 9; it is 13.5 with the fix. Late now means dead before the hit arrived, and
+  nothing is learned from a death within two frames either way. This probably cost last hits in L4 to L6 as well:
+  look at `lead=` in those `KLS` lines (it only went up).
+- **New `KLS` field** `ns=notlane/plan/far/lapse/walk/wait/other`: for each creep that died within 900 without
+  ever being judged takeable, why. "notlane" = the bot was retreating, healing or fighting; "plan" = the lane plan
+  forbade it; "far" = outside the scan (reach + 450 melee, + 350 ranged); "lapse" = the rating's attention lapse;
+  "walk" = too long a walk; "wait" = no moment came when one hit would kill it.
+
+A note on the arena's lone-lane table (addendum 1): it is no longer comparable. Denies are now at real rates, so the
+lone bot's wave wins and the enemy creeps die under their tower out of its reach (only 12 of 28 die within 900 of
+it). The two-hero arenas are the ones to read.
+
+## Tests
+`test_kl_engine.py`: 103 passed at the head. Full suite not re-run.
+
+## For L7
+1. `ns=` for Sven and Axe: which reason holds the creeps.
+2. `lead=` for every core: it should now sit near zero, not climb.
+3. Axe's `seen` against `near` (was 32 of 63).
+4. The replay positions asked for in section 1.
