@@ -91,7 +91,6 @@ function X.Add(R, M)
 	-- On the biggest creep in reach (siege, a large neutral). A good player waits a few seconds for one; a weaker
 	-- one presses it on whatever is there (rating: kl_midas_wait seconds at the top).
 	R.item_hand_of_midas = function(ctx, sit, F)
-		if busyFight(sit) then return nil end
 		local range = val(ctx, "item_hand_of_midas", "cast_range", 600)
 		local best, bestHp
 		for _, list in ipairs({ ctx.creeps.enemy or {}, ctx.creeps.neutral or {} }) do
@@ -107,9 +106,11 @@ function X.Add(R, M)
 			end
 		end
 		local m = ctx.mem
-		if best == nil then return nil end
 		local t = GameTime()
-		if m.midasSince == nil or t - m.midasSince > 60 or t < m.midasSince then m.midasSince = t end
+		-- (since when it has been ready: the rule is asked every frame while it is)
+		if m.midasSince == nil or t - (m.midasSeen or t) > 2 or t < m.midasSince then m.midasSince = t end
+		m.midasSeen = t
+		if best == nil or busyFight(sit) then return nil end
 		local wait = U.knob("kl_midas_wait", 12) * (ctx.P.perfect and 1 or (ctx.P.s or 0.5))
 		if bestHp < U.knob("kl_midas_big", 800) and t - m.midasSince < wait then return nil end
 		m.midasSince = nil

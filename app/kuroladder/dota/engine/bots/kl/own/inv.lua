@@ -330,7 +330,9 @@ function M.Think(ctx)
 	end
 	if highBag ~= nil and highScore > 1 then
 		local target = nil
-		if emptyMain ~= nil then target = emptyMain
+		local hold = m.keepMainFree ~= nil and GameTime() < m.keepMainFree and GameTime() > m.keepMainFree - 10
+		if emptyMain ~= nil then
+			if not hold then target = emptyMain end
 		elseif lowMain ~= nil and highScore > lowScore + U.knob("kl_swap_margin", 150) then target = lowMain end
 		if target ~= nil then
 			if calm(ctx) and ready(ctx, "bag") then
@@ -345,6 +347,26 @@ function M.Think(ctx)
 	-- selling, only at a shop: an early item goes when the slots are full and something waits (stash, courier, a
 	-- better item in the backpack), or when its minute has come and the bot is home anyway
 	if not atShop(bot) then return nil end
+	-- the build's own pairs: { have, sell, ... } = once the first is bought, the second goes
+	local pairPick = nil
+	do
+		local b = Build ~= nil and Build(ctx) or nil
+		local pairs_ = b and b.sell
+		if type(pairs_) == "table" then
+			for i = 1, #pairs_ - 1, 2 do
+				local have, gone = pairs_[i], pairs_[i + 1]
+				if (inv.n[have] or 0) > 0 and not M.KEEP[gone] then
+					for slot = 0, 8 do
+						if inv.slot[slot] == gone then pairPick = slot break end
+					end
+				end
+				if pairPick ~= nil then break end
+			end
+		end
+	end
+	if pairPick ~= nil and ready(ctx, "sell") then
+		if sell(ctx, pairPick, inv.slot[pairPick]) then settled(ctx, "sell") return "sell" end
+	end
 	local mainFree, bagFree = M.FreeSlots(ctx)
 	local waiting = #inv.courier > 0
 	for _, s in ipairs(M.STASH) do if inv.slot[s] ~= nil then waiting = true end end
@@ -367,22 +389,6 @@ function M.Think(ctx)
 			if n ~= nil and not M.KEEP[n] and not need[n] and not isNeutral(n) and not isToken(n) then
 				local sc = score(ctx, n)
 				if pickScore == nil or sc < pickScore then pick, pickScore, pickName = slot, sc, n end
-			end
-		end
-	end
-	-- the build's own pairs: { have, sell, ... } = once the first is bought, the second goes
-	if pick == nil then
-		local b = Build ~= nil and Build(ctx) or nil
-		local pairs_ = b and b.sell
-		if type(pairs_) == "table" then
-			for i = 1, #pairs_ - 1, 2 do
-				local have, gone = pairs_[i], pairs_[i + 1]
-				if (inv.n[have] or 0) > 0 and not M.KEEP[gone] then
-					for slot = 0, 8 do
-						if inv.slot[slot] == gone then pick, pickName = slot, gone full = true break end
-					end
-				end
-				if pick ~= nil then break end
 			end
 		end
 	end

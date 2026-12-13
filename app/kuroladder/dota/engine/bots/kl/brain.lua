@@ -14,6 +14,11 @@ local Stats = require(GetScriptDirectory() .. "/kl/stats")
 local Roles = require(GetScriptDirectory() .. "/kl/roles/init")
 local Heroes = require(GetScriptDirectory() .. "/kl/heroes/init")
 local Team = require(GetScriptDirectory() .. "/kl/team/init")
+local Pickup = nil
+do
+	local okP, P = pcall(require, GetScriptDirectory() .. "/kl/own/pickup")
+	if okP and type(P) == "table" then Pickup = P end
+end
 local M = {}
 local max, min = math.max, math.min
 
@@ -376,6 +381,11 @@ function M.Decide(bot)
 				it.score = cap
 			end
 		end
+	end
+	-- picking up the Aegis, Roshan's drops, a Gem or Rapier and the bot's own items (kl/own/pickup.lua; after the lane cap)
+	if Pickup ~= nil then
+		local okP, errP = pcall(Pickup.Propose, ctx, out)
+		if not okP then ctx.stats.errors = ctx.stats.errors + 1 m.lastError = tostring(errP) end
 	end
 	local intent = choose(ctx, out)
 	-- a change of mind needs a reason: what the bot is doing stands for kl_dwell seconds (a retreat for

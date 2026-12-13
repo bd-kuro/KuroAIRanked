@@ -354,7 +354,7 @@ local function makeItem(u, name)
 	for k, v in pairs(d) do def[k] = v end
 	def.name, def.item = name, true
 	local it = newAbility(u, def)
-	it._charges = d.charges
+	it._charges = d.charges or (W.stack and W.stack[name]) or nil
 	it._boughtAt = W.time
 	return it
 end

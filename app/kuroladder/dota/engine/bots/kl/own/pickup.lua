@@ -53,13 +53,7 @@ local function candidates(ctx, loc)
 			for slot = 0, 8 do if u:GetItemInSlot(slot) == nil then free = free + 1 end end
 			local okB, isBot = pcall(u.IsBot, u)
 			local okN, nw = pcall(u.GetNetWorth, u)
-			local pos = i
-			local S = U.skill()
-			if S and S.Position then
-				local okP, p = pcall(S.Position, u)
-				if okP and type(p) == "number" then pos = p end
-			end
-			if u.assignedRole ~= nil and tonumber(u.assignedRole) then pos = tonumber(u.assignedRole) end
+			local pos = U.position(u) or i
 			out[#out + 1] = { unit = u, pid = u:GetPlayerID(), pos = pos, bot = not okB or isBot ~= false, free = free,
 				nw = (okN and type(nw) == "number") and nw or 0 }
 		end
@@ -158,6 +152,7 @@ local function pickAct(ctx, intent)
 			for _, s in ipairs(Inv.BAG) do
 				if inv.slot[s] == nil and low ~= nil then
 					m.aegisSwapAt = GameTime()
+					m.keepMainFree = GameTime() + 4          -- (inv.lua leaves the slot empty meanwhile)
 					ctx.bot:ActionImmediate_SwapItems(low, s)
 					m.inv = nil
 					break
@@ -192,7 +187,7 @@ function M.Propose(ctx, out)
 			local cl = M.Claim(ctx, it)
 			take = cl ~= nil and cl.pid == ctx.pid
 		elseif mine and not it.name:find("token", 1, true) and U.dist(it.loc, ctx.me.loc) < 1200 then
-			take, score = true, 0.55
+			take, score = true, U.dist(it.loc, ctx.me.loc) < 600 and 0.72 or 0.55
 		end
 		if take then
 			local F = ctx.fight
