@@ -776,11 +776,19 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
     rt = hz.Runtime("luajit21")
     sk = hz.default_skill()
     sk["npc_dota_hero_sniper"] = 5200
-    g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60)
+    g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60, engine=None)
     for _ in range(20):
         g.tick(0.5)
-    b = g.bot(0)
-    assert b.klActive is True, (b.klActiveError, b.klNoModule, b.GetUnitName(b))
-    assert b.klActive is True and b.klErrors == 5 and "decide" in b.klLastError       # resting: five errors, then no more
-    assert all(g.bot(p).klActive is False and g.bot(p).klErrors is None for p in range(1, 10))
+    mods = set(os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "bots", "kl", "heroes")))
+    sniper = [g.bot(p) for p in range(10) if g.bot(p)._name == "npc_dota_hero_sniper"]
+    assert len(sniper) == 1
+    b = sniper[0]
+    assert b.klActive is True, (b.klActiveError, b.klNoModule)
+    assert b.klErrors == 5 and "decide" in b.klLastError       # resting: five errors, then no more for a minute
+    # bots whose hero has no engine module never ran it
+    for p in range(10):
+        u = g.bot(p)
+        name = u._name
+        if name[len("npc_dota_hero_"):] + ".lua" not in mods:
+            assert u.klActive is False and u.klErrors is None, name
     assert not rt.diag()["errors"]

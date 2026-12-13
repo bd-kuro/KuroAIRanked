@@ -162,11 +162,11 @@ def knob_names():
     return names
 
 
-def lineup_text(skill=None, knobs=None, traits=None, human_role=None, radiant=None, dire=None, seats=None):
+def lineup_text(skill=None, knobs=None, traits=None, human_role=None, radiant=None, dire=None, seats=None, engine=None):
     """The lineup file as the app writes it (setup.render_lineup)."""
     return setup.render_lineup("L-harness", ["R%d" % i for i in range(1, 6)], ["D%d" % i for i in range(1, 6)],
                                list(radiant or RADIANT), list(dire or DIRE), skill=skill, knobs=knobs, traits=traits,
-                               human_role=human_role, seats=seats)
+                               human_role=human_role, seats=seats, engine=engine)
 
 
 def default_skill(mmr=None):
@@ -260,9 +260,11 @@ class Runtime:
 
     def game(self, seed=1, skill="default", knobs=None, traits=None, human_role=None, lineup=True, light=False,
              set_assigned_role=False, humans=None, no_selection=False, start_at=0, radiant=None, dire=None, human_hero=None,
-             seats=None, extra=None):
+             seats=None, extra=None, engine="base"):
         """A new game. skill="default": the spread from default_skill(); None: the lineup has no KuroSkill table.
-        lineup=False: there is no game/Customize/general.lua at all."""
+        lineup=False: there is no game/Customize/general.lua at all. engine: the lineup's engine switch; "base" (the
+        default here) keeps every bot on the old base, which is what this harness tests (heroes with an engine module
+        would otherwise switch to bots/kl); None = the app's default rule."""
         if skill == "default":
             skill = default_skill()
         cfg = dict(seed=seed, radiant=list(radiant or RADIANT), dire=list(dire or DIRE), light=light,
@@ -277,7 +279,8 @@ class Runtime:
             r = list(radiant or RADIANT)
             if human_role:
                 r[human_role - 1] = "Random"
-            t["customize"] = self._mk(lineup_text(skill=skill, knobs=knobs, traits=traits, human_role=human_role, radiant=r, dire=dire, seats=seats))
+            t["customize"] = self._mk(lineup_text(skill=skill, knobs=knobs, traits=traits, human_role=human_role, radiant=r, dire=dire, seats=seats,
+                                                  engine=engine))
         else:
             t["customize"] = self._missing()
         g = self.h.newGame(t)
@@ -299,7 +302,7 @@ class Runtime:
     def fuzz(self, games=200, dt=120, seed=2026, light=True, first=1):
         """Random lineups and random events for `games` games of 60 simulated minutes. Returns the run's counts;
         what went wrong is in diag()."""
-        base = self._mk(lineup_text())(self.lua.eval("setmetatable({}, { __index = _G })"))
+        base = self._mk(lineup_text(engine="base"))(self.lua.eval("setmetatable({}, { __index = _G })"))
         knobs = self.table(dict((k, (False if v is None else v)) for k, v in knob_names().items()))
         o = self.table(dict(games=games, dt=dt, seed=seed, light=light, first=first, no_selection=light, radiant=RADIANT, dire=DIRE))
         o["base"], o["knobs"] = base, knobs
