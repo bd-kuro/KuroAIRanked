@@ -510,7 +510,10 @@ function M.MayGoUp(bot, lane, s)
 		-- defenders came back to five, and lost three or four heroes each time; then lost its own base. Level on
 		-- heroes is no longer enough to stay: out, unless a building is nearly dead or the Aegis is held.)
 		local diff = aliveCount(team) - aliveCount(GetOpposingTeam())
-		local behind = diff < 0 or (diff <= 0 and knob("hg_out_level", 1) == 1 and not M.TeamHasAegis(bot) and not (knob("end_open", 1) == 1 and t4sDown()))
+		-- (but not once the game is late: "late" lets a level team in, and leaving it at once made the team walk up and
+		-- out every second, Q9 2700 on 2.9d, 57-63 min "go: late" / "out: outnumbered after 1s")
+		local behind = diff < 0 or (diff <= 0 and knob("hg_out_level", 1) == 1 and not M.TeamHasAegis(bot) and not (knob("end_open", 1) == 1 and t4sDown())
+			and t / 60 <= late + knob("late_all", 14))
 		-- (an entry with the Aegis is not timed: it lasts until the Aegis is used or something falls; N1 37:34 walked out
 		-- after 3 s with it)
 		-- (the Ancient does not fall in 20 s: with their T4s down only being outnumbered sends the team out)
