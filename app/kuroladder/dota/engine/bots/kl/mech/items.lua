@@ -186,6 +186,37 @@ local function invis(ctx, sit, F)
 end
 R.item_invis_sword, R.item_silver_edge = invis, invis
 
+-- consumables (the engine's own once it runs a bot alone; under the old base these names are simply taken over)
+R.item_flask = function(ctx, sit, F)
+	if ctx.me.hpPct > 0.6 or ctx.me.lastHitByHero < 3 or ctx.bot:HasModifier("modifier_flask_healing") then return nil end
+	if foesWithin(ctx, 700) > 0 then return nil end
+	return { on = "target", target = ctx.bot, why = "salve", prio = 0.6, instant = true }
+end
+R.item_clarity = function(ctx, sit, F)
+	if ctx.me.manaPct > 0.4 or ctx.me.lastHitByHero < 3 or ctx.bot:HasModifier("modifier_clarity_potion") or sit == "fight" then return nil end
+	return { on = "target", target = ctx.bot, why = "clarity", prio = 0.4, instant = true }
+end
+local function stick(ctx, sit, F)
+	if ctx.me.hpPct < 0.35 and ctx.me.lastHitByHero < 2 then return { on = "self", why = "wand", prio = 0.85 } end
+	return nil
+end
+R.item_magic_stick, R.item_magic_wand, R.item_holy_locket = stick, stick, stick
+R.item_faerie_fire = function(ctx, sit, F)
+	if ctx.me.hpPct < 0.18 and ctx.me.lastHitByHero < 1.5 then return { on = "self", why = "faerie fire", prio = 0.9 } end
+	return nil
+end
+R.item_enchanted_mango = function(ctx, sit, F)
+	if sit == "fight" and ctx.me.mana < 100 and F.shouldFight then return { on = "self", why = "mango", prio = 0.5 } end
+	return nil
+end
+R.item_tango = function(ctx, sit, F)
+	if ctx.me.hpPct > 0.7 or sit == "fight" or ctx.bot:HasModifier("modifier_tango_heal") then return nil end
+	local okT, trees = pcall(ctx.bot.GetNearbyTrees, ctx.bot, 600)
+	if not okT or type(trees) ~= "table" or trees[1] == nil then return nil end
+	if foesWithin(ctx, 600) > 0 then return nil end
+	return { on = "tree", tree = trees[1], why = "tango", prio = 0.45, instant = true }
+end
+
 M.Rules = R
 M.OWNED = {}
 for name in pairs(R) do M.OWNED[name] = true end
@@ -199,7 +230,7 @@ function M.Think(ctx)
 	local roleSaves = ctx.role ~= nil and (ctx.role.Saves == true or type(ctx.role.Save) == "function")
 	if m.itemList == nil or U.every(m, "items", 1.0) then
 		local list = {}
-		for _, slot in ipairs({ 0, 1, 2, 3, 4, 5, 16 }) do
+		for _, slot in ipairs({ 0, 1, 2, 3, 4, 5, 15, 16 }) do
 			local it = ctx.bot:GetItemInSlot(slot)
 			if it ~= nil and R[it:GetName()] ~= nil then list[#list + 1] = it:GetName() end
 		end

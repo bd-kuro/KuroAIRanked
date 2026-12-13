@@ -372,6 +372,12 @@ do
 		local klA, klI = AbilityUsageThink, ItemUsageThink
 		function AbilityUsageThink() if KLE.AbilityThink(GetBot()) then return end return klA() end
 		function ItemUsageThink() if not KLE.ItemsFree(GetBot()) then return end return klI() end
+		-- full takeover (kl/entry.lua OwnsAll): the engine levels up and runs the courier itself
+		if KLE.OwnsAll then
+			local klL, klC = AbilityLevelUpThink, CourierUsageThink
+			if type(klL) == 'function' then function AbilityLevelUpThink() if KLE.OwnsAll(GetBot()) then return end return klL() end end
+			if type(klC) == 'function' then function CourierUsageThink() if KLE.OwnsAll(GetBot()) then return end return klC() end end
+		end
 		if type(BuybackUsageThink) == 'function' and KLE.Buyback then
 			local klB = BuybackUsageThink
 			function BuybackUsageThink() if KLE.Buyback(GetBot()) then return end return klB() end
@@ -415,6 +421,33 @@ ENGINE_MODES = [
 ]
 ENGINE_HOOKS = [(f, anchor, _ENGINE_HOOK % dict(kind=kind, owned="true" if owned else "false")) for f, kind, anchor, owned in ENGINE_MODES]
 ENGINE_HOOKS.append(("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _ENGINE_ABILITY_HOOK))
+# Full takeover: bot_generic.lua's Think runs an engine bot alone (kl/entry.lua TakeoverThink); the old base's
+# purchases are switched off for it. Every other bot gets the old base's own bot_generic.lua unchanged below.
+_ENGINE_TAKEOVER_HOOK = """-- KuroLadder engine (bots/kl): full takeover. For a bot that runs the engine, Think here is the whole bot.
+local klTakeover = false
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Takeover and GetBot() ~= nil and KLE.Takeover(GetBot()) then
+		function Think() return KLE.TakeoverThink(GetBot()) end
+		function MinionThink(hMinionUnit) return KLE.MinionThink(GetBot(), hMinionUnit) end
+		klTakeover = true
+	end
+end
+if klTakeover then return end
+"""
+_ENGINE_PURCHASE_HOOK = """
+-- KuroLadder engine (bots/kl): under full takeover the engine buys for its bots (kl/own/shop.lua)
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.OwnsAll and type(ItemPurchaseThink) == 'function' then
+		local klP = ItemPurchaseThink
+		function ItemPurchaseThink() if KLE.OwnsAll(GetBot()) then return end return klP() end
+	end
+end
+
+"""
+ENGINE_HOOKS.append(("bot_generic.lua", "", _ENGINE_TAKEOVER_HOOK, "prepend"))
+ENGINE_HOOKS.append(("item_purchase_generic.lua", "X.ItemPurchaseThink = ItemPurchaseThink", _ENGINE_PURCHASE_HOOK))
 
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
