@@ -119,8 +119,17 @@ return function(Mock, engineDir, coreDir, overlayDir)
 	function HA:GetAOERadius() return self._radius or 0 end
 	function HA:GetAbilityDamage() return self._dmg or 0 end
 	function HA:GetCurrentCharges() return self._charges or 1 end
-	function HA:GetSpecialValueFloat(key) local t = self._special return (t ~= nil and tonumber(t[key])) or 0 end
-	function HA:GetSpecialValueInt(key) local t = self._special return (t ~= nil and math.floor(tonumber(t[key]) or 0)) or 0 end
+	-- special values at the ability's current level (tests change _lvl), or what a test put in _special
+	local function special(self, key)
+		local o = self._specialOverride and self._specialOverride[key]
+		if o ~= nil then return o end
+		local row = self._row and self._row.values and self._row.values[key]
+		if row ~= nil then return tonumber(lvl(row, math.max(1, self._lvl or 1))) or 0 end
+		local t = self._special
+		return (t ~= nil and tonumber(t[key])) or 0
+	end
+	function HA:GetSpecialValueFloat(key) return special(self, key) end
+	function HA:GetSpecialValueInt(key) return math.floor(special(self, key)) end
 	function HA:GetDamageType()
 		local d = self._dmgType
 		if d == "physical" then return 1 elseif d == "pure" then return 4 end
@@ -133,7 +142,7 @@ return function(Mock, engineDir, coreDir, overlayDir)
 		local a = setmetatable({ _name = name, _owner = owner, _slot = slot, _item = isItem or false, _lvl = isItem and 1 or level,
 			_passive = row.behavior == "passive", _isPassive = row.behavior == "passive",
 			_hidden = row.flags ~= nil and row.flags.hidden == true and not isItem,
-			_ult = row.ult == true, _dmgType = row.dmgType, _team = row.team }, HAMT)
+			_ult = row.ult == true, _dmgType = row.dmgType, _team = row.team, _row = row }, HAMT)
 		local n = math.max(1, a._lvl or 1)
 		a._range = lvl(row.castRange, n) or 0
 		a._mana = lvl(row.mana, n) or 0
@@ -175,7 +184,13 @@ return function(Mock, engineDir, coreDir, overlayDir)
 		if pid == nil then pid = nextPid[team] nextPid[team] = nextPid[team] + 1 end
 		u._pid = pid
 		local byName, bySlot = {}, {}
-		local list = hd.abilities or {}
+		local list = {}
+		for _, an in ipairs(hd.abilities or {}) do list[#list + 1] = an end
+		if hd.innate ~= nil then
+			local dup = false
+			for _, an in ipairs(list) do if an == hd.innate then dup = true end end
+			if not dup then list[#list + 1] = hd.innate end
+		end
 		local slot = 6
 		-- the bar as the game lays it out: the data's slot (1..6) is the 0-based slot + 1; the rest after it
 		for _, an in ipairs(list) do
