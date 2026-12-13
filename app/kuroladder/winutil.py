@@ -170,12 +170,13 @@ def open_app_window(url: str, profile_dir: str, size=(1360, 860), prefer="auto")
 APP_ID = "Kuro.KuroLadder"
 
 
-def brand_window(pid, root: str, title: str = "KuroLadder"):
+def brand_window(pid, root: str, title: str = "KuroLadder", hwnd=None, args: str = "-m kuroladder"):
     """Tell Windows that the app window (drawn by a browser) is KuroLadder, not the browser:
     its own taskbar identity, its own icon, and what to run when a pin of it is clicked.
     After this, pinning the running window gives a proper KuroLadder pin. Returns a status string.
     pid is the browser process that drew the window; None means "find it by its title" (after an
-    update the app restarts but keeps the window that was already open)."""
+    update the app restarts but keeps the window that was already open). hwnd brands that one window instead (the
+    desktop app's own window, whose pin should start the desktop app again: args "-m kuroladder.desktop")."""
     if sys.platform != "win32":
         return "not windows"
     import ctypes
@@ -234,11 +235,14 @@ def brand_window(pid, root: str, title: str = "KuroLadder"):
                 found.append(hwnd)
         return True
 
-    user32.EnumWindows(cb, 0)
+    if hwnd:
+        found.append(hwnd)
+    else:
+        user32.EnumWindows(cb, 0)
     if not found:
         return "window not found"
     icon = os.path.join(root, "app", "kuroladder", "web", "icon.ico")
-    relaunch = '"' + os.path.join(root, "runtime", "pythonw.exe") + '" -m kuroladder'
+    relaunch = '"' + os.path.join(root, "runtime", "pythonw.exe") + '" ' + args
     fmtid = GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
     try:
         comtypes.CoInitialize()
