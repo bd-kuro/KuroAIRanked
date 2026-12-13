@@ -167,7 +167,7 @@ def test_the_harness_notices_planted_mistakes():
     line = [i + 1 for i, text in enumerate(src) if target in text][0]
     root = hz.planted_copy([
         ("bots/kuro/skill.lua", target, "local minuteNow = math.floor(DotaTim() / 60)"),
-        ("bots/kuro/farm.lua", "\tif target.kind == \"walk\" then", "\tif target.kind == \"walk\" then bot:Action_MoveToLocatoin(target.loc)"),
+        ("bots/kuro/farm.lua", "\tif target == nil then return end", "\tif target == nil then return end bot:Action_MoveToLocatoin(bot:GetLocation())"),
         ("bots/kuro/farm.lua", 'return knob("kfarm_desire", 0.7)', 'return knob("kfarm_desire", 1.7)'),
     ])
     try:
@@ -2738,6 +2738,19 @@ def test_melee_core_takes_the_creep_it_can_reach_and_stays_in_lane_when_hit(jit)
     old, new = run(3000, {"lane_stay": 0}, harass=3, seeds=(1, 2)), run(3000, {}, harass=3, seeds=(1, 2))
     assert new >= old + 20, (old, new)
     clean(jit, "lane chase and stay", ours_only=True)
+
+
+def test_cores_hold_their_lane_between_last_hits(jit):
+    """O1 (6000): offlaners Tiny and Nyx were laning 43% of the first ten minutes (20 and 25 last hits, real 46-48)
+    and took nearly every creep they saw: they were not at the wave. With no creep about to die the laning desire was
+    the base script's 0.2-0.45, under rune, roam, attack and farm. Now a core near its lane, healthy, in the laning
+    phase wants the lane at 0.55-0.65 by skill (lane_hold 0 = the old value)."""
+    jugg = "npc_dota_hero_juggernaut"
+    def want(mmr, knobs=None):
+        return lane_sim(jit, jugg, mmr, knobs=knobs, probe=lambda lan, creeps, at, bot, sync: lan.GetDesire())
+    lo, hi, off = want(600), want(5400), want(3000, {"lane_hold": 0})
+    assert 0.55 <= lo < hi <= 0.65 and off < 0.5, (lo, hi, off)
+    clean(jit, "lane hold", ours_only=True)
 
 
 # ------------------------------------------------------------------------------------------------- mid-game farm
