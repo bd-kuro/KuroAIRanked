@@ -101,7 +101,7 @@ function H.Think(ctx, sit)
 	if hm.next == TOSS and t < (hm.nextTill or 0) and t >= (hm.nextAt or 0) then
 		hm.next = nil
 		local v = hm.nextOn
-		if v ~= nil and v.live and v.alive ~= false and v.unit ~= nil and v.loc ~= nil and Cast.Ready(ctx, TOSS) then
+		if v ~= nil and v.live and v.alive ~= false and U.seen(v.unit) and v.loc ~= nil and Cast.Ready(ctx, TOSS) then
 			local o = tossPull(ctx, v) or tossOnto(ctx, v, "toss after avalanche")
 			if o ~= nil then o.instant = true return o end
 		end
