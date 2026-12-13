@@ -10,12 +10,13 @@
 import SEED from "./seed.js";
 import SEED2 from "./seed2.js";
 import SEED3 from "./seed3.js";
+import SEED4 from "./seed4.js";
 import { convoTick, convosView } from "./convos.js";
 import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
 
 const VERSION = 1;
 const STEP = 60, SLOT = 900, SLOTS_PER_DAY = 96, MAX_CATCHUP = 45 * 86400;
-const TARGET_BOTS = 2000, HUMAN_MAX = 7000;      // ladder size; the best a person gets (skill, not MMR: MMR has no cap)
+const TARGET_BOTS = 3000, HUMAN_MAX = 7000;      // ladder size; the best a person gets (skill, not MMR: MMR has no cap)
 const K_BASE = 44, SCALE = 600, PLACEMENTS = 5, KEEP_GAMES = 160000;
 const MAPS = SEED.maps;
 const LEAGUE_GUESS = { bronze: 1500, silver: 2000, gold: 2550, platinum: 3050, diamond: 3700, masters: 4700, unsure: 2600 };
@@ -302,8 +303,9 @@ const SCHEMA = [
     best_streak INTEGER DEFAULT 0, placements_left INTEGER DEFAULT 5, ranked INTEGER DEFAULT 0, last_played REAL DEFAULT 0,
     PRIMARY KEY (player_id, race))`,
 ];
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 const SEED3_FIRST = JSON.parse(SEED3.chunks[0])[0][0];      // the first id of the December 12 batch
+const SEED4_FIRST = JSON.parse(SEED4.chunks[0])[0][0];      // the first id of the December 13 batch
 
 async function init(env, now) {
   const cols = SEED.cols;
@@ -513,10 +515,21 @@ async function upgrade(env, from, now) {
     stmts.push(run(env, "UPDATE bots SET joined=(SELECT value FROM meta WHERE key='season_key') WHERE state=0 AND joined=''"));
     stmts.push(run(env, "DELETE FROM meta WHERE key IN ('ladder','roster')"));
   }
+  if (from < 11) {
+    // 1000 more players (3000 in all), joining the same way
+    const cols = SEED4.cols;
+    const pick = cols.map((_, i) => `json_extract(value,'$[${i}]')`).join(",");
+    for (const chunk of SEED4.chunks) {
+      stmts.push(run(env, `INSERT OR IGNORE INTO bots (${cols.join(",")}) SELECT ${pick} FROM json_each(?1)`, chunk));
+    }
+    stmts.push(run(env, `UPDATE bots SET mmr=coalesce((SELECT CAST(value AS REAL) FROM meta WHERE key='start_mmr'), mmr) WHERE id>=?1 AND wins+losses=0`, SEED4_FIRST));
+    stmts.push(run(env, "UPDATE bots SET joined=(SELECT value FROM meta WHERE key='season_key') WHERE state=0 AND joined=''"));
+    stmts.push(run(env, "DELETE FROM meta WHERE key IN ('ladder','roster')"));
+  }
   await batch(env, stmts);
-  if (from >= 3 && from < 10) {
+  if (from >= 3 && from < 11) {
     // the same playing habits everyone else got in the earlier upgrade (from < 3 below does it for a new database)
-    const rows = await all(env, "SELECT id, pot, bg FROM bots WHERE id>=?1", SEED3_FIRST);
+    const rows = await all(env, "SELECT id, pot, bg FROM bots WHERE id>=?1", from < 10 ? SEED3_FIRST : SEED4_FIRST);
     await go(run(env, `UPDATE bots SET activity=json_extract(j.value,'$[1]'), tz=json_extract(j.value,'$[2]')
         FROM json_each(?1) AS j WHERE bots.id=json_extract(j.value,'$[0]')`, JSON.stringify(rows.map((r) => habits(r.id, r.pot, r.bg)))));
   }
