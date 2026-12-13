@@ -1,0 +1,281 @@
+-- KuroLadder engine: reading a fight. Each side's power is its effective health times the damage it can bring
+-- (right-clicks, spells off cooldown as far as known, disables as time the other side does nothing), with towers,
+-- heroes on their way, and enemies who are unseen but may be near. The true read then goes through the bot's
+-- judgment: an error that lasts for a while (bigger at low rating) and a lean from its persona. From the read
+-- come the commit / disengage decision (with hysteresis, so a bot does not flicker), the focus target and saves.
+local U = require(GetScriptDirectory() .. "/kl/util")
+local Rating = require(GetScriptDirectory() .. "/kl/rating")
+local World = require(GetScriptDirectory() .. "/kl/world")
+local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
+local M = {}
+local max, min, log = math.max, math.min, math.log
+
+local function opt(path)
+	local ok, d = pcall(require, GetScriptDirectory() .. path)
+	return (ok and type(d) == "table") and d or {}
+end
+local HeroData = opt("/kl/data/heroes")
+local Data = Cast.Data
+
+local function armorMult(a) return 1 - 0.06 * a / (1 + 0.06 * math.abs(a)) end
+
+-- Spell damage and disable a hero is assumed to have, from the data tables at the levels its hero level allows;
+-- without tables, from its level alone. `cds` (ability -> ready time) removes what is known to be cooling down.
+local function kitOf(name, level, cds, manaPct)
+	local burst, lock = 0, 0
+	local hd = HeroData[name]
+	local t = GameTime()
+	if hd ~= nil and hd.abilities ~= nil then
+		for _, ab in ipairs(hd.abilities) do
+			local row = Data[ab]
+			if row ~= nil and row.behavior ~= "passive" and not (cds and cds[ab] and t < cds[ab]) then
+				local al
+				if row.ult then al = (level >= 18 and 3) or (level >= 12 and 2) or (level >= 6 and 1) or 0
+				else al = min(4, math.floor((level + 1) / 2)) end
+				if al > 0 then
+					local dmg = Cast.AtLevel(row.damage, al) or 0
+					local dps = Cast.AtLevel(row.dps, al)
+					if dps then dmg = dmg + dps * min(3, Cast.AtLevel(row.duration, al) or 3) end
+					burst = burst + dmg
+					local e = row.effect
+					if e then
+						local l = Cast.AtLevel(e.stun, al) or Cast.AtLevel(e.hex, al) or Cast.AtLevel(e.root, al) or Cast.AtLevel(e.taunt, al)
+							or Cast.AtLevel(e.sleep, al) or Cast.AtLevel(e.fear, al)
+						if l then lock = lock + l end
+					end
+				end
+			end
+		end
+	else
+		burst = 120 + 55 * level
+		lock = 1.2 + 0.05 * level
+		if cds then
+			local down = 0
+			for _, ready in pairs(cds) do if t < ready then down = down + 1 end end
+			burst = burst * max(0.25, 1 - 0.3 * down)
+			lock = lock * max(0.2, 1 - 0.4 * down)
+		end
+	end
+	if manaPct ~= nil and manaPct < 0.25 then burst, lock = burst * manaPct / 0.25, lock * manaPct / 0.25 end
+	return burst * 0.75, lock                      -- magic resistance of an average target
+end
+
+-- One hero's part in a fight. rec: an A record (ally), a view record (enemy), or ctx itself for the bot (rec.me).
+function M.Power(ctx, rec)
+	if ctx.hero and ctx.hero.Power then
+		local ok, p = pcall(ctx.hero.Power, ctx, rec)
+		if ok and type(p) == "table" then return p end
+	end
+	local p = {}
+	if rec.enemy then
+		local hp = rec.hp or (500 + 90 * (rec.level or 1))
+		if not rec.live and rec.hpRegen and rec.at then hp = min(rec.maxHp or hp, hp + rec.hpRegen * (GameTime() - rec.at)) end
+		local armor = rec.armor or 3
+		p.ehp = hp * (0.55 / armorMult(armor) + 0.45 / (1 - min(0.9, rec.magicRes or 0.25)))
+		p.dps = (rec.dmg or (45 + 4 * (rec.level or 1))) / max(0.3, rec.aps or 1.5)
+		local manaPct = (rec.maxMana and rec.maxMana > 0) and (rec.mana or 0) / rec.maxMana or nil
+		p.burst, p.lock = kitOf(rec.name, rec.level or 1, rec.cds, manaPct)
+		if rec.stunned then p.dps, p.burst, p.lock = p.dps * 0.3, p.burst * 0.3, p.lock * 0.3 end
+		return p
+	end
+	local u = rec.unit or ctx.bot
+	local hp = u:GetHealth()
+	p.ehp = hp * (0.55 / armorMult(u:GetArmor()) + 0.45 / (1 - min(0.9, u:GetMagicResist())))
+	p.dps = u:GetAttackDamage() / max(0.3, u:GetSecondsPerAttack())
+	if u == ctx.bot then
+		-- the bot knows its own spells exactly
+		local burst, lock = 0, 0
+		for slot = 0, 5 do
+			local ab = u:GetAbilityInSlot(slot)
+			if ab ~= nil and ab:GetLevel() > 0 and not ab:IsPassive() and not ab:IsHidden() and ab:IsFullyCastable() then
+				local name = ab:GetName()
+				burst = burst + Cast.Damage(ctx, name, nil)
+				local e = Cast.Spec(ctx, name).effect
+				local l = Cast.AtLevel(e.stun, ab:GetLevel()) or Cast.AtLevel(e.hex, ab:GetLevel()) or Cast.AtLevel(e.root, ab:GetLevel())
+				if l then lock = lock + l end
+			end
+		end
+		p.burst, p.lock = burst * 0.75, lock
+	else
+		local manaPct = u:GetMaxMana() > 0 and u:GetMana() / u:GetMaxMana() or 1
+		p.burst, p.lock = kitOf(u:GetUnitName(), u:GetLevel(), nil, manaPct)
+	end
+	if u:IsStunned() or u:IsHexed() then p.dps, p.burst = p.dps * 0.3, p.burst * 0.3 end
+	return p
+end
+
+local function addSide(side, p, w)
+	side.n = side.n + w
+	side.hp = side.hp + p.ehp * w
+	side.dps = side.dps + p.dps * w
+	side.burst = side.burst + p.burst * w
+	side.lock = side.lock + p.lock * w
+end
+
+local HORIZON = 5        -- seconds a fight's spells are spread over
+
+function M.Odds(us, them)
+	local dUs = us.dps + us.burst / HORIZON
+	local dThem = them.dps + them.burst / HORIZON
+	-- a disabled hero deals nothing: each side loses the share of its damage the other can lock down
+	if us.n > 0 then dUs = dUs * (1 - min(0.6, them.lock / (us.n * HORIZON))) end
+	if them.n > 0 then dThem = dThem * (1 - min(0.6, us.lock / (them.n * HORIZON))) end
+	dUs = dUs + us.tower
+	dThem = dThem + them.tower
+	if them.hp <= 0 or dThem <= 0 then return 0.97, 5 end
+	if us.hp <= 0 or dUs <= 0 then return 0.03, -5 end
+	local lo = U.knob("kl_fight_k", 1.5) * log((us.hp * dUs) / (them.hp * dThem))
+	return U.sigmoid(lo), lo
+end
+
+-- The fight around `center` (default: the bot) as this bot reads it. Cached for 0.25 s.
+function M.Read(ctx, center, radius)
+	local bot, P = ctx.bot, ctx.P
+	local t = GameTime()
+	local m = ctx.mem
+	local own = center == nil
+	if own and m.fight ~= nil and t - m.fight.at < U.knob("kl_fight_tick", 0.25) and t >= m.fight.at then return m.fight end
+	center = center or ctx.me.loc
+	radius = radius or 1600
+	local us = { n = 0, hp = 0, dps = 0, burst = 0, lock = 0, tower = 0, heroes = {} }
+	local them = { n = 0, hp = 0, dps = 0, burst = 0, lock = 0, tower = 0, heroes = {} }
+	local F = { at = t, us = us, them = them, center = center, ttk = {} }
+	-- us: the bot, and allies by how soon they are there
+	addSide(us, M.Power(ctx, ctx), 1)
+	for _, a in pairs(ctx.W.allies) do
+		if a.alive and a.unit ~= bot then
+			local d = U.dist(a.loc, center)
+			if d <= radius + 1200 then
+				local w = U.clamp(1 - (d - 900) / 1600, 0, 1)
+				if w > 0.05 then
+					addSide(us, M.Power(ctx, a), w)
+					us.heroes[#us.heroes + 1] = a
+				end
+			end
+		end
+	end
+	-- them: seen, and unseen ones who may be here
+	local near = World.MaybeNear(ctx, center, radius)
+	local seenN = 0
+	for i = 1, #near do
+		local v, pr = near[i][1], near[i][2]
+		local w = pr
+		if v.live and v.loc then
+			w = U.clamp(1 - (U.dist(v.loc, center) - 900) / 1600, 0.3, 1)
+			seenN = seenN + 1
+		else
+			w = pr * U.knob("kl_fog_weight", 0.6)
+		end
+		local p = M.Power(ctx, v)
+		v.power = p
+		addSide(them, p, w)
+		them.heroes[#them.heroes + 1] = v
+	end
+	F.seen = seenN
+	-- towers shoot whoever fights under them
+	local tw = ctx.towers
+	if tw.enemy ~= nil and U.valid(tw.enemy) and U.dist(tw.enemy:GetLocation(), center) < 850 then
+		them.tower = tw.enemy:GetAttackDamage() / max(0.3, tw.enemy:GetSecondsPerAttack()) * 0.8
+	end
+	if tw.ally ~= nil and U.valid(tw.ally) and U.dist(tw.ally:GetLocation(), center) < 850 then
+		us.tower = tw.ally:GetAttackDamage() / max(0.3, tw.ally:GetSecondsPerAttack()) * 0.8
+	end
+	local odds, lo = M.Odds(us, them)
+	F.oddsTrue = odds
+	-- the bot's own reading: a held error and its lean
+	local hold = 6 + 9 * ((ctx.pid * 7 + math.floor(t / 15)) % 10) / 10
+	local read = lo + Rating.Noise(bot, "read", hold) * P.readSd + (P.bias or 0) * U.knob("kl_bias_gain", 3)
+	F.odds = them.n <= 0 and 1 or U.sigmoid(read)
+	if them.n <= 0 then F.oddsTrue = 1 end
+	-- commit / disengage with hysteresis
+	local go, leave = U.knob("kl_commit", 0.55), U.knob("kl_leave", 0.38)
+	if m.fightOn then
+		if F.odds < leave then m.fightOn = false ctx.stats.left = ctx.stats.left + 1 end
+	else
+		if F.odds > go and seenN > 0 then m.fightOn = true end
+	end
+	if seenN == 0 then m.fightOn = false end
+	F.shouldFight = m.fightOn == true
+	F.shouldLeave = seenN > 0 and F.odds < leave
+	-- damage aimed at the bot if it stays: enemies who reach it
+	local threat = 0
+	for i = 1, #them.heroes do
+		local v = them.heroes[i]
+		if v.live and v.loc and v.power then
+			local d = U.dist(v.loc, ctx.me.loc)
+			local reach = (v.range or 150) + 250
+			if d <= reach + 350 then threat = threat + (v.power.dps + v.power.burst / HORIZON) * (d <= reach and 1 or 0.5) end
+		end
+	end
+	F.threatToMe = threat + them.tower
+	F.target, F.targetWhy = M.Target(ctx, F)
+	if own then m.fight = F end
+	return F
+end
+
+-- Who to hit: a kill that is there first, then the most dangerous hero per point of health, preferring what the
+-- bot reaches now and what its team is already on; not someone standing behind his whole team.
+function M.Target(ctx, F)
+	local me = ctx.me
+	local best, bestScore, why
+	local dUs = F.us.dps + F.us.burst / HORIZON
+	local cx, cy, n = 0, 0, 0
+	for _, v in ipairs(F.them.heroes) do if v.live and v.loc then cx, cy, n = cx + v.loc.x, cy + v.loc.y, n + 1 end end
+	local centroid = n > 0 and Vector(cx / n, cy / n, 0) or nil
+	for _, v in ipairs(F.them.heroes) do
+		if v.live and v.loc and v.unit ~= nil and U.seen(v.unit) and not v.unit:IsInvulnerable() then
+			local p = v.power or M.Power(ctx, v)
+			local d = U.dist(me.loc, v.loc)
+			local ttk = p.ehp / max(1, dUs)
+			F.ttk[v.pid] = ttk
+			local score = (p.dps + p.burst / HORIZON) / max(1, p.ehp) * 400
+			local w = "threat"
+			if ttk < U.knob("kl_kill_ttk", 2.5) then score = score + 1.2 w = "kill" end
+			if v.stunned then score = score + 0.2 end
+			score = score - max(0, d - me.range - 150) / 700
+			if centroid ~= nil and n >= 3 and U.dist(me.loc, v.loc) > U.dist(me.loc, centroid) + 400 then score = score - 0.5 end
+			for _, a in ipairs(F.us.heroes) do
+				local it = a.intent
+				if it ~= nil and it.target == v.pid then score = score + 0.25 end
+			end
+			if v.unit:IsAttackImmune() and me.melee then score = score - 1 end
+			if bestScore == nil or score > bestScore then best, bestScore, why = v, score, w end
+		end
+	end
+	return best, why
+end
+
+-- An ally about to die without help: A, "save". Only allies in sight of the bot count.
+function M.Save(ctx)
+	local worst, worstHp
+	for _, a in ipairs(ctx.allies) do
+		if a.alive and a.hpPct < U.knob("kl_save_hp", 0.35) and a.unit:WasRecentlyDamagedByAnyHero(1.5) then
+			if worstHp == nil or a.hpPct < worstHp then worst, worstHp = a, a.hpPct end
+		end
+	end
+	return worst
+end
+
+-- Chance that the bot (with allies in reach) kills this enemy now: burst and the right-clicks its disables buy
+-- against the enemy's health, less when an escape is believed up or its tower is over it.
+function M.KillChance(ctx, v)
+	if v == nil or not v.alive or v.loc == nil then return 0 end
+	local mine = M.Power(ctx, ctx)
+	local dmg = mine.burst + mine.dps * (1.5 + mine.lock)
+	for _, a in ipairs(ctx.allies) do
+		if a.alive and U.dist(a.loc, v.loc) < 900 then
+			local p = M.Power(ctx, a)
+			dmg = dmg + p.burst * 0.8 + p.dps * (1 + p.lock)
+		end
+	end
+	local p = v.power or M.Power(ctx, v)
+	local x = (dmg - p.ehp) / max(1, 0.3 * p.ehp)
+	local c = U.sigmoid(x * 2)
+	if v.items and (v.items.item_blink or v.items.item_force_staff) and mine.lock < 1 then c = c * 0.7 end
+	local tw = ctx.towers.enemy
+	if tw ~= nil and U.valid(tw) and U.dist(tw:GetLocation(), v.loc) < 800 then c = c * 0.6 end
+	local err = Rating.Noise(ctx.bot, "kc" .. v.pid, 8) * ctx.P.readSd * 0.15
+	return U.clamp(c + err, 0, 1)
+end
+
+return M
