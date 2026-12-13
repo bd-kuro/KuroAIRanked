@@ -171,7 +171,7 @@ function H.Think(ctx, sit)
 
 	-- 7. Dark Portrait (scepter) on their best right-clicker
 	if Cast.Ready(ctx, PORTRAIT) and go then
-		local w = L.MostValuable(L.Foes(ctx, Cast.Range(ctx, PORTRAIT)))
+		local w = L.MostValuable(L.Foes(ctx, Cast.Range(ctx, PORTRAIT)), ctx)
 		if w ~= nil and not L.Immune(w) then return L.O(PORTRAIT, "target", "dark portrait", 0.6, { target = w.unit }) end
 	end
 	return nil

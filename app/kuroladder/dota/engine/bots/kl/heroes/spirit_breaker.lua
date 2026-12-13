@@ -31,7 +31,7 @@ function H.ChargeValue(ctx, v)
 	local hpPct = v.maxHp and (v.hp or v.maxHp) / v.maxHp or 1
 	local helpers = #L.Allies(ctx, 2000)
 	local val = (1 - hpPct) * 2 + (friends == 0 and 1.5 or -friends) + helpers * 0.4 - d / 4000
-	if (v.pos or 3) >= 4 then val = val + 0.4 end
+	if (L.PosOf(v, ctx) or 3) >= 4 then val = val + 0.4 end
 	return val
 end
 

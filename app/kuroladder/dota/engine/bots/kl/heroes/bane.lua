@@ -25,7 +25,7 @@ H.spells = { [ENF] = { manual = true }, [SAP] = { manual = true }, [NIGHT] = { m
 	[NEND] = { manual = true } }
 H.items = { blink = { mode = "init" }, item_glimmer_cape = { mode = "save" } }
 
-local function core(v) return (v.pos ~= nil and v.pos <= 3) or (v.dmg or 0) >= 110 end
+local function core(v, ctx) local p = L.PosOf(v, ctx) return (p ~= nil and p <= 3) or (v.dmg or 0) >= 110 end
 local function hitter(v) return (v.dmg or 50) / math.max(0.3, v.aps or 1.6) end
 
 -- could anyone near the target stop a channel now (by what the bot knows)?
@@ -74,7 +74,7 @@ function H.Think(ctx, sit)
 		if Cast.Ready(ctx, GRIP) then
 			local best
 			for _, v in ipairs(L.Foes(ctx, Cast.Range(ctx, GRIP) + 300)) do
-				if not L.Immune(v) and (core(v) or L.Sloppy(ctx, "gripany", 0.6, 8)) and (gripSafe(ctx, v) or L.Sloppy(ctx, "gripunsafe", 0.6, 8)) then
+				if not L.Immune(v) and (core(v, ctx) or L.Sloppy(ctx, "gripany", 0.6, 8)) and (gripSafe(ctx, v) or L.Sloppy(ctx, "gripunsafe", 0.6, 8)) then
 					if best == nil or hitter(v) > hitter(best) then best = v end
 				end
 			end
@@ -82,7 +82,7 @@ function H.Think(ctx, sit)
 			local bl = L.Blink(ctx)
 			if bl ~= nil and L.Knows(ctx, "blinkgrip", 0.45) then
 				for _, v in ipairs(L.Foes(ctx, 1150 + Cast.Range(ctx, GRIP))) do
-					if core(v) and not L.Immune(v) and L.Dist(ctx, v) > Cast.Range(ctx, GRIP) + 100 and gripSafe(ctx, v) then
+					if core(v, ctx) and not L.Immune(v) and L.Dist(ctx, v) > Cast.Range(ctx, GRIP) + 100 and gripSafe(ctx, v) then
 						return L.O(bl, "point", "blink for grip", 0.85, { loc = U.toward(v.loc, me.loc, 300), clamp = true })
 					end
 				end

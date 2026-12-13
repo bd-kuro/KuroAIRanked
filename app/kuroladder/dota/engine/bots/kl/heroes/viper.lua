@@ -48,7 +48,7 @@ function H.Think(ctx, sit)
 			return L.O(STRIKE, "target", "strike chaser", 0.88, { target = foes[1].unit, walk = false })
 		end
 		if go and v ~= nil and not L.Immune(v) and L.Dist(ctx, v) < range + 200 then
-			local worth = F.targetWhy == "kill" or (v.pos or 3) <= 3 or L.HpPct(v) < 0.6 or F.them.n >= 2
+			local worth = F.targetWhy == "kill" or (L.PosOf(v, ctx) or 3) <= 3 or L.HpPct(v) < 0.6 or F.them.n >= 2
 			if worth or L.Sloppy(ctx, "vipstrikeany", 0.6, 8) then return L.O(STRIKE, "target", "viper strike", 0.8, { target = v.unit }) end
 		end
 	end

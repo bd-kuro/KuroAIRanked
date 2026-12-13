@@ -389,9 +389,9 @@ local function fight(ctx)
 		local hp = L.Hp(v)
 		local need = ceil(max(0, hp - L.Dps(ctx, v) * 1.0) / max(1, dmg))
 		local keep = L.Knows(ctx, "keepcharge", 0.45) and 1 or 0
-		local sent = (hm.burst ~= nil and hm.burst.target == v and GameTime() - (hm.burst.at or 0) < 3) and hm.burst.sent or 0
+		local sent = (hm.burst ~= nil and hm.burst.pid == v.pid and GameTime() - (hm.burst.at or 0) < 3) and hm.burst.sent or 0
 		if need >= 1 and need + 0 <= charges + sent - keep and me.mana >= manaOf(ctx, ACT) and L.Kills(ctx, "rb" .. v.pid, need * dmg + L.Dps(ctx, v), v, 0.6) then
-			hm.burst = { target = v, sent = sent + 1, need = need, at = GameTime() }
+			hm.burst = { pid = v.pid, sent = sent + 1, need = need, at = GameTime() }
 			local jump = nil
 			if sent + 1 >= need then jump = { kind = "burst", target = v, loc = v.loc } hm.burst = nil end
 			return sendRemnant(ctx, v.loc, string.format("remnant burst %d/%d", sent + 1, need), 0.85, jump)

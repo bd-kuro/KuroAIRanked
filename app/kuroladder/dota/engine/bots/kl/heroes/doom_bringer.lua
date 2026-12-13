@@ -52,7 +52,8 @@ end
 -- how much a hero decides the fight, as the bot reads it: damage, level, its kit's big spell not seen used
 local function doomValue(ctx, v)
 	local val = (v.dmg or 50) / math.max(0.3, v.aps or 1.6) + (v.level or 1) * 4
-	if v.pos ~= nil and v.pos <= 2 then val = val * 1.3 end
+	local p = L.PosOf(v, ctx)
+	if p ~= nil and p <= 2 then val = val * 1.3 end
 	if L.DisableUp(v) then val = val * 1.25 end
 	if L.HpPct(v) < 0.25 then val = val * 0.3 end            -- almost dead: a right-click does it
 	return val

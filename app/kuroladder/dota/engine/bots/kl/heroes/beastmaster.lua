@@ -32,9 +32,10 @@ local function up(ctx, key, dur)
 end
 
 -- the hero who decides the fight, as the bot reads it
-local function roarValue(v)
+local function roarValue(v, ctx)
 	local val = (v.dmg or 50) / math.max(0.3, v.aps or 1.6) + (v.level or 1) * 4
-	if v.pos ~= nil and v.pos <= 2 then val = val * 1.3 end
+	local p = L.PosOf(v, ctx)
+	if p ~= nil and p <= 2 then val = val * 1.3 end
 	if L.Channeling(v) then val = val * 3 end
 	if L.HpPct(v) < 0.2 then val = val * 0.4 end
 	return val
@@ -59,7 +60,7 @@ function H.Think(ctx, sit)
 			local pick, bv
 			local smart = L.Knows(ctx, "roarpick", 0.4)
 			for _, w in ipairs(L.Foes(ctx, range + 1100)) do
-				local val = smart and roarValue(w) or (1e4 - L.Dist(ctx, w))
+				local val = smart and roarValue(w, ctx) or (1e4 - L.Dist(ctx, w))
 				if bv == nil or val > bv then pick, bv = w, val end
 			end
 			if pick ~= nil then

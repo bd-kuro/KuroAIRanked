@@ -24,7 +24,7 @@ local U = require(GetScriptDirectory() .. "/kl/util")
 local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
 local Fight = require(GetScriptDirectory() .. "/kl/fight")
 local L = require(GetScriptDirectory() .. "/kl/heroes/hlib")
-local D = require(GetScriptDirectory() .. "/kl/heroes/hlib_heroes_d")
+local D = require(GetScriptDirectory() .. "/kl/heroes/lib/hlib_heroes_d")
 local H = {}
 H.name = "npc_dota_hero_earth_spirit"
 

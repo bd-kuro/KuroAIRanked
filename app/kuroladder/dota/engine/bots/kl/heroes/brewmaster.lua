@@ -16,7 +16,7 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
 local L = require(GetScriptDirectory() .. "/kl/heroes/hlib")
-local D = require(GetScriptDirectory() .. "/kl/heroes/hlib_heroes_d")
+local D = require(GetScriptDirectory() .. "/kl/heroes/lib/hlib_heroes_d")
 local H = {}
 H.name = "npc_dota_hero_brewmaster"
 
@@ -30,7 +30,7 @@ local function clapR(ctx)
 	local r = Cast.Val(ctx, CLAP, "radius")
 	return r > 0 and r or 400
 end
-local function core(v) return (v.pos ~= nil and v.pos <= 2) or (v.dmg or 0) >= 110 end
+local function core(v, ctx) local p = L.PosOf(v, ctx) return (p ~= nil and p <= 2) or (v.dmg or 0) >= 110 end
 
 function H.Think(ctx, sit)
 	local me, F = ctx.me, ctx.fight
@@ -110,7 +110,7 @@ function H.Minion(ctx, unit)
 			if cy ~= nil then
 				local best
 				for _, v in ipairs(foes) do
-					if not L.Immune(v) and U.dist(here, v.loc) <= 650 and (core(v) or L.Channeling(v)) and (best == nil or (v.dmg or 0) > (best.dmg or 0)) then best = v end
+					if not L.Immune(v) and U.dist(here, v.loc) <= 650 and (core(v, ctx) or L.Channeling(v)) and (best == nil or (v.dmg or 0) > (best.dmg or 0)) then best = v end
 				end
 				if best ~= nil and #foes >= 2 then return D.MO("cast", "cyclone core", { ability = CYCLONE, on = "target", target = best.unit }) end
 			end

@@ -146,7 +146,7 @@ function L.Hp(v)
 end
 function L.HpPct(v)
 	local hp = L.Hp(v)
-	local mx = v.maxHp or (v.unit and v.unit:GetMaxHealth()) or 1
+	local mx = v.maxHp or (v.unit ~= nil and U.seen(v.unit) and v.unit:GetMaxHealth()) or 1
 	return hp / max(1, mx)
 end
 -- the hero with the lowest hp-to-kill among a list (E records)
@@ -159,11 +159,12 @@ function L.Weakest(list)
 	return best
 end
 -- the core / the support among visible foes: cores have more damage (as seen); position guess when there is one
-function L.MostValuable(list)
+function L.MostValuable(list, ctx)
 	local best, bv
 	for _, v in ipairs(list) do
 		local val = (v.dmg or 50) / max(0.3, v.aps or 1.6) + (v.level or 1) * 4
-		if v.pos ~= nil and v.pos <= 2 then val = val * 1.3 end
+		local p = L.PosOf(v, ctx)
+		if p ~= nil and p <= 2 then val = val * 1.3 end
 		if bv == nil or val > bv then best, bv = v, val end
 	end
 	return best
@@ -475,6 +476,37 @@ end
 do
 	local ok, d = pcall(require, GetScriptDirectory() .. "/kl/data/heroes")
 	L.HeroData = (ok and type(d) == "table") and d or {}
+end
+
+-- ------------------------------------------------------------------------------------------- positions
+-- The position (1..5) a hero plays. A team-mate's record carries it (W.allies[pid].pos from U.position, INTERFACES
+-- rev 6); a bare handle of our side goes through U.position. An enemy record has none in the real game (the view
+-- does not know their lobby roles), so it is read the way a player reads it: the hero (its usual roles in the data:
+-- carry against support) and its level against the other enemies this bot has seen (cores out-level supports).
+-- GUESS: the weights. Returns nil only for nil.
+function L.PosOf(v, ctx)
+	if v == nil then return nil end
+	if not U.isRec(v) then
+		if type(v) == "userdata" or type(v) == "table" then return U.position(v) end
+		return nil
+	end
+	if v.pos ~= nil then return v.pos end
+	if rawget(v, "ally") == true then return v.unit ~= nil and U.position(v.unit) or nil end
+	local hd = L.HeroData[v.name or ""]
+	local r = hd and hd.roles or {}
+	local score = (r.carry or 0) - (r.support or 0)
+	if ctx ~= nil and ctx.view ~= nil and v.level ~= nil then
+		local sum, n = 0, 0
+		for _, w in pairs(ctx.view) do
+			if w.alive ~= false and w.level ~= nil then sum, n = sum + w.level, n + 1 end
+		end
+		if n >= 2 then score = score + 0.6 * (v.level - sum / n) end
+	end
+	if score >= 1.5 then return 1 end
+	if score >= 0.5 then return 2 end
+	if score > -0.5 then return 3 end
+	if score > -1.5 then return 4 end
+	return 5
 end
 
 -- ------------------------------------------------------------------------------------------- kept across frames

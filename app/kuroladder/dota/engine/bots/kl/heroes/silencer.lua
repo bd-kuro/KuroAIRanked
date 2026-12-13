@@ -32,11 +32,11 @@ local function silenced(v)
 	return ok and s == true
 end
 -- how much this hero's spells matter: casters (more mana, a stun kit seen) over right-clickers
-local function casterValue(v)
+local function casterValue(v, ctx)
 	local val = (v.maxMana or 400) / 100
 	if v.stunsUp then val = val + 3 end
 	if v.blinkUp then val = val + 2 end
-	if v.pos ~= nil and v.pos >= 4 then val = val + 1 end
+	if (L.PosOf(v, ctx) or 3) >= 4 then val = val + 1 end
 	return val
 end
 
@@ -77,7 +77,7 @@ function H.Think(ctx, sit)
 			local best, bv
 			for _, v in ipairs(L.Foes(ctx, range)) do
 				if not L.Immune(v) and (not silenced(v) or L.Sloppy(ctx, "wordsil", 0.6, 6)) then
-					local val = casterValue(v)
+					local val = casterValue(v, ctx)
 					if L.Sloppy(ctx, "wordnear", 0.5, 6) then val = -L.Dist(ctx, v) end
 					if bv == nil or val > bv then best, bv = v, val end
 				end

@@ -106,8 +106,9 @@ local function seqStep(ctx)
 	local t = GameTime()
 	if t > hm.seqTill then hm.seq = nil return nil end
 	if t < (hm.seqNext or 0) then return nil end
-	local v = hm.seqTarget
+	local v = L.Fresh(ctx, hm.seqTarget)          -- re-read by pid (rule 9): live, alive, in sight, with a place
 	if v == nil or not v.alive or not v.live or v.unit == nil or v.loc == nil then hm.seq = nil return nil end
+	hm.seqTarget = v
 	while q[1] ~= nil do
 		local name = q[1]
 		table.remove(q, 1)

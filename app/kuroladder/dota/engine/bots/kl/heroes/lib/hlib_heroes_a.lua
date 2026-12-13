@@ -1,5 +1,7 @@
 -- KuroLadder engine: extra helpers for the heroes_a modules (Disruptor ... Kunkka). Kept apart from heroes/hlib.lua so
 -- the four hero branches do not edit the same shared file. Like hlib, nothing here decides for a hero.
+-- Per-batch helpers live in heroes/lib/ (this file, hlib_heroes_d.lua); heroes_b and heroes_c keep theirs inside
+-- each hero file. Files in lib/ are not hero modules and name no hero.
 local U = require(GetScriptDirectory() .. "/kl/util")
 local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
 local L = require(GetScriptDirectory() .. "/kl/heroes/hlib")
@@ -14,7 +16,7 @@ end
 -- the fight target as a live record with a handle, or nil (INTERFACES rev 3 point 9: re-checked every frame)
 function A.Target(ctx)
 	local v = ctx.fight and ctx.fight.target
-	if v == nil or not v.live or v.unit == nil or v.loc == nil then return nil end
+	if v == nil or not v.live or v.alive == false or v.unit == nil or v.loc == nil or not U.seen(v.unit) then return nil end
 	return v
 end
 -- held: stunned, hexed or rooted (a ground spell with a delay lands on it)
@@ -101,9 +103,9 @@ function A.Night()
 	if not ok or type(tod) ~= "number" then return false end
 	return tod < 0.25 or tod >= 0.75
 end
--- seconds the bot has been in the current fight intent (0 when not fighting)
+-- does a unit in sight carry a modifier (false for anything not U.seen: rev 4, nothing is asked of a stale handle)
 function A.Modifier(u, name)
-	if u == nil then return false end
+	if u == nil or not U.seen(u) then return false end
 	local ok, v = pcall(u.HasModifier, u, name)
 	return ok and v == true
 end
@@ -117,7 +119,8 @@ end
 function A.HurtAllies(ctx, r, ago)
 	local out = {}
 	for _, a in ipairs(L.Allies(ctx, r)) do
-		local ok, s = pcall(a.unit.TimeSinceDamagedByAnyHero, a.unit)
+		local ok, s = false, nil
+		if U.seen(a.unit) then ok, s = pcall(a.unit.TimeSinceDamagedByAnyHero, a.unit) end
 		if ok and type(s) == "number" and s < (ago or 1.5) then out[#out + 1] = a end
 	end
 	table.sort(out, function(x, y) return (x.hpPct or 1) < (y.hpPct or 1) end)

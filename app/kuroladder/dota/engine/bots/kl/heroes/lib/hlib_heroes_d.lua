@@ -13,13 +13,12 @@
 --   budget shared with the hero, attention lapses) and issue the order with the unit's own Action_*.
 --   Hero files never issue Action_* themselves: they only return these orders.
 --
--- The load test asks every file in heroes/ for the hero it names: this file names a hero that does not exist, so
--- nothing ever loads it as a hero module (PM: the test may skip hlib_* instead).
+-- Lives in heroes/lib/ with the other per-batch helpers (hlib_heroes_a.lua): files there are not hero modules, so it
+-- names no hero (test_kl_heroes_load.py skips hlib* and lib/).
 local U = require(GetScriptDirectory() .. "/kl/util")
 local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
 local L = require(GetScriptDirectory() .. "/kl/heroes/hlib")
 local D = {}
-D.name = "npc_dota_hero_hlib_heroes_d"
 local sqrt = math.sqrt
 
 -- ------------------------------------------------------------------------------------------- minion orders
@@ -91,6 +90,8 @@ local function uloc(u)
 end
 D.Loc = uloc
 local function hpPct(u)
+	if U.isRec(u) then return L.HpPct(u) end
+	if not U.seen(u) then return 1 end
 	local ok1, h = pcall(u.GetHealth, u)
 	local ok2, mx = pcall(u.GetMaxHealth, u)
 	if ok1 and ok2 and type(h) == "number" and type(mx) == "number" and mx > 0 then return h / mx end

@@ -44,7 +44,11 @@ local function combo(ctx)
 	local xAt = x.xAt
 	if xAt == nil then
 		if t - x.created > 1.5 then m.x = nil return nil end
-		if Cast.Ready(ctx, XMARK) then return x.order end                     -- still being issued
+		if Cast.Ready(ctx, XMARK) then                                         -- still being issued
+			local tg = x.order and x.order.target
+			if tg ~= nil and L.Fresh(ctx, tg) == nil then m.x = nil return nil end -- its target died / left sight (rule 9)
+			return x.order
+		end
 		return nil
 	end
 	if t - xAt > 3.6 then m.x = nil return nil end
