@@ -504,6 +504,8 @@ class Handler(BaseHTTPRequestHandler):
             what = b.get("what")
             if what == "join":
                 return T.join(b.get("id") or 0)
+            if what == "found":
+                return T.found(b.get("name"))
             if what == "decline":
                 return T.decline(b.get("id") or 0)
             if what == "leave":
