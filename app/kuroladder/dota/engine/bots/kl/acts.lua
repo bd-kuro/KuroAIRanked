@@ -208,6 +208,8 @@ function M.lane(ctx, intent)
 				if plan.posture == "safe" and not plan.careful then st.laneSafeT = (st.laneSafeT or 0) + dt end
 			else
 				st.laneEmptyT = (st.laneEmptyT or 0) + dt
+				-- ... of which: still on the way to the lane (more than 1500 from its front)
+				if front ~= nil and U.dist(me.loc, front) > 1500 then st.laneTravelT = (st.laneTravelT or 0) + dt end
 			end
 		end
 	end

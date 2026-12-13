@@ -38,6 +38,14 @@ function M.Think(ctx)
 			if ab ~= nil and ab:GetLevel() < want[name] and canLevel(ab) then pick = name break end
 		end
 	end
+	if pick == nil and (b == nil or type(b.skills) ~= "table") then
+		-- no ladder build: the hero layer's order (heroes/generic.lua NextSkill), when that branch is merged
+		local okH, H = pcall(require, GetScriptDirectory() .. "/kl/heroes/init")
+		if okH and type(H) == "table" and type(H.NextSkill) == "function" then
+			local okN, name = pcall(H.NextSkill, ctx)
+			if okN and type(name) == "string" then pick = name end
+		end
+	end
 	if pick == nil then
 		-- talents: the build's choice when it names one that can be taken now, else the first that can
 		local named = {}
