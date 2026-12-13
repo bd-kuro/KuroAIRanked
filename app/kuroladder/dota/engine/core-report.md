@@ -464,7 +464,7 @@ L4 confirmed the full takeover works in the real game (bots left the fountain, s
 |---|---|---|---|
 | 1 | Crystal Maiden (pos 5) took 21 last hits in Sven's lane | A team-mate's position was read from a field on its handle that is empty in the real game, so the support never knew it had a core ("alone"); my own yield rule had the same hole and two exceptions. | Positions now come from kuro/skill's `Position` (then the field, then the seat). With a core of its team alive within 2500 a support takes **no** last hits; with none it takes a 30% share (`kl_sup_alone_share`). |
 | 2 | Heal trips (Sven 13%) | Regeneration almost never fired under harass: the salve wanted 3 quiet seconds, the tango no enemy within 600, the wand 35% health. Trips ended only at 85% health and 50% mana. | Tango whenever under 75% with a tree at hand; salve once unhit for 1.5 s and out of their reach (under 45% the bot steps back for it); wand at 45%; trips end at 70% health. |
-| 3 | Viper: 10 late hits, 16% retreat | He lost races to a faster hero by a few hundredths; and the "dying" rule sent him to his tower 3 s at a time. | A creep an enemy hero can reach is swung at 0.05 s sooner (`kl_contest_lead`); a hero already in a rhythm on the creep is counted for its next swing again. Out of the lane only under 25% health with them on him; otherwise the careful spot. A ranged hero keeps harassing from the careful spot. |
+| 3 | Viper: 10 late hits, 16% retreat | He lost races to a faster hero by a few hundredths; and the "dying" rule sent him to his tower 3 s at a time. | A creep an enemy hero can reach is swung at 0.05 s sooner (`kl_contest_lead`); a hero already in a rhythm on the creep is counted for its next swing again. Out of the lane only under 40% health with them on him and able to kill him; otherwise the careful spot. A ranged hero keeps harassing from the careful spot. |
 | 4 | Sven's learned swing delay ran to +251 ms | Swings that began with a short walk or a turn were being learned from. | Only swings from a standstill well inside reach, facing, attack ready; clamped to +-0.12 s. |
 | 5 | TP scroll and salve bought twice | "Has it" did not see the stash or the courier. | No second one for 2 minutes (TP) / 2.5 minutes (salve). The takeover agent owns a proper fix. |
 
@@ -480,12 +480,14 @@ New in the `KLS` line: `ln=<mean distance to their creeps while laning>/<% caref
   Sniper-against-Viper lane is not modelled. The contest lead is a judgment from L4's numbers, not a measured fix.
 - **Retreat share (3):** reproduced (switch counts and `t=`).
 
-2v2 arena at 6000, four seeds, five minutes, after these changes: cores 9.8 and 7.2 last hits (band 18 to 25 and
-16 to 23), supports 0.2 and 0.5, retreat 1 to 2%, heal 5 to 13%. Still about half the band for the cores.
+2v2 arena at 6000, four seeds, five minutes, after these changes: cores 7.0 and 7.8 last hits (band 18 to 25 and
+16 to 23), supports 0.8 and 0.2. **The arena cores die 1.2 to 1.5 times in five minutes**, against the enemy pair's
+two stuns; staying in the lane longer made that worse, so "leave when nearly dead" is set at 40% health with them
+on the bot (at 25% they died 1.5 to 2 times). The arena is more lethal than L4 was (Sven died once in ten minutes),
+so watch core deaths in L5: knobs `kl_lane_dying_hp` (0.4) and `kl_lane_dying` (0.8). Still under half the band.
 
 ## Tests
-`test_kl_engine.py`: 101 passed at the head (before the last arena-only change to the 2v2 scene; the gate, yield
-and takeover tests re-run after it). Full suite not re-run at the head.
+`test_kl_engine.py`: 101 passed at the head. Full suite not re-run at the head.
 
 ## For L5 (you add `kl_trace_intent` 1)
 1. Crystal Maiden's and Lion's `lh` at 10:00 (should be near 0 to 5) and Sven's `near` and `seen` (should rise now

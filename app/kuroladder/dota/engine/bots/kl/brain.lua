@@ -181,8 +181,9 @@ local function coreIntents(ctx, out)
 		if inLane then
 			-- (L4: Viper ran from Sniper 3 s at a time for 16% of the lane.) Out of the lane only when it is nearly
 			-- dead and they are on it; everything short of that is the careful spot and its regeneration.
-			dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 1.0) and onMe and not F.shouldFight
-				and me.hpPct < U.knob("kl_lane_dying_hp", 0.25)
+			-- (Arena, four seeds: at 25% health the cores died 1.5 to 2 times in five minutes; at 40% 1.2 to 1.5.)
+			dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 0.8) and onMe and not F.shouldFight
+				and me.hpPct < U.knob("kl_lane_dying_hp", 0.4)
 			if (onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45)) or (F.odds < 0.3 and me.hpPct < 0.6) then
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
