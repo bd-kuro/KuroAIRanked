@@ -6,6 +6,10 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 7 (after L5).** `KLS` `ln=` has six numbers: `dist/careful%/overrun%/safe%/empty%/travel%`.
+  The takeover's skill-up and shop fall back to `Heroes.NextSkill(ctx)` and `Heroes.Build(ctx)` (`{ start, build }`)
+  when `kuro/builds.lua` has no pick for the hero and position. No shape changes.
+
 - **13 Dec, rev 6 (after L4 and review 2).**
   1. **Positions of team-mates:** use `U.position(unit)` or `ctx.W.allies[pid].pos` (always set now). Never read
      `unit.assignedRole` off another bot's handle: it is empty in the real game.

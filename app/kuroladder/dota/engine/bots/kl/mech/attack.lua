@@ -371,6 +371,11 @@ function M.LastHit(ctx, plan)
 					else
 						if not Rating.Roll(bot, "dn" .. id, P.denyRate * denyShare, 8) then skip = true end
 					end
+					-- a try already ordered on this creep stands through small swings of the prediction (L5: Axe took
+					-- 14 of 36 tries back): it is dropped only if the creep will be dead first or clearly survives
+					if c == s.target and not s.fired and not w.go and not w.lost and w.hp <= dmg * U.knob("kl_try_keep", 1.25) then
+						w.go = true
+					end
 					if (w.go or w.prime) and not seenSet[c] then
 						seenSet[c] = true
 						if enemy then stats.lhSeen = stats.lhSeen + 1 else stats.denySeen = stats.denySeen + 1 end

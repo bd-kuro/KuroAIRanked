@@ -193,12 +193,21 @@ local function coreIntents(ctx, out)
 			m.laneCareful = GameTime() + U.knob("kl_lane_focus_s", 6)
 			focused = false
 		end
+		if dying and inLane then
+			-- (heroes_fix: lane, 3 s retreat, lane, every few seconds.) After running for its life the bot stays
+			-- careful for a while instead of walking straight back in.
+			m.ranAt = GameTime()
+			m.laneCareful = GameTime() + U.knob("kl_lane_after_run_s", 8)
+		end
 		if dying or (not inLane and F.shouldLeave) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = U.knob("kl_retreat_hold", 3),
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
 		end
 	end
-	local healFrom = U.knob("kl_heal_hp", 0.28) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
+	-- (L5: Sniper walked home five times, 33% of the lane, harassed down by Viper with nobody able to kill him.)
+	-- Home at 22% health; or at 35% when it has just had to run for its life and has nothing to heal with.
+	local healFrom = U.knob("kl_heal_hp", 0.22) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
+	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.35)) end
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
 		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false end

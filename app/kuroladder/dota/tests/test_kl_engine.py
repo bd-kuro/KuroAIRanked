@@ -1222,3 +1222,37 @@ def test_team_mate_positions_do_not_depend_on_the_handle_field(kind):
         KS.Position = real
         return c._alive, hero.klMem.ctx.W.allies[1].pos""")
     assert alive is True and pos == 1
+
+
+def test_harass_alone_does_not_send_a_laner_home(kind):
+    """L5: Sniper walked home five times under Viper's poison with nobody able to kill him. Damage over time from a
+    hero who cannot kill the bot: it stays in lane (careful) down to about a fifth of its health; with a salve in
+    the bag it stays lower still."""
+    def left_at(items):
+        a = lane(kind, mmr=6000, perfect=False, loc=[-400, -400], time=120)
+        a.run(kh.WAVES)
+        return a.run("""
+            local withSalve = ...
+            hero._maxHp, hero._hp = 700, 700
+            if withSalve then
+                local donor = S.hero({ name = "npc_dota_hero_dummy", team = TEAM_RADIANT, pid = 3, loc = {9000, 9000}, script = function() end,
+                    items = { [0] = { name = "item_flask", behavior = "target", range = 250, castPoint = 0, cd = 0, targetTeam = 1, effect = function() end } } })
+                local it = donor._items[0]
+                it._owner = hero
+                hero._items[0] = it
+            end
+            local foe = S.hero({ name = "npc_dota_hero_dummy", team = TEAM_DIRE, pid = 5, loc = {700, 700}, dmg = 1, script = function() end })
+            lane_towers()
+            local nextWave, nextTick = S.W.time, S.W.time
+            local leftAt = nil
+            while S.W.time < 220 and leftAt == nil do
+                if S.W.time >= nextWave then spawn_wave() nextWave = nextWave + 30 end
+                if S.W.time >= nextTick then nextTick = nextTick + 1 S.damage(hero, 9, DAMAGE_TYPE_PURE, foe) end
+                S.frame(1 / 30, brain_think)
+                local k = hero.klMem.intent and hero.klMem.intent.kind
+                if k == "heal" then leftAt = hero._hp / hero._maxHp end
+            end
+            return leftAt or -1""", items)
+    bare, salve = left_at(False), left_at(True)
+    assert 0.12 < bare < 0.3, bare
+    assert salve < bare and salve < 0.2, (bare, salve)
