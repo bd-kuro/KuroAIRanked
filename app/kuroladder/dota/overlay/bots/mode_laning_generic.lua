@@ -187,7 +187,33 @@ local function KuroMeleeLead()
 	return Kuro.Knob("melee_lead", 0.45) - late
 end
 
+-- KuroLadder: a last hit once swung at is seen through. Think runs every frame and used to pick again: a creep
+-- whose kill prediction changed mid-swing (a creep attack landing in the prediction window), or another creep that
+-- had become the better pick, sent a ClearActions (the "wait for it" step) or a move to the creep line, and an
+-- order given during the attack point cancels the swing in Dota. That lost the hit and the next one (SM3, 6200
+-- Ember mid: 32 last hits of 48 chances it saw by 10:00, Sven 19 of 30, Tiny 16 of 39, while the ranged Medusa and
+-- the cleaving Kunkka took every one). The swing is kept for its attack point and a little over.
+local function KuroCommitted()
+	if not kuroSkill or Kuro.Knob("lh_commit", 1) ~= 1 then return nil end
+	local c = bot.kuroLHCommit
+	if c == nil then return nil end
+	if not J.IsValid(c.u) or DotaTime() - c.at > bot:GetAttackPoint() + Kuro.Knob("lh_commit_pad", 0.25) or DotaTime() < c.at then
+		bot.kuroLHCommit = nil
+		return nil
+	end
+	return c.u
+end
+-- Melee reach: Dota measures attack range between the two units' edges, so a melee hero hits a creep from about
+-- 40 further than its range from centre to centre. The laning code used centre distance and walked in for every
+-- creep already in reach.
+local function KuroReach()
+	if kuroSkill and botAttackRange <= 310 then return Kuro.Knob("melee_reach_pad", 40) end
+	return 0
+end
+
 function GetBestLastHitCreep(hCreepList)
+	local held = KuroCommitted()
+	if held ~= nil then return held, false end
 	local dmgDelta = attackDamage * 0.7
 	local line = KuroMeleeLine()
 	-- KuroLadder: a melee hero has to walk to the creep, so it starts earlier (it was arriving after the creep died)
@@ -275,8 +301,8 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 		if J.IsValid(hitCreep) then
 			if J.GetPosition(bot) <= 2 or not J.IsThereNonSelfCoreNearby(700)
 			then
-				if GetUnitToUnitDistance(bot, hitCreep) > botAttackRange
-				or (moveToCreep and GetUnitToUnitDistance(bot, hitCreep) > botAttackRange * 0.8) then
+				if GetUnitToUnitDistance(bot, hitCreep) > botAttackRange + KuroReach()
+				or (moveToCreep and GetUnitToUnitDistance(bot, hitCreep) > (botAttackRange + KuroReach()) * 0.8) then
 					bot:Action_MoveToUnit(hitCreep)
 					return
 				elseif moveToCreep and kuroSkill and kuroSkill >= Kuro.PatienceFrom() then
@@ -284,6 +310,9 @@ if kuroSkill or local_mode_laning_generic or (J.GetPosition(bot) == 1 and J.IsPo
 					bot:Action_ClearActions(true)
 					return
 				else
+					if kuroSkill and (bot.kuroLHCommit == nil or bot.kuroLHCommit.u ~= hitCreep) then
+						bot.kuroLHCommit = { u = hitCreep, at = DotaTime() }
+					end
 					bot:SetTarget(hitCreep)
 					bot:Action_AttackUnit(hitCreep, true)
 					return

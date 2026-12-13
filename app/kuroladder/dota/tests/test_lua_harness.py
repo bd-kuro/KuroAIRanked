@@ -3712,9 +3712,13 @@ def test_smurf_farms_the_map_and_answers_only_what_matters(rt):
     pick-offs and outer-tower defences to his team, but still answers a siege, Roshan, the base and calls near him."""
     def farm_on(minute, mid=6200, rest=935, pid=1):
         g = smurf_game(rt, mid=mid, rest=rest, minute=minute)
+        g.event("place", pid=pid, x=-1600, y=-3900, seconds=999)      # beside a camp of his
+        quiet(g, 0)
+        g.bot(pid).kuroCampDone = g.time - 100
         d, kind, _ = farm_pick(g, pid)
         return d is not None and d >= 0.7
-    assert farm_on(9) and not farm_on(9, mid=6000, rest=6000)
+    # (3.1: from 10.5, not 8.5: SM3's Ember left his wave at 8.5 and walked to camps)
+    assert farm_on(10.7) and not farm_on(10.7, mid=6000, rest=6000) and not farm_on(9)
     assert farm_on(45) and not farm_on(45, mid=6000, rest=6000)
     assert not farm_on(45, pid=0)                                  # (the 935 carry: as before)
     # plans: over 200 far push plans the smurf joins few, an even 6000 mid nearly all; a siege he joins like anyone
@@ -3917,3 +3921,118 @@ def test_dragon_knight_farms_in_dragon_form(rt):
         return a is not None and hasattr(a, "GetName") and a.GetName(a) == "dragon_knight_elder_dragon_form"
     assert edf(6000) and not edf(1000) and not edf(6000, foe=True)
     clean(rt, "dk dragon form")
+
+
+def test_a_last_hit_swing_is_seen_through(jit):
+    """SM3 (script 3.0): the 6200 Ember mid took 32 of the 48 last hits it saw by 10:00 (Sven 19 of 30, Tiny 16 of 39;
+    the ranged Medusa and the cleaving Kunkka took all theirs). The laning Think picked again every frame, and a
+    ClearActions or a move given during the attack point cancels the swing. Now a swing started on a creep is kept
+    for its attack point (+ lh_commit_pad) even when the prediction or the best pick changes; then the bot moves on."""
+    def scene(knobs=None):
+        out = []
+
+        def probe(lan, creeps, at, bot, sync):
+            foes = [c for c in creeps if c._team == D]
+            a, b = foes[0], foes[1]
+            for c in foes[2:]:
+                c._alive, c._gone = False, True
+            a._loc = at(-300, 60)
+            b._loc = at(-300, 200)
+            bot._loc = at(-300, -40)
+            a._hp, b._hp = 20, 600
+            sync()
+            lan.GetDesire()
+            lan.Think()
+            out.append(jit.same(bot._lastActionArg, a) and bot._lastAction == "Action_AttackUnit")
+            # mid-swing: A no longer looks killable, B does
+            a._hp, b._hp = 600, 20
+            sync()
+            lan.GetDesire()
+            lan.Think()
+            out.append(jit.same(bot._lastActionArg, a))
+            return out
+        lane_sim(jit, "npc_dota_hero_juggernaut", 6000, knobs=knobs, probe=probe)
+        return out
+    assert scene() == [True, True]
+    assert scene({"lh_commit": 0}) == [True, False]
+    clean(jit, "lh commit", ours_only=True)
+
+
+def test_melee_reach_counts_the_hull(jit):
+    """Dota's attack range runs edge to edge: a melee hero 180 from a creep's centre already reaches it. It swings
+    from there instead of walking in first (melee_reach_pad 0 puts the old rule back)."""
+    def scene(knobs=None):
+        res = []
+
+        def probe(lan, creeps, at, bot, sync):
+            foes = [c for c in creeps if c._team == D]
+            for c in foes[1:]:
+                c._alive, c._gone = False, True
+            a = foes[0]
+            a._loc = at(-300, 60)
+            bot._loc = at(-300, 60 - 180)
+            a._hp = 20
+            sync()
+            lan.GetDesire()
+            lan.Think()
+            res.append(bot._lastAction)
+            return res
+        lane_sim(jit, "npc_dota_hero_juggernaut", 6000, knobs=knobs, probe=probe)
+        return res[0]
+    assert scene() == "Action_AttackUnit"
+    assert scene({"melee_reach_pad": 0}) == "Action_MoveToUnit"
+    clean(jit, "melee reach", ours_only=True)
+
+
+def test_smurf_stays_by_his_lane_early_and_joins_his_teams_fights(rt):
+    """SM3 (3.0): Ember's team lost 4-on-5 fights all game while he farmed 163 neutrals. Before 12:00 the smurf takes
+    only the camp beside his lane (1800); from 16:00 his team fighting near him (two of them on enemy heroes within
+    3000, or one beside him) ends his farming for the fight, and his fight desire is raised."""
+    def early(knobs=None):
+        g = smurf_game(rt, minute=11, knobs=knobs)
+        no_lane_creeps(g)
+        g.event("place", pid=1, x=-2000, y=-1000, seconds=999)       # 2380+ from every camp
+        for pid in (0, 2, 3, 4):
+            g.event("place", pid=pid, x=-7000, y=-6600, seconds=999)
+        quiet(g, 0)
+        no_lane_creeps(g)
+        g.bot(1).kuroCampDone = g.time - 100
+        return farm_pick(g, 1)[1]
+    assert early() != "camp" and early({"smurf_early_camp": 9000}) == "camp"
+    # fights
+    def fight(minute, allies_fighting):
+        g = smurf_game(rt, minute=minute)
+        g.event("place", pid=1, x=-1600, y=-3900, seconds=999)         # at his camp
+        for i, pid in enumerate((2, 3, 4)):
+            g.event("place", pid=pid, x=0 + 100 * i, y=-2400, seconds=999)
+        for i, pid in enumerate((5, 6)):
+            if i < allies_fighting:
+                g.event("place", pid=pid, x=100 + 100 * i, y=-2300, seconds=999)
+        quiet(g, 0)
+        g.bot(1).kuroCampDone = g.time - 100
+        d, kind, _ = farm_pick(g, 1)
+        return d
+    assert fight(20, 2) is None and fight(20, 0) is not None and fight(14, 2) is not None
+    g = smurf_game(rt, minute=20, knobs={"objective": 0, "plans": 0})
+    g2 = smurf_game(rt, mid=6000, rest=6000, minute=20, knobs={"objective": 0, "plans": 0})
+    assert g.desire(1, "fight", 0.5) > g2.desire(1, "fight", 0.5) + 0.05
+    clean(rt, "smurf fights")
+
+
+def test_ember_harasses_and_secures_with_sleight_in_lane(rt):
+    """SM3: 31 last hits at 10:00. From level 3 a good Ember sleights a last hit the enemy mid stands next to (the
+    hit on him is the harass), and a ranged creep he can kill but not reach; a low-rank Ember does neither."""
+    for mmr, want in ((6000, True), (1200, False)):
+        g, em, X = ember_game(rt, mmr=mmr, level=4)
+        g.event("place", pid=6, x=450, y=120, seconds=99999)
+        quiet(g, 0)
+        spawn(g, "creep", 420, 40, 40)
+        spawn(g, "creep", 380, -60, 500)
+        quiet(g, 0)
+        assert (cast(g, em, X)[1] == "ember_spirit_sleight_of_fist") == want, mmr
+    for mmr, want in ((6000, True), (1200, False)):
+        g, em, X = ember_game(rt, mmr=mmr, level=4)
+        spawn(g, "creep", 520, 0, 40, name="npc_dota_creep_badguys_ranged", maxhp=300)
+        quiet(g, 0)
+        assert (cast(g, em, X)[1] == "ember_spirit_sleight_of_fist") == want, mmr
+    clean(rt, "ember lane sleight")

@@ -442,6 +442,10 @@ function X.ConsiderSleightOfFist()
 		if spot ~= nil and #(bot:GetNearbyTowers(900, true) or {}) == 0 then
 			local needK = s >= knob("ember_sof_lh2", 0.6) and 2 or (s >= knob("ember_sof_lh3", 0.3) and 3 or 99)
 			if k >= needK and (h > 0 or manaFrac > knob("ember_sof_lh_mana", 0.35)) then return BOT_ACTION_DESIRE_HIGH, spot end
+			-- From level 3 a good Ember mid sleights one last hit that the enemy hero stands next to (a hit on him on
+			-- the way: the lane's main harass) whenever he has the mana for it (SM3: 31 last hits at 10:00).
+			if k >= 1 and h > 0 and s >= knob("ember_sof_harass", 0.5) and bot:GetLevel() >= 3
+			and manaFrac > knob("ember_sof_harass_mana", 0.45) then return BOT_ACTION_DESIRE_HIGH, spot end
 			-- clearing a wave after the laning stage: most of it in one sleight, with mana to spare
 			if farmingNow() and not J.IsLaning(bot) and lvl(SleightOfFist) >= 2 and n >= (s >= 0.5 and 3 or 4)
 			and manaFrac > knob("ember_sof_wave_mana", 0.4) then
@@ -455,6 +459,17 @@ function X.ConsiderSleightOfFist()
 		local camp = bot:GetNearbyNeutralCreeps(nCastRange + nRadius) or {}
 		local spot, n = bestSleightSpot(camp, nCastRange, nRadius, creepDmg)
 		if spot ~= nil and n >= (s >= 0.5 and 3 or 4) and manaFrac > knob("ember_sof_camp_mana", 0.4) then return BOT_ACTION_DESIRE_HIGH, spot end
+	end
+
+	-- A ranged or siege creep he can kill now but cannot walk to in time (a good player's secure)
+	if (J.IsLaning(bot) or farmingNow()) and s >= knob("ember_sof_secure", 0.5) and manaFrac > knob("ember_sof_secure_mana", 0.5) then
+		for _, creep in pairs(bot:GetNearbyLaneCreeps(nCastRange, true) or {}) do
+			if J.IsValid(creep) and (J.IsKeyWordUnit('ranged', creep) or J.IsKeyWordUnit('siege', creep))
+			and creep:GetHealth() <= creep:GetActualIncomingDamage(creepDmg, DAMAGE_TYPE_PHYSICAL)
+			and GetUnitToUnitDistance(bot, creep) > bot:GetAttackRange() + 250 and #(bot:GetNearbyTowers(900, true) or {}) == 0 then
+				return BOT_ACTION_DESIRE_HIGH, creep:GetLocation()
+			end
+		end
 	end
 
 	-- Open Hyper AI's lane trick: a ranged or siege creep it can kill that stands next to an enemy hero
@@ -488,7 +503,7 @@ function X.ConsiderFlameGuard()
 	end
 
 	-- the shield: magic damage coming in from a hero (a mid trading spells, a gank)
-	if bot:WasRecentlyDamagedByAnyHero(1.5) and #enemyHeroesNear(here, 900) >= 1 and J.GetHP(bot) < 0.8 then
+	if bot:WasRecentlyDamagedByAnyHero(1.5) and #enemyHeroesNear(here, 900) >= 1 and J.GetHP(bot) < (J.IsLaning(bot) and 0.6 or 0.8) then
 		return BOT_ACTION_DESIRE_HIGH
 	end
 
