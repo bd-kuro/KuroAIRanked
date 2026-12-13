@@ -22,7 +22,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bench_common import BANDS, assign_positions, at  # noqa: E402
+from bench_common import BANDS, BIG_ITEMS, assign_positions, at, core_times  # noqa: E402
 
 # Pro leagues by tier (Liquipedia tiers; OpenDota's own tier field calls nearly every league "professional").
 PRO_T1 = {19719: "The International 2026", 20635: "DreamLeague Season 30", 19696: "DreamLeague Season 29",
@@ -39,7 +39,7 @@ PRO_T2 = {19944: "EPL Masters 2026", 20511: "DreamLeague Division 2 Series 5", 1
 
 MINUTES = (5, 10, 15, 20, 30)
 # key items: (purchase key, short name). Timings are minutes of the first purchase; "never" when not bought.
-ITEMS = [("blink", "blink"), ("black_king_bar", "bkb"), ("battle_fury", "bfury"), ("manta", "manta"), ("hand_of_midas", "midas"),
+ITEMS = [("blink", "blink"), ("black_king_bar", "bkb"), ("bfury", "bfury"), ("manta", "manta"), ("hand_of_midas", "midas"),
          ("maelstrom", "maelstrom"), ("desolator", "desolator"), ("radiance", "radiance"), ("power_treads", "treads"),
          ("phase_boots", "phase"), ("arcane_boots", "arcane"), ("bottle", "bottle"), ("magic_wand", "wand"),
          ("force_staff", "force"), ("glimmer_cape", "glimmer"), ("guardian_greaves", "greaves"), ("pipe", "pipe"),
@@ -47,7 +47,7 @@ ITEMS = [("blink", "blink"), ("black_king_bar", "bkb"), ("battle_fury", "bfury")
          ("armlet", "armlet"), ("vanguard", "vanguard"), ("orchid", "orchid"), ("sange_and_yasha", "sny"), ("kaya_and_sange", "kaya_sange"),
          ("dragon_lance", "dragon_lance"), ("spirit_vessel", "vessel"), ("solar_crest", "solar"), ("harpoon", "harpoon"),
          ("lotus_orb", "lotus"), ("blade_mail", "blademail"), ("crimson_guard", "crimson"), ("aether_lens", "aether"),
-         ("cyclone", "euls"), ("witch_blade", "witch_blade"), ("gleipnir", "gleipnir"), ("mask_of_madness", "mom"),
+         ("cyclone", "euls"), ("witch_blade", "witch_blade"), ("gungir", "gleipnir"), ("mask_of_madness", "mom"),
          ("diffusal_blade", "diffusal"), ("falcon_blade", "falcon"), ("travel_boots", "travels"), ("skadi", "skadi"),
          ("butterfly", "butterfly"), ("satanic", "satanic"), ("greater_crit", "daedalus"), ("assault", "ac")]
 ITEM_SHORT = dict(ITEMS)
@@ -158,20 +158,15 @@ def ranked_rows(players_path, games_dir):
                 row["obs_%d" % t] = r.get("obs_%d" % t)
                 row["sen_%d" % t] = r.get("sen_%d" % t)
                 row["stacks_%d" % t] = r.get("stacks_%d" % t)
-            for _, short in ITEMS:
-                v = r.get("it_" + short)
-                if short == "kaya_sange":
-                    v = r.get("it_kaya_sange")
-                row["it_" + short] = v if v is not None else (None if ("it_" + short) not in r else "never")
-            # items the ranked extract did not name: from the raw purchases
+            # key item timings from the raw purchases (same keys as OpenDota's purchase_log)
             first = {}
             for t, key in p.get("purchases") or []:
                 k2 = (key or "").replace("item_", "")
                 if k2 and k2 not in first:
                     first[k2] = t
             for key, short in ITEMS:
-                if row.get("it_" + short) is None:
-                    row["it_" + short] = round(first[key] / 60.0, 2) if key in first else "never"
+                row["it_" + short] = round(first[key] / 60.0, 2) if key in first else "never"
+            row["core1_min"], row["core2_min"] = core_times([(t, (k or "").replace("item_", "")) for t, k in p.get("purchases") or []])
             out.append(row)
     return out
 
@@ -241,12 +236,14 @@ def pro_rows(pro_dir):
                 row["xp%d" % t] = at(xp, t)
                 row["earned%d" % t] = at(r["_gold"], t)
                 row["nw%d" % t] = None          # OpenDota keeps no net worth by minute
-            first = {}
+            first, plog = {}, []
             for e in _arr(r["purchase_log"]) or []:
                 if isinstance(e, str):
                     e = ast.literal_eval(e)
+                plog.append((e["time"], e["key"]))
                 if e["key"] not in first:
                     first[e["key"]] = e["time"]
+            row["core1_min"], row["core2_min"] = core_times(plog)
             for key, short in ITEMS:
                 row["it_" + short] = round(first[key] / 60.0, 2) if key in first else "never"
             out.append(row)
@@ -265,6 +262,9 @@ ROLE_ITEMS = {1: ["bfury", "manta", "midas", "maelstrom", "bkb", "blink", "tread
               5: ["force", "glimmer", "greaves", "mek", "shard", "scepter", "aether", "euls", "solar", "lotus", "arcane", "vessel"]}
 
 
+PATCH_SENSITIVE = ("xp", "earned", "core", "items")
+
+
 def table(rows):
     out = {}
     for t in MINUTES:
@@ -274,6 +274,9 @@ def table(rows):
     for m in METRICS_GAME:
         out[m] = summ([r.get(m) for r in rows], 2)
     live20 = [r for r in rows if r["dur_min"] >= 20]
+    for c in ("core1_min", "core2_min"):
+        live = [r for r in rows if r["dur_min"] >= 25]
+        out[c] = summ_item([r.get(c) for r in live])
     out["tower_dmg_20"] = summ([r.get("tower_dmg_20") for r in live20], 0)
     for t in (10, 20):
         live = [r for r in rows if r["dur_min"] >= t]
@@ -302,9 +305,19 @@ def build_benchmarks(a):
             continue
         games = sorted({r["match"] for r in br})
         e = {"games": len(games), "player_games": len(br), "source": "replay" if br[0]["src"] == "replay" else "opendota",
+             "patches": dict(collections.Counter(r.get("patch", "7.42") for r in br if r["pos"] == 1 and r["win"])),
              "by_pos": {}}
         for p in range(1, 6):
             e["by_pos"][str(p)] = table([r for r in br if r["pos"] == p])
+            if b in ("pro_t1", "pro_t2"):
+                # XP and gold by minute and item timings moved with 7.42 (pro pos 5 XP at 10:00: 2090 on 7.41,
+                # 2690 on 7.42): those come from the 7.42 games only; the rest pools 7.41 and 7.42
+                t42 = table([r for r in br if r["pos"] == p and r.get("patch") == "7.42"])
+                tab = e["by_pos"][str(p)]
+                for k in list(tab):
+                    if k.startswith(PATCH_SENSITIVE):
+                        tab[k] = t42[k]
+                tab["patch_note"] = "xp*, earned*, core*_min and items: 7.42 games only; everything else 7.41 + 7.42"
         durs = {}
         for r in br:
             durs[r["match"]] = r["dur_min"]

@@ -54,3 +54,15 @@ def assign_positions(players):
 
 def at(lst, i):
     return lst[i] if lst and len(lst) > i else None
+
+# Completed items costing 2500+ gold (OpenDota constants/items, 13 Dec 2026; components such as Reaver or Eagle left out).
+# core1_min / core2_min = minute of the first / second purchase of one of these.
+BIG_ITEMS = frozenset(['abyssal_blade', 'aeon_disk', 'angels_demise', 'arcane_blink', 'armlet', 'assault', 'basher', 'berserkers_sabatons', 'bfury', 'black_king_bar', 'bloodstone', 'bloodthorn', 'boots_of_bearing', 'butterfly', 'caduceus', 'caster_rapier', 'consecrated_wraps', 'crellas_crozier', 'crimson_guard', 'cyclone', 'dagon', 'dagon_2', 'dagon_3', 'dagon_4', 'dagon_5', 'desolator', 'devastator', 'diffusal_blade', 'diffusal_blade_2', 'disperser', 'echo_sabre', 'eternal_shroud', 'ethereal_blade', 'greater_crit', 'guardian_greaves', 'gungir', 'harpoon', 'heart', 'helm_of_the_dominator', 'helm_of_the_overlord', 'hurricane_pike', 'hydras_breath', 'invis_sword', 'kaya_and_sange', 'lotus_orb', 'maelstrom', 'mage_slayer', 'manta', 'meteor_hammer', 'mjollnir', 'monkey_king_bar', 'moon_shard', 'necronomicon', 'necronomicon_2', 'necronomicon_3', 'nullifier', 'octarine_core', 'orchid', 'overwhelming_blink', 'phylactery', 'pipe', 'radiance', 'rapier', 'refresher', 'ristuls_devotion', 'sange_and_yasha', 'satanic', 'sheepstick', 'shivas_guard', 'silver_edge', 'skadi', 'skypiercer', 'solar_crest', 'specialists_array', 'sphere', 'spirit_vessel', 'starforge', 'swift_blink', 'travel_boots', 'travel_boots_2', 'trident', 'ultimate_scepter', 'wind_waker', 'witch_blade', 'wraith_pact', 'yasha_and_kaya'])
+
+
+def core_times(purchases):
+    """(minute of the 1st, of the 2nd) purchase of a BIG_ITEMS item, 'never' if none. purchases: (seconds, key) pairs."""
+    ts = sorted(t for t, k in purchases if k in BIG_ITEMS and t is not None)
+    one = round(ts[0] / 60.0, 2) if ts else "never"
+    two = round(ts[1] / 60.0, 2) if len(ts) > 1 else "never"
+    return one, two
