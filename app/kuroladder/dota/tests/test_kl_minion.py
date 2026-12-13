@@ -518,3 +518,48 @@ def test_the_build_installs_the_minion_layer():
     for f in ("init", "kinds", "control", "spells", "behave", "sub"):
         assert os.path.exists(os.path.join(dest, "kl", "minion", f + ".lua")), f
     assert "KLE.MinionThink(GetBot(), hMinionUnit)" in open(os.path.join(dest, "bot_generic.lua"), encoding="utf-8").read()
+
+
+def test_a_middling_player_keeps_his_units_home_and_with_him(kind):
+    """At 4000 (s = 0.5) the units fight and farm with the hero but are not sent off alone, and his images run with
+    him instead of faking."""
+    a = arena(kind, mmr=4000, perfect=False)
+    r = a.run("""
+        local h = hero("npc_dota_hero_terrorblade", TEAM_RADIANT, 0, -3000, -3000)
+        local ill = unit(h, "npc_dota_hero_terrorblade", -3000, -2950, { kind = "hero", illusion = true, life = 60 })
+        S.run(6, mthink)
+        local o = last(ill)
+        local away = o.loc ~= nil and S.dist(o.loc, h._loc) > 1500
+        return { away, errs() }""")
+    assert r == [False, 0], r
+
+
+def test_a_broken_minion_layer_falls_back_to_the_basic_follow(kind):
+    a = arena(kind)
+    r = a.run("""
+        local h = hero("npc_dota_hero_lycan", TEAM_RADIANT, 0, 0, 0)
+        local w = unit(h, "npc_dota_lycan_wolf3", -800, 0, { life = 50 })
+        Minion.Think = function() error("planted") end
+        S.run(1, mthink)
+        return { h.klMinionErrors or 0, last(w).kind, h.klErrors or 0 }""")
+    assert r[0] >= 1 and r[1] == "move" and r[2] == 0, r
+
+
+def test_minion_cost_stays_small(kind):
+    """Twelve units for twenty seconds: the layer's share of the frame stays a fraction of the hero's own loop."""
+    import time
+    a = arena(kind)
+    a.run("""
+        local h = hero("npc_dota_hero_naga_siren", TEAM_RADIANT, 0, -3000, -3000)
+        for i = 1, 12 do unit(h, "npc_dota_hero_naga_siren", -3000 + 20 * i, -3000, { kind = "hero", illusion = true, life = 999 }) end
+        dummy(-2500, -3000)""")
+    a.run("S.W.minionThink = nil")
+    t0 = time.perf_counter()
+    a.run("S.run(20, mthink)")
+    base = time.perf_counter() - t0
+    a.run("S.W.minionThink = function(o, u) E.MinionThink(o, u) end")
+    t0 = time.perf_counter()
+    a.run("S.run(20, mthink)")
+    withm = time.perf_counter() - t0
+    assert a.run("return errs()") == 0
+    assert withm < base * 3.5 + 0.5, (base, withm)

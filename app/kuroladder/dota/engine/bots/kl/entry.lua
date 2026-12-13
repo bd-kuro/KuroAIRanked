@@ -139,6 +139,7 @@ M.Fail = fail
 -- GetDesire of a wrapped mode file. kind: "laning" "attack" "retreat" "farm" "push_top" ... d0, t0: the file's own
 -- GetDesire and Think (either may be nil).
 function M.ModeDesire(kind, bot, d0, t0)
+	if bot.klSub ~= nil then return 0 end                -- a hero-like unit: only its Think (the minion layer) plays it
 	if not bot.klActive then
 		if d0 ~= nil then return d0() end
 		return 0
@@ -166,6 +167,7 @@ function M.ModeDesire(kind, bot, d0, t0)
 end
 
 function M.ModeThink(kind, bot, t0)
+	if bot.klSub ~= nil then return end
 	if not bot.klActive or U.mem(bot).failFrame == GameTime() or resting(bot) then
 		if t0 ~= nil then return t0() end
 		return
@@ -180,6 +182,7 @@ end
 -- From AbilityUsageThink, which Dota calls every frame whatever mode won: if the engine's mode did not get to
 -- think (a Valve mode without a script file took the frame), the engine acts from here.
 function M.AbilityThink(bot)
+	if bot.klSub ~= nil then return true end
 	if not bot.klActive or resting(bot) then return false end
 	local m = U.mem(bot)
 	local t = GameTime()
@@ -243,8 +246,9 @@ function M.TakeoverThink(bot)
 		O.Safe.Think(bot)
 	end
 end
--- Illusions and summons of a takeover bot: the minion layer (kl/minion/init.lua). If it raises, the unit hits
--- what the hero is hitting, else stays with it (the v1 behaviour), and the error is counted like any engine error.
+-- Illusions and summons of a takeover bot: the minion layer (kl/minion/init.lua; knob kl_minion 0 = off). If it
+-- raises, the unit hits what the hero is hitting, else stays with it (the v1 behaviour); the error is traced (KLE
+-- minion) and counted apart, so a unit's bug never rests the hero's own engine.
 local function minionBasic(bot, unit)
 	local t = GameTime()
 	if unit.klMinionAt ~= nil and t - unit.klMinionAt < 0.4 and t >= unit.klMinionAt then return end
