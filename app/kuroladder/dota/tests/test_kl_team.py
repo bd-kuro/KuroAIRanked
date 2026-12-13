@@ -959,3 +959,174 @@ def test_the_person_being_hit_calls_for_help(rig):
         return c and c.help, c and c.why
     """, at=60 * 15, mmrAll=3000, humans=[4])
     assert v == (True, "help the person")
+
+
+# ------------------------------------------------------------------------------------------------ buyback
+BB = """
+    local T = rig.req(g, RAD, "bots/kl/team/init")
+    local bot = rig.hero(g, %d)
+    bot._gold = %d
+    rig.kill(g, %d)
+    g.W.byPid[%d]._levelFix = 22
+    Mock.Unit.GetBuybackCost = function() return 2000 end
+    Mock.Unit.HasBuyback = function() return true end
+    for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+    %s
+    rig.step(g, 1)
+    rig.teamTick(g, RAD)
+    g.W.current = bot
+    return T.Buyback(bot)
+"""
+AT_BASE = "local tw = g.W.towers[RAD][K.TOWER_MID_3] for pid = 5, 7 do rig.pin(g, pid, tw._loc.x + 100, tw._loc.y, 9999) end"
+
+
+def test_buyback_for_the_base_at_any_minute_with_the_gold(rig):
+    assert rig.run(BB % (0, 5000, 0, 0, AT_BASE), at=60 * 22, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert not rig.run(BB % (0, 500, 0, 0, AT_BASE), at=60 * 22, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert not rig.run(BB % (0, 5000, 0, 0, ""), at=60 * 22, mmrAll=8000, knobs={"kl_perfect": 1})
+
+
+def test_no_buyback_for_a_support_in_a_fight_nor_early(rig):
+    fight = """
+        local F = rig.req(g, RAD, "bots/kl/team/fights")
+        rig.teamTick(g, RAD)
+        local r = F.Rec(RAD)
+        r.n = 1 r.call = { id = 1, made = g.W.time, at = g.W.time + 0.9, loc = V(0, 0), by = 1, them = 4, odds = 0.6, members = {} }
+    """
+    assert rig.run(BB % (0, 9000, 0, 0, fight), at=60 * 35, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert not rig.run(BB % (4, 9000, 4, 4, fight), at=60 * 35, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert not rig.run(BB % (0, 9000, 0, 0, fight), at=60 * 18, mmrAll=8000, knobs={"kl_perfect": 1})
+
+
+def test_buyback_mistakes_at_the_bottom_impulse_and_forgetting(rig):
+    impulses = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 25 + k * 13, mmrAll=200, lineup="L%d" % k))
+    tops = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 25 + k * 13, mmrAll=8000, lineup="L%d" % k))
+    assert impulses >= 2 and tops == 0
+    forgot = sum(1 for k in range(40) if not rig.run(BB % (0, 9000, 0, 0, AT_BASE), at=60 * 25 + k * 13, mmrAll=200, lineup="L%d" % k))
+    assert 1 <= forgot <= 15
+
+
+# ------------------------------------------------------------------------------------------------ the map
+def test_alone_deep_with_three_missing_comes_back_not_with_a_friend(rig):
+    body = """
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.pin(g, 0, 4500, 1500, 9999)
+        %s
+        for pid = 1, 4 do if pid ~= 1 or %s then rig.pin(g, pid, -5000, -5000, 9999) end end
+        for pid = 5, 9 do rig.pin(g, pid, 6000, 6000, 9999) end
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        rig.assign(g, 0)
+        for pid = 5, 7 do g.W.byPid[pid]._hidden = true g.W.byPid[pid]._hiddenAt = g.W.time end
+        rig.step(g, 0.1)
+        rig.teamTick(g, RAD)                       -- the team sees them go into the fog
+        rig.step(g, 6)
+        rig.teamTick(g, RAD)
+        local out = rig.assign(g, 0)
+        local b = rig.best(out, "hold")
+        return b and b.why
+    """
+    v = rig.run(body % ("", "true"), at=60 * 20, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v is not None and v.startswith("map: 3 missing")
+    v2 = rig.run(body % ("rig.pin(g, 1, 4400, 1400, 9999)", "false"), at=60 * 20, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v2 is None
+
+
+def test_ward_spot_is_ahead_of_the_objective_at_the_top_and_nearest_at_the_bottom(rig):
+    body = """
+        local Map = rig.req(g, RAD, "bots/kl/team/map")
+        local St = rig.req(g, RAD, "bots/kl/team/state")
+        rig.pin(g, 4, -1000, -1000, 9999)
+        rig.step(g, 1)
+        local S = rig.teamTick(g, RAD)
+        St.Mem(RAD).obj = { kind = "tower", lane = K.LANE_BOT, loc = V(5000, -5500), at = g.W.time, since = g.W.time }
+        local spots = { { location = V(-900, -900) }, { location = V(1200, -2600) } }
+        local sp = Map.WardSpot(S, S.byPid[4], %s, spots)
+        return sp and sp.location.x
+    """
+    assert rig.run(body % "1.0", at=60 * 15) == 1200
+    assert rig.run(body % "0.0", at=60 * 15) is None or rig.run(body % "0.0", at=60 * 15) == -900
+
+
+# ------------------------------------------------------------------------------------------------ gates
+def test_no_pushing_while_outnumbered_W1(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.kill(g, 1) rig.kill(g, 2)
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local _, ctx = rig.assign(g, 0)
+        local m, cap = T.Weigh(ctx, { kind = "base", data = { kind = "push_bot" }, score = 0.7 })
+        local m2, cap2 = T.Weigh(ctx, { kind = "farm", score = 0.7 })
+        return cap, cap2
+    """, at=60 * 20, mmrAll=3000)
+    assert v[0] == pytest.approx(0.15) and v[1] is None
+
+
+def test_push_into_a_highground_the_team_may_not_take_is_capped(rig):
+    v = rig.run(HG_SETUP + """
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local _, ctx = rig.assign(g, 0)
+        local m, cap = T.Weigh(ctx, { kind = "push", lane = K.LANE_MID, score = 0.7 })
+        local m2, cap2 = T.Weigh(ctx, { kind = "push", lane = K.LANE_MID, score = 0.7, level = 2 })
+        return cap, cap2
+    """, at=60 * 20, mmrAll=3000, knobs={"persona": 0})
+    assert v[0] == pytest.approx(0.25) and v[1] is None
+
+
+def test_off_their_high_ground_when_the_lead_is_gone(rig):
+    v = rig.run(HG_SETUP + """
+        for pid = 0, 4 do rig.pin(g, pid, 4000, 3600, 9999) end
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local out = rig.assign(g, 0)
+        local b = rig.best(out, "retreat")
+        return b and b.why
+    """, at=60 * 20, mmrAll=8000, knobs={"kl_perfect": 1})
+    assert v == "off their high ground"
+
+
+def test_a_chase_into_the_fog_counts_less_for_a_bot_that_weighs_the_objective(rig):
+    v = rig.run("""
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local _, ctx = rig.assign(g, 0)
+        local m1 = T.Weigh(ctx, { kind = "fight", score = 0.7, target = { enemy = true, live = false } })
+        local m2 = T.Weigh(ctx, { kind = "fight", score = 0.7, target = { enemy = true, live = true } })
+        return m1, m2
+    """, at=60 * 20, mmrAll=8000, knobs={"persona": 0})
+    assert v[0] < 0.7 and v[1] == 1
+
+
+# ------------------------------------------------------------------------------------------------ the rating in a team call
+def test_a_roshan_call_is_followed_by_more_and_sooner_at_the_top(rig):
+    body = """
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.kill(g, 5)
+        g.W.byPid[5]._levelFix = 25
+        rig.step(g, 1)
+        rig.teamTick(g, RAD)
+        local first = {}
+        for i = 1, 30 do
+            rig.step(g, 0.25)
+            rig.teamTick(g, RAD)
+            for pid = 0, 4 do
+                local out = rig.assign(g, pid)
+                local b = rig.best(out)
+                if b and b.why == "roshan: called" and first[pid] == nil then first[pid] = i * 0.25 end
+            end
+        end
+        local n, sum = 0, 0
+        for _, v in pairs(first) do n = n + 1 sum = sum + v end
+        return n, n > 0 and sum / n or 99
+    """
+    lo = [rig.run(body, at=60 * 34 + k, mmrAll=300, lineup="R%d" % k, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0, "misread_lo": 0, "misread_hi": 0}) for k in range(8)]
+    hi = [rig.run(body, at=60 * 34 + k, mmrAll=8000, lineup="R%d" % k, knobs={"rosh_never_lo": 0, "rosh_never_hi": 0, "misread_lo": 0, "misread_hi": 0}) for k in range(8)]
+    n_lo, n_hi = sum(x[0] for x in lo), sum(x[0] for x in hi)
+    t_lo = sum(x[1] for x in lo if x[0]) / max(1, len([x for x in lo if x[0]]))
+    t_hi = sum(x[1] for x in hi if x[0]) / max(1, len([x for x in hi if x[0]]))
+    assert n_hi > n_lo and t_hi < t_lo
+    assert n_lo >= 0.45 * 5 * 8                    # the bottom still comes, mostly

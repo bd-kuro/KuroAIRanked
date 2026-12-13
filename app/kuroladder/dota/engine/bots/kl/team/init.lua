@@ -271,7 +271,7 @@ function T.Assign(ctx, out)
 	end
 	-- the map
 	local mm = Map.Missing(ctx, S)
-	if mm ~= nil and not (p ~= nil and member) and S.close == nil then add(mm, 0) end
+	if mm ~= nil and S.close == nil and rr.latch == nil and not (p ~= nil and member and (p.goal == "siege" or p.goal == "roshan" or p.goal == "base")) then add(mm, 0) end
 	local wd = Map.Ward(ctx, S)
 	if wd ~= nil then add(wd, 0) end
 	-- gates on pushes and chases (Weigh reads these)
