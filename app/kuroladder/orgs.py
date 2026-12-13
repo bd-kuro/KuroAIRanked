@@ -1,6 +1,7 @@
 """StarCraft II organizations. Eight orgs sign the circuit's players: two pros each on the main roster (the sixteen of
-the Pro League) and two each in the academy (the best of the Challengers). They scout you too: once Challengers is
-open to you an academy sends a trial offer, and if you make the Pro League the main roster calls you up.
+the Pro League; the top of the ladder until it forms) and two each in the academy (the best of Challengers, then of
+the Legend League). They scout you too: once you earn a place in Challengers an academy sends a trial offer, and if
+you make the Pro League the main roster calls you up.
 
 A contract is a tag, a place on the roster page and teammates who know you. It never changes a rating or a bracket.
 Everything here is kept by the app on this PC (also on the shared ladder: other people do not see your org)."""
@@ -48,14 +49,17 @@ class Orgs:
         bots = self._bots()
         circ = L.circuit
         pros = [i for i in circ.t1() if i in bots]
-        if not pros:                                     # the circuit has not started: the orgs sign the top of the ladder
+        if not pros:                                     # the Pro League has not formed: the orgs sign the top of the ladder
             ranked = [b for b in L.sim.standings(None) if b["id"] in bots]
             pros = [b["id"] for b in ranked[:16]]
         pro_set = set(pros)
         try:
             key = (L.act_info(time.time()) or {}).get("key")
-            rows = circ.standings(("challengers", "challengers_open"), key) if key else []
+            rows = circ.challengers_rows(key) if key else []
             chall = [r["pid"] for r in rows if r.get("pid") in bots and r["pid"] not in pro_set][:16]
+            if len(chall) < 16:                          # then the best of the Legend League
+                chall += [r["pid"] for r in circ.legend_rows() if r["placed"] and r["pid"] in bots and r["pid"] not in pro_set
+                          and r["pid"] not in chall][:16 - len(chall)]
         except Exception:
             chall = []
         if len(chall) < 16:                              # the rest of the academy seats go to the best non-pros on the ladder
@@ -72,7 +76,7 @@ class Orgs:
         if want and not s["offer"] and not (me and me["tier"] == want) and now - s["asked"].get(want, 0) > 14 * 86400:
             org = me["org"] if me and want == "t1" else self.rng.choice(ORGS)[0]
             text = ("%s are calling you up: you made the Pro League, and they want you on the main roster." % org) if want == "t1" else \
-                   ("%s's academy has been watching your ladder games. Challengers is open to you now, and they want you on a trial." % org)
+                   ("%s's academy has been watching your games. You earned a place in Challengers, and they want you on a trial." % org)
             s["offer"] = dict(org=org, tier=want, ts=now, until=now + OFFER_DAYS * 86400, text=text)
             s["asked"][want] = now
             try:

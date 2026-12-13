@@ -917,10 +917,12 @@ function newSeason(env, key, seasonNo, busy, t) {
   ];
 }
 
-// ------------------------------------------------------------------ the pro circuit
-// One Pro Cup is played out between the top 16 Grandmaster bots every Saturday at 20:00 UTC, once
-// there are 16 of them. Humans who are Grandmaster enter Pro Cup Opens from their own app and
-// report where they finished; both feed the same standings.
+// ------------------------------------------------------------------ the Grandmaster Cup (old apps' "Pro Cup")
+// One cup is played out between the top 16 Grandmaster bots every Saturday at 20:00 UTC, once there are
+// 16 of them. Apps older than 1.8 show it as their Pro Cup and send Pro Cup Opens of Grandmasters, which
+// feed the same standings. It is not the pro circuit: that runs in the app (circuit.py), where every tier
+// (Legend League, Challengers, Pro League) is earned; the app only tells us the player's tier (see /me
+// pro_tier). So the weekly cup is named the Grandmaster Cup, and nothing here makes anyone a pro.
 const PRO_MIN_LADDER = 300;
 const PRO_SEEDS = [0, 15, 7, 8, 3, 12, 4, 11, 1, 14, 6, 9, 2, 13, 5, 10];
 const PRO_BO = [3, 3, 3, 5];
@@ -960,7 +962,7 @@ async function runProCup(env, t, key, week) {
   }
   const n = (await first(env, "SELECT COUNT(*) AS n FROM pro_events WHERE season=?", key)).n + 1;
   const state = { kind: "pro", size: 16, bo: PRO_BO, rounds: ["Round of 16", "Quarterfinals", "Semifinals", "Final"], entrants, bracket, champion, out };
-  await run(env, "INSERT OR IGNORE INTO pro_events (season, week, name, ts, state) VALUES (?,?,?,?,?)", key, week, `Pro Cup Week ${n}`, t, JSON.stringify(state)).run();
+  await run(env, "INSERT OR IGNORE INTO pro_events (season, week, name, ts, state) VALUES (?,?,?,?,?)", key, week, `Grandmaster Cup Week ${n}`, t, JSON.stringify(state)).run();
   return true;
 }
 async function proView(env, now) {
@@ -1686,7 +1688,8 @@ export default {
         const hook = body.webhook === undefined ? (p.webhook || "") : cleanHook(body.webhook);
         // a title is worn only if the achievement behind it has been earned; "" takes it off
         const g = progOf(p);
-        // the pro circuit runs in the app; it tells us the player's tier for this act ("t1" a pro, "t2" Challengers)
+        // the pro circuit runs in the app; it tells us the player's tier for this act ("t1" a pro, "t2" a Challengers
+        // member). Both are earned there (Legend League -> Challengers -> Pro League); nobody is placed in one
         if (body.pro_tier !== undefined) {
           const tier = ["t1", "t2"].includes(body.pro_tier) ? body.pro_tier : "";
           const sm = await getMeta(env, ["season_key", "season_no"], now);
