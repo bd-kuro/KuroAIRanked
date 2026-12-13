@@ -6,6 +6,10 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 8 (after L6).** `KLS` gains `ns=notlane/plan/far/lapse/walk/wait/other` (creeps that died near and
+  were never judged takeable, by reason). A fractional `plan.lastHit` now skips only creeps within a hero's reach
+  + 100 when the read is under 0.35 and the bot under 60% health. No shape changes.
+
 - **13 Dec, rev 7 (after L5).** `KLS` `ln=` has six numbers: `dist/careful%/overrun%/safe%/empty%/travel%`.
   The takeover's skill-up and shop fall back to `Heroes.NextSkill(ctx)` and `Heroes.Build(ctx)` (`{ start, build }`)
   when `kuro/builds.lua` has no pick for the hero and position. No shape changes.
