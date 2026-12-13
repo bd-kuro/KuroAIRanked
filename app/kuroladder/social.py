@@ -1,11 +1,16 @@
 """Chat, friends, whispers and party, for whichever game's ladder. Everyone else is one of that ladder's bots: what
-they say one line at a time is picked from written lines by their mood, record and habit. That part is scripted
-chatter, not a language model. Nothing you type is sent anywhere, and the chat itself is kept on this PC only.
+they say one line at a time is picked from written lines by their mood, record and habit, filled with their real
+numbers (league, record, streak, last game). That part is scripted chatter, not a language model. The chat itself is
+kept on this PC only. Nothing you type is sent anywhere, with one exception you switch on yourself: smart whisper
+replies (whisper.py) send a whisper thread to the ladder service so the bot can answer what you wrote.
 
 Now and then two or three bots hold a short conversation with each other in general chat. Those are scripts with
 speakers A, B and C: the ladder service writes new ones with a text model and the app downloads them when it has
 internet (it asks only "anything newer than number N for this game?"), and convos.py has hand-written ones for when
-it has none. The bots that speak the parts are picked here, on this PC.
+it has none. The bots that speak the parts are picked here, on this PC. A downloaded script comes with its cast: who
+each part was written for (on the shared StarCraft II ladder a bot of the roster by id and name, with race and league;
+for Dota a role and a medal). The part goes to that very bot when it is here and online, else to an online bot of the
+same race (role) and league (medal), else to anyone online.
 
 Channels: "general", "party", and "w:<bot id>" for a whisper thread."""
 
@@ -18,6 +23,7 @@ import threading
 import time
 
 from .convos import FALLBACK
+from .whisper import Whispers
 
 class _Rows:
     """What a query gave back, already read (so nothing is left open on the connection)."""
@@ -75,9 +81,10 @@ CONVO_FETCH = (480, 780)      # how often the app asks the ladder service for ne
 CONVO_RETRY = (900, 1800)     # ... and when it could not be reached
 CONVO_AGAIN = 3 * 3600        # a hand-written conversation can come up again after this long; a downloaded one never does
 CONVO_QUIET = 3.0             # one-line chatter is this many times rarer while a conversation is going on
+CONVO_MAX_LINES = 9           # the longest script played (the service sends scripts this long only to apps that ask with max=9)
 
 
-class SocialBase:
+class SocialBase(Whispers):
     """Game-independent part. A game gives: bots (dict by id), online_ids, busy_ids, is_ranked(b), mins_left(id),
     row(b), fields(b), me(), top_name(), kv/set_kv, keep_online(id), and its own lines (GENERAL, REPLY, ...)."""
     MAX_PARTY = MAX_PARTY
@@ -91,8 +98,14 @@ class SocialBase:
             CREATE TABLE IF NOT EXISTS friends (bot_id INTEGER PRIMARY KEY, state TEXT, ts REAL, note TEXT);
         """)
         self.db.executescript("CREATE TABLE IF NOT EXISTS convos (id INTEGER PRIMARY KEY, ts REAL, topic TEXT, lines TEXT, played REAL DEFAULT 0);")
+        try:                                                      # who each part was written for ; older saves get the column
+            self.db.execute("ALTER TABLE convos ADD COLUMN speakers TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
         self.db.commit()
         self.queue = []            # [due, channel, bot_id, text]: things bots are about to say
+        self._incoming = []        # ... the same, handed over by the thread that asked the service for a whisper reply
+        self._incoming_lock = threading.Lock()
         self.convo = None          # the conversation going on in general chat: dict(id, lines=[[due, bot_id, text], ...])
         self.next_convo = time.time() + self.rng.uniform(*CONVO_FIRST)
         self._convo_fetch_at = 0.0
@@ -144,15 +157,20 @@ class SocialBase:
     # ------------------------------------------------------------------ the clock
     def general_line(self, b):
         streak, rec = b.get("streak", 0), b.get("recent") or []
+        kw = {}
         if rec and time.time() - rec[0][0] < 1200 and self.rng.random() < 0.6:
             kind = "win" if rec[0][1] else "loss"
+            kw = self._rec_kw(rec[0])                           # the game he just played (its hero), not a made-up one
         elif not rec and abs(streak) >= 2 and self.rng.random() < 0.35:
             kind = "win" if streak > 0 else "loss"
         elif streak <= -3 and self.rng.random() < 0.5:
             kind = "tilted"
         else:
             kind = self.rng.choice(["banter", "banter", "banter", "lfg"])
-        return self._fmt(self.rng.choice(self.GENERAL[kind]), b)
+        return self._fmt(self.rng.choice(self.GENERAL[kind]), b, **kw)
+
+    def _rec_kw(self, rec):
+        return {}
 
     def tick(self, now=None):
         """Called with the ladder's lock held, every half minute or so (and when a chat page asks)."""
@@ -172,6 +190,7 @@ class SocialBase:
             self._trim("general")
         self._convo_tick(now, online)
         # things bots were about to say
+        self.queue.extend(self.incoming_take())
         due = [q for q in self.queue if q[0] <= now]
         self.queue = [q for q in self.queue if q[0] > now]
         for _, channel, bid, text in due:
@@ -189,7 +208,9 @@ class SocialBase:
                 else:
                     self.db.execute("DELETE FROM friends WHERE bot_id=?", (b["id"],))
             elif row["state"] == "friend" and b["id"] in self.online_ids and b["id"] not in self.party and r.random() < gap / 5400.0:
-                self.post("w:%d" % b["id"], b["id"], b["name"], self._fmt(r.choice(self.WHISPER["open"]), b))  # a friend says something now and then
+                line = self.opener(b, "w:%d" % b["id"])                # a friend says something now and then (never the same line twice)
+                if line:
+                    self.post("w:%d" % b["id"], b["id"], b["name"], line)
         # party members drift off after a long time with no game
         idle = now - (self.kv("party_touch") or now)
         if self.party and idle > 3600 and not self.in_match() and r.random() < gap / 900.0:       # never in the middle of your game
@@ -225,13 +246,13 @@ class SocialBase:
         script = self._convo_pick(now)
         if not script:
             return
-        cid, lines = script
+        cid, lines, spec = script
         who = sorted({l["who"] for l in lines})
         free = [b for b in online if b["id"] not in self.busy_ids and b["id"] not in self.party]
         pool = free if len(free) >= len(who) else online
         if len(pool) < len(who):
             return
-        cast = dict(zip(who, r.sample(pool, len(who))))
+        cast = self._convo_cast(who, spec, pool, online)
         t, out = now + r.uniform(1.5, 5), []
         for i, l in enumerate(lines):
             if i:
@@ -242,9 +263,10 @@ class SocialBase:
         self.next_general = max(self.next_general, now + r.uniform(20, 45))       # the room lets them talk
 
     def _convo_pick(self, now):
-        """(id, lines) of a conversation not yet seen on this PC: a downloaded one if there is one, else a hand-written one."""
+        """(id, lines, cast) of a conversation not yet seen on this PC: a downloaded one if there is one, else a
+        hand-written one (with no cast)."""
         r = self.rng
-        rows = self.db.execute("SELECT id, lines FROM convos WHERE id>0 AND played=0 ORDER BY id DESC LIMIT 12").fetchall()
+        rows = self.db.execute("SELECT id, lines, speakers FROM convos WHERE id>0 AND played=0 ORDER BY id DESC LIMIT 12").fetchall()
         r.shuffle(rows)
         for row in rows:
             try:
@@ -252,7 +274,11 @@ class SocialBase:
             except Exception:
                 lines = None
             if lines:
-                return row["id"], lines
+                try:
+                    spec = json.loads(row["speakers"] or "{}")
+                except Exception:
+                    spec = {}
+                return row["id"], lines, spec if isinstance(spec, dict) else {}
             self.db.execute("UPDATE convos SET played=? WHERE id=?", (now, row["id"]))      # unusable: never look at it again
         own = FALLBACK.get(self.CONVO_GAME) or []
         seen = {row["id"]: row["played"] for row in self.db.execute("SELECT id, played FROM convos WHERE id<0").fetchall()}
@@ -263,12 +289,46 @@ class SocialBase:
         if not fresh:
             return None
         i = r.choice(fresh)
-        return -(i + 1), own[i]
+        return -(i + 1), own[i], {}
+
+    def _convo_traits(self, b):
+        """What a part of a script can ask of the bot who plays it: (kind, league) as words, e.g. ("zerg", "gold").
+        A game gives its own; without it any bot will do."""
+        return None
+
+    def _convo_want(self, spec):
+        """The same two words from a script's cast entry."""
+        return None
+
+    def _convo_cast(self, who, spec, pool, online):
+        """{label: bot} for a script's parts. The bot the part was written for if he is here and online (the shared
+        ladder: same id and name), else one of the same race (role) and league (medal), else anyone from the pool."""
+        r, cast, used = self.rng, {}, set()
+        spec = spec if isinstance(spec, dict) else {}
+        on = {b["id"]: b for b in online}
+        for k in who:
+            want = spec.get(k) if isinstance(spec.get(k), dict) else {}
+            b = on.get(want.get("id"))
+            if b and b["id"] not in used and b.get("name") == want.get("name") and b["id"] not in self.party:
+                cast[k] = b
+                used.add(b["id"])
+        for k in who:
+            if k in cast:
+                continue
+            want = self._convo_want(spec.get(k)) if isinstance(spec.get(k), dict) else None
+            left = [b for b in pool if b["id"] not in used] or [b for b in online if b["id"] not in used]
+            if want:
+                score = lambda b: (lambda t: 0 if not t else (2 if t[0] == want[0] else 0) + (1 if t[1] == want[1] else 0))(self._convo_traits(b))
+                best = max((score(b) for b in left), default=0)
+                left = [b for b in left if score(b) == best] or left
+            cast[k] = r.choice(left)
+            used.add(cast[k]["id"])
+        return cast
 
     @staticmethod
     def _convo_clean(lines):
-        """A downloaded script is only played if it is what it should be: 3 to 7 short lines by A, B or C, at least two of them."""
-        if not isinstance(lines, list) or not 3 <= len(lines) <= 7:
+        """A downloaded script is only played if it is what it should be: 3 to 9 short lines by A, B or C, at least two of them."""
+        if not isinstance(lines, list) or not 3 <= len(lines) <= CONVO_MAX_LINES:
             return None
         out = []
         for l in lines:
@@ -292,7 +352,7 @@ class SocialBase:
     def _convo_download(self, after):
         """The service's answer to "anything newer than `after`?": dict(convos=[...], latest=id). Raises when offline."""
         from .online import Net
-        return Net().call("/convos?game=%s&after=%d" % (self.CONVO_GAME, int(after)), timeout=8)
+        return Net().call("/convos?game=%s&after=%d&max=%d" % (self.CONVO_GAME, int(after), CONVO_MAX_LINES), timeout=8)
 
     def _convo_sync(self, now):
         try:
@@ -307,9 +367,10 @@ class SocialBase:
                 if not isinstance(c, dict) or type(c.get("id")) is not int or c["id"] <= 0:
                     continue
                 lines = self._convo_clean(c.get("lines"))             # an unusable one is kept as "played", so it is not asked for again
-                rows.append((c["id"], time.time(), str(c.get("topic") or "")[:80], json.dumps(lines or []), 0 if lines else time.time()))
+                spec = c.get("cast") if isinstance(c.get("cast"), dict) else {}
+                rows.append((c["id"], time.time(), str(c.get("topic") or "")[:80], json.dumps(lines or []), 0 if lines else time.time(), json.dumps(spec)[:2000]))
             if rows:
-                self.db.executemany("INSERT OR IGNORE INTO convos (id, ts, topic, lines, played) VALUES (?,?,?,?,?)", rows)
+                self.db.executemany("INSERT OR IGNORE INTO convos (id, ts, topic, lines, played, speakers) VALUES (?,?,?,?,?,?)", rows)
                 self.db.execute("DELETE FROM convos WHERE id>0 AND id<=?", (max(x[0] for x in rows) - 400,))       # ids only go up: old ones can go
             self.db.commit()
         except Exception:
@@ -327,9 +388,16 @@ class SocialBase:
             self.post(channel, 0, self.me()["name"], text)
             online = self._online()
             lines = next((ls for pat, ls in self.REPLY if re.search(pat, low)), self.REPLY_DEFAULT)
-            for i in range(min(len(online), r.choice([1, 1, 2, 2, 3]))):
-                b = r.choice(online)
-                self.later(r.uniform(2.5, 9) + i * r.uniform(2, 6), "general", b["id"], self._fmt(r.choice(lines), b))
+            # one to three different bots answer, each with a different line, none of the lines said in general lately
+            recent = {" ".join(x["text"].lower().split()) for x in self.db.execute("SELECT text FROM chat WHERE channel='general' ORDER BY id DESC LIMIT 40").fetchall()}
+            pool = [l for l in lines if l.lower() not in recent] or list(lines)
+            who = r.sample(online, min(len(online), r.choice([1, 1, 1, 2, 2, 3])))
+            for i, b in enumerate(who):
+                if not pool:
+                    break
+                line = r.choice(pool)
+                pool.remove(line)
+                self.later(r.uniform(2.5, 9) + i * r.uniform(2, 6), "general", b["id"], self._fmt(line, b))
         elif channel == "party":
             if not self.party:
                 raise ValueError("You're not in a party.")
@@ -344,22 +412,25 @@ class SocialBase:
             if not b or not row or row["state"] != "friend":
                 raise ValueError("You can only whisper friends.")
             self.post(channel, 0, self.me()["name"], text)
-            st = self.state_of(bid)
-            if st == "offline":
-                pass                                    # they see it when they are on; no answer now
-            elif re.search(self.WHISPER_PLAY, low):
-                kind = "play_busy" if st == "game" else "play_yes"
-                self.later(r.uniform(2, 8), channel, bid, self._fmt(r.choice(self.WHISPER[kind]), b, mins=self._mins_left(bid)))
-            else:
-                kind = "greet" if re.search(self.REPLY[0][0], low) else "default"
-                self.later(r.uniform(2, 9), channel, bid, self._fmt(r.choice(self.WHISPER[kind]), b))
+            if self.state_of(bid) != "offline":         # offline: they see it when they are on; no answer now
+                self.answer_whisper(b, text, channel)     # whisper.py: what you asked, his real numbers, never the same line twice
         else:
             raise ValueError("Unknown channel.")
         self.db.commit()
 
     def chat_view(self, channel, after=0):
         rows = self.db.execute("SELECT id, ts, sender, name, text FROM chat WHERE channel=? AND id>? ORDER BY id DESC LIMIT 120", (channel, int(after or 0))).fetchall()
-        return [dict(r) for r in reversed(rows)]
+        out = [dict(r) for r in reversed(rows)]
+        if channel == "general":                                  # who is talking: race and league (role and medal), next to the name
+            for m in out:
+                b = self.bots.get(m["sender"]) if m["sender"] else None
+                tag = self.chat_tag(b) if b else ""
+                if tag:
+                    m["tag"] = tag
+        return out
+
+    def chat_tag(self, b):
+        return ""
 
     def threads(self):
         """Whisper threads, newest first, with how many lines came in since you last looked."""

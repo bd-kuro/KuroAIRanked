@@ -857,6 +857,8 @@ class DotaLadder:
             elif what == "leave":
                 for i in list(S.party):
                     S.kick(i)
+            elif what == "smart":                          # smart whisper replies on or off (whisper.py)
+                S.set_smart(str(a.get("text") or "") == "on")
             else:
                 raise ValueError("Unknown action.")
             return self.social_view(a.get("channel"))
@@ -865,7 +867,7 @@ class DotaLadder:
         with self.lock:
             S = self.social
             S.tick()
-            out = dict(S.friends_view(), threads=S.threads(), unread=S.unread(), online=len(self.sim.sessions), me=(self.player() or {}).get("name"))
+            out = dict(S.friends_view(), threads=S.threads(), unread=S.unread(), online=len(self.sim.sessions), me=(self.player() or {}).get("name"), smart=S.smart_on())
             if channel:
                 out["channel"] = channel
                 out["messages"] = S.chat_view(channel, after)

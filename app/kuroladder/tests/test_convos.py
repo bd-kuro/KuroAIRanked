@@ -178,7 +178,9 @@ def test_one_at_a_time_and_quieter_chatter_and_replies():
         after = [m["text"] for m in msgs[mine + 1:mine + 12]]
         assert "yo" in after, "the usual replies to what you say still come: %r" % after
         assert sum(1 for x in after if x.startswith("c")) >= 2, "and the conversation goes on: %r" % after
-        check_playback(s, convo_lines(s), {c["id"]: c["lines"] for c in s.served})
+        # (the conversation still going on when the two hours are up is not finished yet)
+        done = [g for g in convo_lines(s) if not (s.convo and g["id"] == s.convo["id"])]
+        check_playback(s, done, {c["id"]: c["lines"] for c in s.served})
 
 
 def test_never_blocks_and_can_be_switched_off():
@@ -211,6 +213,74 @@ def test_own_scripts_are_well_formed():
         for sc in own:
             assert social.SocialBase._convo_clean(sc) == sc, sc
             assert all(len(l["text"]) <= 120 and "\u2014" not in l["text"] and "{" not in l["text"] for l in sc)
+
+
+class Cast(Fake):
+    """Bots with a race and a league, as the StarCraft II chat has them."""
+    RACES = ("terran", "zerg", "protoss")
+    LEAGUES = ("bronze", "silver", "gold", "platinum")
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        for i, b in self.bots.items():
+            b.update(race=self.RACES[i % 3], league=self.LEAGUES[(i // 3) % 4])
+
+    def _convo_traits(self, b):
+        return (b["race"], b["league"])
+
+    def _convo_want(self, spec):
+        return (spec.get("race"), str(spec.get("league") or "").split(" ")[0].lower())
+
+    def chat_tag(self, b):
+        return "%s, %s" % (b["race"], b["league"])
+
+
+def test_cast_is_honoured_and_longer_scripts_play():
+    with tempfile.TemporaryDirectory() as tmp:
+        # bot 20 is online and free; bot 2 is in a game (busy), bot 29 is offline
+        cast = {"A": dict(id=20, name="bot20", race="protoss", league="Gold 1"), "B": dict(id=999, name="gone", race="zerg", league="Platinum 2"),
+                "C": dict(id=29, name="bot29", race="terran", league="Bronze 3")}
+        served = [dict(script(31, 9, "ABC"), cast=cast), dict(script(32, 10, "AB"), cast=cast), dict(script(33, 4, "AB"), cast=dict(A=dict(id=20, name="someone else", race="zerg", league="Silver 1")))]
+        s = Cast(os.path.join(tmp, "a.db"), served, bots=60)
+        s.online_ids = {i: 1 for i in range(1, 29)}
+        T = 1_800_000_000.0
+        s.last = T; s.next_convo = T + 30; s.next_general = T
+        run(s, T, 1800)
+        groups = {g["id"]: g for g in convo_lines(s)}
+        assert 31 in groups and 32 not in groups, "9 lines play, 10 do not: %r" % list(groups)
+        said = {l["who"]: sender for (_, _, sender), l in zip(groups[31]["said"], served[0]["lines"])}
+        assert said["A"] == 20, "the bot the part was written for, when he is online"
+        assert s.bots[said["B"]]["race"] == "zerg" and s.bots[said["B"]]["league"] == "platinum", "else one of the same race and league"
+        assert said["C"] != 29 and s.bots[said["C"]]["race"] == "terran" and said["C"] in s.online_ids, "an offline bot does not talk"
+        a33 = {l["who"]: sender for (_, _, sender), l in zip(groups[33]["said"], served[2]["lines"])}
+        assert s.bots[a33["A"]]["race"] == "zerg", "an id with another name is not that bot"
+        msgs = s.chat_view("general")
+        assert msgs and all(m.get("tag") for m in msgs if m["sender"]), "general chat says who is talking"
+        # a save from before speakers were kept still opens, and plays its scripts
+        db = social.DB(os.path.join(tmp, "old.db"), threading.RLock())
+        db.executescript("CREATE TABLE convos (id INTEGER PRIMARY KEY, ts REAL, topic TEXT, lines TEXT, played REAL DEFAULT 0);")
+        db.execute("INSERT INTO convos VALUES (5, 1, 't', ?, 0)", (json.dumps(script(5, 3)["lines"]),))
+        db.commit(); db.close()
+        s2 = Cast(os.path.join(tmp, "old.db"), [], offline=True)
+        assert s2._convo_pick(T)[0] == 5
+
+
+def test_download_asks_for_longer_scripts():
+    from kuroladder import online
+    seen = []
+
+    class Net:
+        def call(self, path, timeout=0):
+            seen.append(path)
+            return dict(convos=[], latest=0)
+    real = online.Net
+    online.Net = Net
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            social.SocialBase._convo_download(Fake(os.path.join(tmp, "a.db")), 7)
+    finally:
+        online.Net = real
+    assert seen == ["/convos?game=dota&after=7&max=9"], seen
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """The Dota ladder's chat, friends and party: the lines Dota players say, and where the people come from."""
 
+import re
 import time
 
 from ..social import SocialBase
@@ -44,6 +45,51 @@ WHISPER = {
     "open": ["up for a game?", "you on? need a {role_me}", "gg earlier", "saw you on the ladder, nice", "queue with me later, I'm tired of randoms",
              "that last one of mine was a disaster, don't look at my history"],
 }
+# Whisper replies by what you asked (whisper.py), filled with the bot's real numbers; a line with a number he does not
+# have is skipped. {hero}, {glen} and {delta} in lastgame lines are his real last game.
+REPLY_LINES = {
+    "bot": ["yeah, one of the ladder bots lol", "bot, yeah. still {medal} though", "yep, ladder bot. still warding more than you"],
+    "greet": ["yo", "hey", "sup", "o/"],
+    "howareyou": ["just queueing", "chilling, waiting for a game", "same old. {record} so far", "good, you?"],
+    "howareyou_up": ["good, won {streak} in a row", "on a heater, {streak} straight", "{streak} wins in a row, dont jinx it"],
+    "howareyou_down": ["lost {streak} in a row, so great", "tilted. {streak} L's straight", "dont ask. {streak} losses in a row"],
+    "howareyou_busy": ["in a game rn, about {mins} min", "mid game, {mins} min left"],
+    "league": ["{medal}, {mmr} mmr", "{medal} rn", "{medal}. climbing slowly"],
+    "league_unranked": ["still calibrating, {games} of 5 done", "uncalibrated, {games}/5"],
+    "record": ["{record} so far", "{record}, {streak_text}"],
+    "record_none": ["barely played tbh"],
+    "lastgame_won": ["won, {glen} min game on {hero}", "W on {hero}. +{delta}", "won it, {hero} {glen} min"],
+    "lastgame_lost": ["lost on {hero}, {glen} min", "L. {hero} game, -{delta}", "lost. our mid fed, as usual"],
+    "lastgame_none": ["havent played in a while", "no games in the last few hours"],
+    "again": ["already told u lol"],
+    "play_yes": ["sure, inv me", "yeah send the invite", "down. inv", "ok one sec, invite me"],
+    "play_busy": ["in a game rn, give me about {mins} min", "mid game, {mins} min", "can't, about {mins} min left on this one"],
+    "thanks": ["np", "anytime", "gl"],
+    "gg": ["gg", "gg wp"],
+    "bye": ["gn", "cya", "later"],
+    "laugh": ["lol", "lmao", "xd"],
+    "insult": ["lol ok", "big talk", "1v1 mid then", "says the {medal_me}"],
+    "question": ["no idea tbh", "depends on the draft", "hm, not sure"],
+    "default": ["lol", "fair", "true", "same honestly", "you queueing tonight?", "what role are you playing these days?", "nice"],
+    "open": ["up for a game?", "you on? need a {role_me}", "queue with me later, tired of randoms"],
+    "open_won": ["just won a {glen} min game on {hero}, feeling good", "+{delta} on {hero} just now"],
+    "open_lost": ["just lost on {hero}. need someone to tell me it's fine", "that last one of mine was a disaster, don't look at my history"],
+}
+TIPS = {
+    1: ["farm the safelane, stack camps, and dont fight before your item timing", "buy bkb before the big fights if they have stuns, not after 3 deaths",
+        "carry a tp scroll and push a lane before you go to the jungle"],
+    2: ["last hit and deny, take the runes, rotate when one is up", "dont trade badly before 6, then gank with the rune", "buy a bottle and keep the runes"],
+    3: ["even a lost lane gives you levels. stay alive and get a blink or a defensive item", "make space with smokes, so your carry can farm",
+        "pipe or crimson if they have a lot of magic or physical damage"],
+    4: ["pull or stack early, then rotate with a smoke to a lane with no tp", "carry a tp and help your cores fight", "ward their jungle when you are ahead"],
+    5: ["ward high ground near their jungle and rosh, and deward their spots", "stand behind your cores, buy glimmer or force staff",
+        "buy the wards and the smoke even when nobody thanks you"],
+    0: ["buy a tp scroll every game", "smoke at 12 min and gank. nobody does it, it works", "watch the minimap and dont facecheck the river without vision"],
+}
+ROLE_WORDS = {1: r"\b(carry|pos ?1|safelane|farm|farming|bkb)\b", 2: r"\b(mid|pos ?2|rune|runes|bottle)\b", 3: r"\b(offlane|offlaner|pos ?3)\b",
+              4: r"\b(pos ?4|soft support|gank|roam)\b", 5: r"\b(pos ?5|hard support|support|ward|wards|warding)\b"}
+MANNERS = ["quiet", "friendly", "neutral", "meme", "salty", "toxic", "tryhard"]
+
 REQUEST_NOTE = ["gg, add me", "good game, you actually played your role", "wp, queue again sometime?", "you were the only one who bought wards", "nice {hero}, add me",
                 "that was a fun one. friends?", "respect, even though you beat us"]
 PARTY = {
@@ -59,6 +105,40 @@ ROLE_NAMES = {1: "carry", 2: "mid", 3: "offlane", 4: "soft support", 5: "hard su
 class Social(SocialBase):
     CONVO_GAME = "dota"
     GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY = GENERAL, REPLY, REPLY_DEFAULT, WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY
+    REPLY_LINES = REPLY_LINES
+
+    # ------------------------------------------------------------------ the bot's real numbers (whisper.py)
+    def whisper_facts(self, b):
+        from .ladder import hero_name, medal_label
+        ranked, streak = self.is_ranked(b), b.get("streak", 0)
+        w, l = b.get("wins", 0), b.get("losses", 0)
+        rec = (b.get("recent") or [None])[0]
+        last = dict(won=bool(rec[1]), hero=hero_name(rec[3]), mins=max(1, round((rec[4] or 0) / 60)), delta=rec[2], ago=time.time() - rec[0]) if rec else None
+        manner = MANNERS[(b["id"] * 7) % len(MANNERS)]
+        fmt = dict(medal=medal_label(b.get("mmr", 0)) if ranked else None, mmr=round(b.get("mmr", 0)) if ranked else None, games=w + l, record="%d-%d" % (w, l),
+                   streak=abs(streak), streak_text="won %d in a row" % streak if streak >= 2 else "lost %d in a row" % -streak if streak <= -2 else "up and down",
+                   medal_me=self.me()["label"], role_me=self.me()["role"])
+        if last:
+            fmt.update(hero=last["hero"], glen=last["mins"], delta=abs(round(last["delta"])) if last["delta"] else None)
+        fmt = {k: v for k, v in fmt.items() if v is not None}
+        send = dict(medal=medal_label(b.get("mmr", 0)) if ranked else "Uncalibrated", role=b.get("role") or 1,
+                    heroes=[hero_name(h) for h in (b.get("pool") or [])[:3]], manner=manner, streak=streak)
+        return dict(ranked=ranked, streak=streak, games=w + l, manner=manner, last=last, fmt=fmt, send=send)
+
+    def _rec_kw(self, rec):
+        from .ladder import hero_name
+        return dict(hero=hero_name(rec[3])) if rec and rec[3] else {}
+
+    def advice_lines(self, b, text, f):
+        low = text.lower()
+        role = next((k for k, pat in ROLE_WORDS.items() if re.search(pat, low)), 0)
+        from ..whisper import best_tips
+        return best_tips(TIPS[role] + (TIPS[0] if role else []), text)
+
+    def whisper_me(self):
+        from .ladder import medal_label
+        p = self.L.player() or {}
+        return dict(medal=medal_label(p.get("mmr", 0)) if p and not p.get("placements_left") else "")
 
     def __init__(self, ladder):
         self.L = ladder
@@ -96,6 +176,18 @@ class Social(SocialBase):
                     hero=hero_name(self.rng.choice(b["pool"])) if b.get("pool") else "Pudge",
                     medal=medal_label(b.get("mmr", 0)) if b and self.is_ranked(b) else "uncalibrated",
                     other=self.rng.choice([r for r in ("NA", "EU", "CN", "KR") if r != b.get("region")]))
+
+    # who plays a part of a downloaded conversation (a role and a medal), and the tag next to a name in general chat
+    def _convo_traits(self, b):
+        from .ladder import medal_label
+        return (b.get("role"), medal_label(b.get("mmr", 0)).split(" ")[0].lower() if self.is_ranked(b) else "")
+
+    def _convo_want(self, spec):
+        return (spec.get("role"), str(spec.get("medal") or "").split(" ")[0].lower())
+
+    def chat_tag(self, b):
+        from .ladder import medal_label
+        return "%s, pos %s" % (medal_label(b.get("mmr", 0)) if self.is_ranked(b) else "Uncalibrated", b.get("role") or "?")
 
     def mins_left(self, bid):
         for g in self.L.sim.live:
