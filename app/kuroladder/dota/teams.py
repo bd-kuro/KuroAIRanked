@@ -103,10 +103,12 @@ class Teams:
                 pts INTEGER DEFAULT 0, played INTEGER DEFAULT 0, lw INTEGER DEFAULT 0, ll INTEGER DEFAULT 0,
                 activity REAL DEFAULT 2, tz INTEGER DEFAULT 0, region TEXT DEFAULT '', founded INTEGER DEFAULT 0, since REAL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS tmatches (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, a INTEGER, b INTEGER, winner INTEGER,
-                tier TEXT, week INTEGER, mine INTEGER DEFAULT 0, da REAL DEFAULT 0);
+                tier TEXT, week INTEGER, mine INTEGER DEFAULT 0, da REAL DEFAULT 0, db REAL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS tmatches_a ON tmatches(a);
             CREATE INDEX IF NOT EXISTS tmatches_b ON tmatches(b);
         """)
+        if "db" not in [r[1] for r in self.db.execute("PRAGMA table_info(tmatches)")]:
+            self.db.execute("ALTER TABLE tmatches ADD COLUMN db REAL DEFAULT 0")
         if not self.db.execute("SELECT 1 FROM teams LIMIT 1").fetchone():
             self._create()
         self.L.set_kv("teams_version", VERSION)
@@ -225,7 +227,7 @@ class Teams:
             t["act_games"] += 1
             if self.placed(t):
                 t["peak"] = max(t["peak"] or 0.0, t["mmr"])
-        return (ts, a["id"], b["id"], a["id"] if a_won else b["id"], "ranked", -1, mine, round(da, 1))
+        return (ts, a["id"], b["id"], a["id"] if a_won else b["id"], "ranked", -1, mine, round(da, 1), round(db, 1))
 
     def _write(self, teams):
         self.db.executemany("UPDATE teams SET mmr=?, wins=?, losses=?, act_games=?, peak=? WHERE id=?",
@@ -312,7 +314,7 @@ class Teams:
             h += 1
         if games:
             self._write(moved.values())
-            self.db.executemany("INSERT INTO tmatches (ts,a,b,winner,tier,week,mine,da) VALUES (?,?,?,?,?,?,?,?)", games)
+            self.db.executemany("INSERT INTO tmatches (ts,a,b,winner,tier,week,mine,da,db) VALUES (?,?,?,?,?,?,?,?,?)", games)
 
     # ------------------------------------------------------------------ league weeks
     def _open_week(self, c, ts):
@@ -602,7 +604,7 @@ class Teams:
         else:
             row = self._ranked_result(a, b, won, time.time(), mine=1)
             self._write([a, b])
-            self.db.execute("INSERT INTO tmatches (ts,a,b,winner,tier,week,mine,da) VALUES (?,?,?,?,?,?,?,?)", row)
+            self.db.execute("INSERT INTO tmatches (ts,a,b,winner,tier,week,mine,da,db) VALUES (?,?,?,?,?,?,?,?,?)", row)
         m["games"] = m.get("games", 0) + 1
         m["wins"] = m.get("wins", 0) + int(won)
         self.L.set_kv("my_team", m)
@@ -631,7 +633,7 @@ class Teams:
             names = {r["id"]: r["name"] for r in self.db.execute("SELECT id, name FROM teams WHERE id IN (%s)" % ",".join(str(int(i)) for i in ids))} if ids else {}
             out["recent"] = [dict(ts=r["ts"], opp=names.get(r["b"] if r["a"] == t["id"] else r["a"], "a disbanded team"), won=r["winner"] == t["id"],
                                   league=TIER_NAME.get(r["tier"]) if r["tier"] in ("chal", "pro") else None,
-                                  delta=(r["da"] if r["a"] == t["id"] else None) if r["tier"] == "ranked" else None, mine=bool(r["mine"])) for r in rows]
+                                  delta=(r["da"] if r["a"] == t["id"] else r["db"]) if r["tier"] == "ranked" else None, mine=bool(r["mine"])) for r in rows]
             out["rank"] = self._rank_of(t)
         return out
 
