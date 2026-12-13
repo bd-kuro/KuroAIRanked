@@ -176,16 +176,26 @@ return function(Mock, engineDir, coreDir, overlayDir)
 		u._pid = pid
 		local byName, bySlot = {}, {}
 		local list = hd.abilities or {}
-		local slot = 0
+		local slot = 6
+		-- the bar as the game lays it out: the data's slot (1..6) is the 0-based slot + 1; the rest after it
 		for _, an in ipairs(list) do
 			local row = Data[an] or {}
 			local l = (o.abLevels and o.abLevels[an]) or defaultLevel(row, u._level)
 			if row.flags and row.flags.notLearnable then l = (o.abLevels and o.abLevels[an]) or (row.ult and defaultLevel(row, u._level)) or 1 end
-			local a = newAb(u, an, l, slot, false)
+			local s0
+			if type(row.slot) == "number" and row.slot >= 1 and row.slot <= 6 and bySlot[row.slot - 1] == nil then s0 = row.slot - 1
+			else s0 = slot slot = slot + 1 end
+			local a = newAb(u, an, l, s0, false)
 			if o.hidden and o.hidden[an] ~= nil then a._hidden = o.hidden[an] end
-			bySlot[slot] = a
+			bySlot[s0] = a
 			byName[an] = a
-			slot = slot + 1
+		end
+		for s0, an in pairs(o.slots or {}) do              -- a spell put in a given slot (Rubick's stolen spell ...)
+			local row = Data[an] or {}
+			local a = newAb(u, an, (o.abLevels and o.abLevels[an]) or defaultLevel(row, u._level), s0, false)
+			a._hidden = false
+			bySlot[s0] = a
+			byName[an] = a
 		end
 		for an, l in pairs(o.extra or {}) do               -- abilities off the bar (stolen spells, invoked spells ...)
 			local a = newAb(u, an, l, slot, false)
