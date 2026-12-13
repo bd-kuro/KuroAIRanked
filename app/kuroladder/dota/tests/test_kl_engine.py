@@ -689,3 +689,82 @@ def test_five_against_five_runs_clean(kind):
     assert not list(out["log"].values()), list(out["log"].values())
     assert (out["errors"], out["violations"], out["engineErrors"], out["idle"]) == (0, 0, 0, 0), dict(out)
     assert out["swingCancels"] == 0 and out["castCancels"] == 0 and out["casts"] >= 5, dict(out)
+
+
+# ------------------------------------------------------------------------------------------------ install and lineup
+def test_the_build_installs_the_engine_and_wraps_every_mode():
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    from kuroladder.dota import setup
+    dest = os.path.join(tempfile.mkdtemp(prefix="kl_build_"), "bots")
+    setup.build_pinned(dest)
+    for rel in ("kl/entry.lua", "kl/brain.lua", "kl/mech/attack.lua", "kl/heroes/generic.lua", "kl/data/abilities.lua", "kl/roles/base.lua",
+                "kl/team/init.lua", "mode_evasive_maneuvers_generic.lua", "mode_defend_ally_generic.lua"):
+        assert os.path.isfile(os.path.join(dest, rel)), rel
+    for f, name, _, _ in setup.ENGINE_MODES:
+        text = open(os.path.join(dest, f), encoding="utf-8").read()
+        assert "KLE.ModeDesire('%s'" % name in text, f
+        # the engine's wrapper is the outermost: nothing of ours wraps GetDesire after it
+        assert text.rfind("KLE.ModeDesire") > text.rfind("KuroS.Desire("), f
+    text = open(os.path.join(dest, "ability_item_usage_generic.lua"), encoding="utf-8").read()
+    assert "KLE.AbilityThink" in text and "KLE.OwnsItem" in text
+    # every engine file compiles under LuaJIT and Lua 5.1 (no goto, no 5.2+ syntax)
+    import importlib
+    for rt in kh.RUNTIMES:
+        lua = importlib.import_module("lupa." + rt).LuaRuntime()
+        check = lua.eval("function(src, name) local f, err = loadstring(src, name) return err end")
+        for base, _, files in os.walk(os.path.join(dest, "kl")):
+            for f in files:
+                assert check(open(os.path.join(base, f), encoding="utf-8").read(), f) is None, f
+    # the lineup switch
+    text = setup.render_lineup("L1", ["a"], ["b"], skill={"radiant": 4000, "dire": 4000}, engine={"npc_dota_hero_lina": "kl", "dire": "base", "x": "nonsense"})
+    assert "Customize.KuroEngine = {" in text and "['npc_dota_hero_lina'] = 'kl'" in text and "['dire'] = 'base'" in text and "nonsense" not in text
+    assert "['default'] = 'kl'" in setup.render_lineup("L1", ["a"], ["b"], engine="kl")
+    assert "KuroEngine" not in setup.render_lineup("L1", ["a"], ["b"])
+
+
+def test_frame_cost(kind):
+    """The whole loop of one laning bot, averaged over a minute of frames, stays far under a frame's budget
+    (the arena's own physics is in this number too)."""
+    import time
+    a = lane(kind, mmr=5000, perfect=False, loc=[-900, -900])
+    a.run(kh.WAVES)
+    a.run("lane_minutes(0.2)")
+    t = time.perf_counter()
+    a.run("lane_minutes(1)")
+    per_frame = (time.perf_counter() - t) / 1800
+    assert per_frame < (0.0006 if kind == "luajit21" else 0.002), per_frame
+
+
+def test_trace_lines_and_pings_for_the_grader(kind):
+    """At 5:00 a bot writes its KLS line (chat, knob trace) and its counters as map pings (knob trace_ping) that
+    tools/replay_trace.py decodes; the older kinds still decode as before."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    import replay_trace as rtr
+    a = lane(kind, time=280, knobs={"trace": 1, "trace_ping": 1, "trace_ping_gap": 0}, loc=[-900, -900])
+    a.run(kh.WAVES)
+    chat, pings = a.run("lane_minutes(0.6) return S.W.chat, S.W.pings")
+    lines = [c[2] for c in chat.values() if c[2].startswith("KLS 5 ")]
+    assert len(lines) == 1 and " pos=2 " in lines[0] and "seen=" in lines[0] and "den=" in lines[0]
+    got = dict(rtr.decode(p[2], p[3]) for p in pings.values() if rtr.decode(p[2], p[3]))
+    assert {"kl_lh_seen", "kl_lh_tried", "kl_lh_miss", "kl_deny_chances", "kl_denies"} <= set(got)
+    seen = int(lines[0].split("seen=")[1].split()[0])
+    assert got["kl_lh_seen"] == seen
+    assert rtr.decode(-8200 + 50 * 11, -8200 + 25 * 44) == ("lh10", 44)
+
+
+def test_installed_wrappers_fall_back_under_the_old_mock():
+    """The installed files (build_pinned) with a Sniper, who runs the engine by default, under the old constant mock,
+    which has none of the engine's API: the engine fails five times, each time the frame goes to the old base, and
+    the bot then plays on the old base. No error reaches Dota, and the other nine bots never ran the engine."""
+    import harness as hz
+    rt = hz.Runtime("luajit21")
+    sk = hz.default_skill()
+    sk["npc_dota_hero_sniper"] = 5200
+    g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60)
+    for _ in range(20):
+        g.tick(0.5)
+    b = g.bot(0)
+    assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
+    assert all(g.bot(p).klActive is False and g.bot(p).klErrors is None for p in range(1, 10))
+    assert not rt.diag()["errors"]

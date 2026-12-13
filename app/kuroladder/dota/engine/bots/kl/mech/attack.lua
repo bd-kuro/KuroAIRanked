@@ -48,9 +48,11 @@ function M.Committed(ctx)
 	if not U.valid(s.target) then s.target = nil return false end
 	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then s.target = nil return false end
 	if s.animAt == nil then
+		-- in reach with the attack (about) ready: from here the turn and the swing belong to the hit
 		local tl = s.target:GetLocation()
-		if U.dist(ctx.me.loc, tl) <= U.reach(ctx.bot, s.target) + 10 and U.angleTo(ctx.bot, tl) <= 12 then
-			s.animAt = max(t, s.ready)
+		if U.dist(ctx.me.loc, tl) <= U.reach(ctx.bot, s.target) + 15 and t >= s.ready - 0.05 then
+			s.animAt = max(t, s.ready) + U.turnTime(ctx.bot, tl, ctx.turnRate) * 1.5
+			s.heldAt = t
 		elseif t > s.startedAt + 3 then
 			s.target = nil
 			return false
@@ -58,8 +60,7 @@ function M.Committed(ctx)
 			return false
 		end
 	end
-	if t < s.animAt then return false end
-	if t > s.animAt + ctx.me.ap + 0.2 then s.target = nil return false end      -- it should have fired: the game dropped it
+	if t > s.animAt + ctx.me.ap + 0.25 then s.target = nil return false end     -- it should have fired: the game dropped it
 	return true
 end
 -- A swing was ordered and the bot is still walking or turning to it.
