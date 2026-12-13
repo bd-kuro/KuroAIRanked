@@ -701,6 +701,15 @@ end
 -- solo_share roll, and an Immortal team 12k ahead spent eight minutes on three lanes at once.
 -- Returns the lane, or nil. Not while that lane is high ground the team may not go up (then it is the map or Roshan).
 local groupAt, groupLane, lastGroup = {}, {}, {}
+-- a lane of theirs with both outer towers down: their high ground is in reach there
+local function t2Open()
+	local tw = laneTables()
+	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local ids = tw[l] or {}
+		if ids[2] ~= nil and not standing(GetTower(GetOpposingTeam(), ids[1])) and not standing(GetTower(GetOpposingTeam(), ids[2])) then return true end
+	end
+	return false
+end
 local function t3Down()
 	local tw = laneTables()
 	for _, l in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
@@ -1002,7 +1011,10 @@ function M.RoshanState(bot)
 		r.call = nil
 		-- a call nobody could act on is not repeated every minute: the second in a row buys a long pause
 		r.lapsed = (r.lapsed or 0) + 1
-		r.restAt = t + (r.lapsed >= 2 and knob("rosh_backoff", 150) or knob("rosh_rest", 20))
+		-- (L1, 935 on 2.9: three lapsed calls at 37, 38 and 42 min, each pulling the team off a won map; Roshan was
+		-- never killed and the game ran 54 minutes. A lapse now costs a real pause, and the third ends the calls for
+		-- eight minutes, unless the person on the team calls him.)
+		r.restAt = t + (r.lapsed >= 3 and knob("rosh_giveup", 480) or r.lapsed >= 2 and knob("rosh_backoff", 150) or knob("rosh_lapse_rest", 90))
 		note(bot, "KLR call lapsed (" .. r.lapsed .. ")", M.PING.rosh_lapsed, r.lapsed)
 	end
 	-- the latch: three hitting, or two hitting with two more healthy ones on their way to him (the call brought them)
@@ -1289,7 +1301,8 @@ function M.Objective(bot)
 		lane = (okP and pl) or M.TeamLane(bot)
 		kind, loc, why = "highground", GetLaneFrontLocation(team, lane, 0), aegis and "the Aegis" or "a barracks is down"
 	elseif not roshanDead() and t >= 60 * math.max(knob("roshan_from", 18), slope("roshan_start", 31, 26, s)) and mine >= theirs and not behind
-	and knob("roshan", 1) == 1 and not (roshRec(bot).never) then
+	and knob("roshan", 1) == 1 and not (roshRec(bot).never) and not (roshRec(bot).restAt ~= nil and t < roshRec(bot).restAt)
+	and not (M.Ahead(bot) and knob("siege_before_rosh", 1) == 1 and t2Open()) then
 		kind, loc, why = "roshan", pitLoc(roshRec(bot)), "Roshan is up"
 	elseif behind and mine - theirs < 1 then
 		kind, why = "farm", "behind: farm and wait for a pick"
