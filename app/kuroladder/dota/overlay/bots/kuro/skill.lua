@@ -288,6 +288,16 @@ function M.Ahead(bot)
 	return aheadIs[team]
 end
 
+-- The other team is clearly ahead on what everyone can see (the same test as M.Ahead, the other way round).
+function M.Behind(bot)
+	local team, t = bot:GetTeam(), DotaTime()
+	if t < 60 * knob("ahead_from", 18) then return false end
+	local other = GetOpposingTeam()
+	local kills = teamKills(other) - teamKills(team)
+	local towers = towersUp(other) - towersUp(team)
+	return (kills >= knob("ahead_kills", 8) and towers >= 0) or towers >= knob("ahead_towers", 2)
+end
+
 -- Closing out. When the other team is missing heroes for long enough to lose buildings, the whole team drops what
 -- it is doing and takes the lane together: towers, barracks, the Ancient. This is not a style choice and no bot
 -- talks itself out of it: three more alive at any time after the lanes, two more from the mid game, and from
@@ -1089,6 +1099,9 @@ function M.PlanMember(bot, goal)
 		local quick = p.goal == "gank" or p.goal == "smoke"
 		local lo, hi = knob("plan_join_lo", 0.55), knob("plan_join_hi", 0.95)
 		if quick then lo, hi = knob("plan_join_gank_lo", 0.75), knob("plan_join_gank_hi", 0.95) end
+		-- a siege is the five of them on one lane: fewer go than for a short call (O2: the leading team was four
+		-- together 44% of 30-40 and 57% after 40, real 22-23%)
+		if p.goal == "siege" then lo, hi = knob("plan_join_siege_lo", 0.55), knob("plan_join_siege_hi", 0.8) end
 		local chance = lo + (hi - lo) * sk + ((per and per.team or 0.5) - 0.5) * knob("plan_join_team", 0.4)
 		m = { on = RandomFloat(0, 1) < math.max(knob("plan_join_min", 0.35), math.min(1, chance)), at = DotaTime() }
 		p.members[pid] = m
@@ -1112,7 +1125,11 @@ local function pushWanted(bot, s)
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
 	if t > late + knob("late_all", 14) then need = 0 end
 	if aegis and knob("aegis_push", 1) == 1 then need = math.min(need, 1) end
-	if lead >= need and knob("obj_team", 1) == 1 and numbers >= knob("obj_team_numbers", 1) then return M.TeamLane(bot), "push" end
+	-- a team behind on the board goes together only with two up (O2: Radiant's push plans had a median of one hero
+	-- and lasted 12 s)
+	local least = knob("obj_team_numbers", 1)
+	if M.Behind(bot) then least = math.max(least, knob("obj_team_behind", 2)) end
+	if lead >= need and knob("obj_team", 1) == 1 and numbers >= least then return M.TeamLane(bot), "push" end
 	if knob("tempo", 1) == 1 and t >= knob("tempo_from", 20) and t < knob("tempo_until", 30) and numbers >= 0
 	and aliveCount(bot:GetTeam()) >= 4 then
 		local m = math.floor(t)
@@ -1190,14 +1207,29 @@ function M.PlanThink(bot)
 		end
 	end
 	if r.call ~= nil or r.latch ~= nil then return end
+	-- A siege is an event, not a state: it lasts plan_siege_time (with the Aegis, while the Aegis is held), and the
+	-- next one waits plan_siege_gap (150 s at the bottom to 105 at the top).
 	if glane ~= nil then
-		if p == nil or p.goal ~= "siege" or p.lane ~= glane then planMake(bot, "siege", glane, nil, "group " .. (LANE_NAME[glane] or "?")) end
-		return
-	end
-	if p ~= nil and p.goal == "siege" then planDrop(bot, "group over") p = nil end
+		local aegis = M.TeamHasAegis(bot)
+		if p ~= nil and p.goal == "siege" then
+			p.lane = glane
+			return
+		end
+		local nextAt = planLook[team .. "siege"]
+		if aegis or nextAt == nil or t >= nextAt then
+			local secs = (not aegis) and knob("plan_siege_time", 75) or nil
+			planMake(bot, "siege", glane, secs, (aegis and "aegis, " or "") .. "group " .. (LANE_NAME[glane] or "?"))
+			planLook[team .. "siege"] = t + (secs or 0) + slope("plan_siege_gap", 150, 105, s)
+			return
+		end
+	elseif p ~= nil and p.goal == "siege" then planDrop(bot, "group over") p = nil end
+	if p ~= nil and p.goal == "siege" then return end
 	local lane, kind = pushWanted(bot, s)
 	if p ~= nil then
 		if lane == p.lane and kind ~= nil then p.badSince = nil return end
+		-- a plan is given the time to get there (the third-nearest's walk) before it can be dropped
+		if p.lane ~= nil and p.walkUntil == nil then p.walkUntil = p.made + teamTravel(bot, GetLaneFrontLocation(team, p.lane, 0)) end
+		if p.walkUntil ~= nil and t < p.walkUntil and knob("plan_walk_hold", 1) == 1 then return end
 		p.badSince = p.badSince or t
 		if t - p.badSince > knob("plan_hold", 3) + (1 - s) * knob("plan_react", 8) then planDrop(bot, "no longer on") end
 		return

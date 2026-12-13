@@ -938,7 +938,7 @@ def test_aegis_and_a_lead_group_the_team_and_entries_need_creeps(rt):
     the building it would hit."""
     def game(minute, aegis=False, ahead=False, front=0.55, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "roshan": 0, "free_towers": 0,
-              "plan_join_lo": 1, "plan_join_hi": 1, "tempo": 0, "obj_team": 0, "ganks": 0, "defend": 0}
+              "plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1, "tempo": 0, "obj_team": 0, "ganks": 0, "defend": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(5400), knobs=kn)
         g.set_time(minute * 60)
@@ -1757,7 +1757,7 @@ def test_team_plans(rt):
     assert 0.45 <= lo <= 0.7 and hi >= 0.88 and 0.6 <= hi_loner <= hi - 0.1, (lo, hi, hi_loner)
     rt.reset()
     # the caller: a support when everyone is alike
-    g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1})
+    g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1})
     owner = S(g).PlanOwner(g.with_bot(0))
     assert owner._pid in (3, 4)
     # Roshan: any healthy bot may call it (O2: Dire's caller never did); one plan comes of it
@@ -1785,7 +1785,7 @@ def test_team_plans(rt):
     chat = rt.diag()["chat"]
     assert any("KLR never" in c for c in chat) and any("KLR wait: never" in c for c in chat), chat[:6]
     # a pick at minute 24, top team: a push plan on the team's lane, followers there and nowhere else
-    g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
+    g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
     for pid in range(5):
         g.desire(pid, "push_mid", 0.3)
     pl = S(g).PlanOf(g.with_bot(0))
@@ -1795,15 +1795,15 @@ def test_team_plans(rt):
         assert g.desire(pid, PUSH[lane], 0.3) >= 0.76, pid
         for other in set(PUSH.values()) - {PUSH[lane]}:
             assert g.desire(pid, other, 0.3) == pytest.approx(0.3), (pid, other)
-    # they respawn: the plan is dropped within a few seconds (3 + 8 x (1 - skill))
+    # they respawn: the plan is dropped a few seconds (3 + 8 x (1 - skill)) after the team's walk there
     g.event("respawn", pid=9)
-    for step in range(8):
+    for step in range(60):
         g.W.time = g.W.time + 1
         for pid in range(5):
             g.desire(pid, "push_mid", 0.3)
     assert S(g).PlanOf(g.with_bot(0)) is None
     # a siege after 30 (the old group rule): followers on one lane at 0.84, farm capped; not without plans' followers
-    g = plan_game(rt, 5400, 32, ahead=True, t3=True, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0})
+    g = plan_game(rt, 5400, 32, ahead=True, t3=True, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1, "roshan": 0})
     for pid in range(5):
         g.desire(pid, "farm", 0.7)
     lane = S(g).Group(g.with_bot(0))
@@ -1811,6 +1811,45 @@ def test_team_plans(rt):
     for pid in range(5):
         assert g.desire(pid, PUSH[lane], 0.3) >= 0.84 and g.desire(pid, "farm", 0.7) <= 0.4, pid
     clean(rt, "plans")
+
+
+def test_plans_are_events_not_states(rt):
+    """O2 (6000 on 1.8): the leading team was four together 44% of 30-40 and 57% after 40 (real 22-23%); the
+    trailing team's push plans had a median of one hero and lasted 12 s. Now a siege lasts 75 s and the next waits
+    105-150 s (not with the Aegis); about 0.55-0.8 follow a siege; a team behind on the board goes together only with
+    two up; a push plan is not dropped before the team's walk to it."""
+    S = lambda g: g.S(R)
+    g = plan_game(rt, 5400, 32, ahead=True, t3=True, knobs={"roshan": 0, "tempo": 0})
+    for pid in range(5):
+        g.desire(pid, "farm", 0.7)
+    pl = S(g).PlanOf(g.with_bot(0))
+    assert pl is not None and pl.goal == "siege"
+    on = 0
+    for second in range(0, 600, 5):
+        g.W.time = 32 * 60 + second
+        for pid in range(5):
+            g.desire(pid, "farm", 0.7)
+        p = S(g).PlanOf(g.with_bot(0))
+        on += 1 if (p is not None and p.goal == "siege") else 0
+    share = on / 120.0
+    assert 0.25 <= share <= 0.5, share                 # 75 s on, then 105-150 s off
+    # followers of a siege, over 300 sieges: about 0.79 at 5400 (0.55 .. 0.8)
+    n = 0
+    for i in range(300):
+        S(g).PlanMake(g.with_bot(1), "siege", hz.LANE_MID, 60, "test")
+        n += 1 if S(g).PlanMember(g.with_bot(1)) else 0
+    assert 0.65 <= n / 300.0 <= 0.88, n / 300.0
+    # behind on the board, one of theirs dead: no push plan; two dead: one
+    def behind(dead):
+        h = plan_game(rt, 5400, 24, dead=dead, knobs={"roshan": 0, "tempo": 0, "obj_team_lo": 1, "obj_team_hi": 1})
+        h.event("kills", pid=6, n=12)
+        quiet(h, 0)
+        for pid in range(5):
+            h.desire(pid, "push_mid", 0.3)
+        p = S(h).PlanOf(h.with_bot(0))
+        return p is not None and p.goal == "push"
+    assert not behind(1) and behind(2)
+    clean(rt, "plans are events")
 
 
 def test_the_aegis_is_used(rt):
@@ -2296,7 +2335,7 @@ def test_defend_is_a_team_plan(rt):
     followers want the roam mode (our gank/defend Think) at 0.78-0.86 and walk to the tower, then take on the
     weakest of them there. When they leave, the plan is dropped a few seconds later. Not with more of them there
     than we have alive."""
-    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
+    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
     tw = g.W.towers[R][3]._loc
     for i, pid in enumerate((5, 6)):
         g.event("place", pid=pid, x=tw.x + 300 + 100 * i, y=tw.y + 300, seconds=999)
@@ -2320,7 +2359,7 @@ def test_defend_is_a_team_plan(rt):
             g.desire(pid, "farm", 0.5)
     assert g.S(R).PlanOf(g.with_bot(0)) is None
     # four of theirs at it with three of us alive: no plan
-    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
+    g = plan_game(rt, 4000, 20, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "plan_join_siege_lo": 1, "plan_join_siege_hi": 1, "roshan": 0, "ganks": 0, "tempo": 0})
     for pid in (0, 1):
         g.event("dead_for", pid=pid, seconds=60)
     for i, pid in enumerate((5, 6, 7, 8)):
