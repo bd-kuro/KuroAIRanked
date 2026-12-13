@@ -1704,6 +1704,7 @@ local function track(bot)
 					local fw, n = bot.kuroFarmWhy or {}, math.max(1, bot.kuroFarmN or 0)
 					local pct = function(k) return math.floor(100 * (fw[k] or 0) / n + 0.5) end
 					return " wl" .. pct("wl") .. " wt" .. pct("wt") .. " wc" .. pct("wc") .. " e" .. (fw.e or 0) .. " c" .. (fw.c or 0)
+						.. " ga" .. (fw.ga or 0) .. " gw" .. (fw.gw or 0) .. " pa" .. (fw.pa or 0)
 						.. " f" .. math.floor(100 * (bot.kuroFarmN or 0) / math.max(1, bot.kuroFrames or 0) + 0.5)
 				end)(), true)
 			code(bot, M.PING["lh" .. ((bot.kuroWindow + 1) * 10)], bot:GetLastHits())

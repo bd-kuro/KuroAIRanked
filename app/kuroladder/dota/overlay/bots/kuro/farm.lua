@@ -216,12 +216,25 @@ local function pick(bot)
 		-- away used to be given up half killed); the walk itself has its own limit
 		local kc = bot.kuroCamp
 		if kc.arrived == nil and GetUnitToLocationDistance(bot, camps[kc.idx].location) <= 500 then kc.arrived = t end
-		local inTime = (kc.arrived ~= nil and t - kc.arrived < knob("kfarm_camp_time", 35)) or (kc.arrived == nil and t - kc.at < knob("kfarm_camp_walk", 25))
+		-- The walk's clock runs only while the bot is walking in this loop (kc.walked, counted in F.Think): a push, a
+		-- plan or a fight in between no longer uses it up (S3: bots set off for camps and cleared 0-5 per 10 minutes).
+		-- A wall-clock limit still ends a camp left for good.
+		local walked = (knob("kfarm_walk_clock", 1) == 1) and (kc.walked or 0) or (t - kc.at)
+		local inTime = (kc.arrived ~= nil and t - kc.arrived < knob("kfarm_camp_time", 35))
+			or (kc.arrived == nil and walked < knob("kfarm_camp_walk", 25) and t - kc.at < knob("kfarm_camp_wall", 75))
 		if inTime and cleared[kc.idx] ~= math.floor(t / 60) then
 			campClaim[kc.idx] = { pid = bot:GetPlayerID(), at = t }
 			return { kind = "camp", idx = kc.idx, loc = camps[kc.idx].location }
 		end
-		if not inTime then bot.kuroCampSkip = { idx = kc.idx, at = t } end      -- out of time there: not that one again at once
+		if not inTime then
+			bot.kuroCampSkip = { idx = kc.idx, at = t }                  -- out of time there: not that one again at once
+			-- trace: why the camp was given up (ga after arriving, gw on a walk that ran out, pa pulled away: the loop
+			-- had not run for a while)
+			local fw = bot.kuroFarmWhy or {}
+			bot.kuroFarmWhy = fw
+			local k = kc.arrived ~= nil and "ga" or ((t - (bot.kuroFarmThinkAt or -1000) > 3) and "pa" or "gw")
+			fw[k] = (fw[k] or 0) + 1
+		end
 		if campClaim[kc.idx] ~= nil and campClaim[kc.idx].pid == bot:GetPlayerID() then campClaim[kc.idx] = nil end
 		bot.kuroCamp, bot.kuroCampDone = nil, t
 	end
@@ -303,6 +316,13 @@ function F.Desire(bot, base)
 		local okG, gl = pcall(S.Group, bot)
 		if okG and gl ~= nil then bot.kuroFarm = nil return nil end
 	end
+	if okS and S and S.PlanOf and S.PlanMember then  -- nor while it follows one of the team's plans
+		local okP, pl = pcall(S.PlanOf, bot)
+		if okP and pl ~= nil and pl.goal ~= "gank" and pl.goal ~= "smoke" then
+			local okM, on = pcall(S.PlanMember, bot)
+			if okM and on then bot.kuroFarm = nil return nil end
+		end
+	end
 	if okS and S and S.RoshanState then             -- nor through a Roshan that is being killed
 		local okR, rs = pcall(S.RoshanState, bot)
 		if okR and type(rs) == "table" and (rs.latch ~= nil or (rs.call ~= nil and S.RoshanBusy and S.RoshanBusy(bot))) then bot.kuroFarm = nil return nil end
@@ -367,6 +387,8 @@ function F.Desire(bot, base)
 	local target = pick(bot)
 	if target == nil then return nil end
 	bot.kuroFarm = target
+	-- committed: on its way to a camp it set off for, a bot keeps going unless something more pressing comes up
+	if target.kind == "camp" and bot.kuroCamp ~= nil and bot.kuroCamp.arrived == nil then return knob("kfarm_commit", 0.78) end
 	return knob("kfarm_desire", 0.7)
 end
 
@@ -385,6 +407,12 @@ end
 function F.Think(bot)
 	local target = bot.kuroFarm
 	if target == nil then return end
+	local now = DotaTime()
+	local kc = bot.kuroCamp
+	if kc ~= nil and kc.arrived == nil and target.kind == "camp" and bot.kuroFarmThinkAt ~= nil and now >= bot.kuroFarmThinkAt then
+		kc.walked = (kc.walked or 0) + math.min(0.5, now - bot.kuroFarmThinkAt)
+	end
+	bot.kuroFarmThinkAt = now
 	-- for the trace line: how much of this farming is walking or waiting rather than hitting something
 	bot.kuroFarmN = (bot.kuroFarmN or 0) + 1
 	if target.kind == "walk" or target.kind == "idle" or (target.kind == "camp" and GetUnitToLocationDistance(bot, target.loc) > 450) then
