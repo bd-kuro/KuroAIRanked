@@ -761,7 +761,7 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
     rt = hz.Runtime("luajit21")
     sk = hz.default_skill()
     sk["npc_dota_hero_sniper"] = 5200
-    g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60)
+    g = rt.game(seed=3, skill=sk, radiant=["npc_dota_hero_sniper"] + hz.RADIANT[1:], start_at=60, engine=None)
     for _ in range(20):
         g.tick(0.5)
     mods = set(os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "bots", "kl", "heroes")))
