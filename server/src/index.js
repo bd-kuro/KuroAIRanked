@@ -94,7 +94,7 @@ function useLines(raw) {
   GM_IDS = Array.isArray(d.gm_ids) ? d.gm_ids : null;
 }
 // Grandmaster has members (12 Dec 2026). Once a day (UTC) the list is redrawn: the top 50 at or above the Masters
-// line get in, and nobody enters or leaves in between. A person who has held Grandmaster for three weeks has to have
+// line get in, and nobody leaves in between; an empty seat is filled as soon as someone reaches the Masters line. A person who has held Grandmaster for three weeks has to have
 // played 15 ranked games in the last three weeks to stay; one who has not is left out until they have. Bots play
 // every day, so the check is only made for people. Ids: a bot's id, or minus the player's id (their best ranked race).
 const GM_KEEP_GAMES = 15, GM_KEEP_DAYS = 21;
@@ -104,8 +104,15 @@ async function gmMembers(env, t, ranked) {
   const g = (raw && safeParse(raw.value)) || {};
   const byId = new Map(ranked.map((r) => [r.id, r]));
   if (g.day === today && g.m) {
-    for (const k of Object.keys(g.m)) if (!byId.has(Number(k))) delete g.m[k];          // gone from the ladder (a new act)
-    return { g, changed: false, byId };
+    let changed = false;
+    for (const k of Object.keys(g.m)) if (!byId.has(Number(k))) { delete g.m[k]; changed = true; }   // gone from the ladder (a new act)
+    // an empty seat does not wait for tomorrow's draw: whoever reaches the Masters line takes it now (13 Dec 2026)
+    const free = GM_SIZE - Object.keys(g.m).length;
+    if (free > 0) {
+      const add = ranked.filter((r) => r.mmr >= DEFAULT_LINES[5] && !g.m[r.id] && !(g.out || {})[r.id]).sort((x, y) => y.mmr - x.mmr).slice(0, free);
+      for (const r of add) { g.m[r.id] = t; changed = true; }
+    }
+    return { g, changed, byId };
   }
   g.m ||= {}; g.out ||= {};
   const since = t - GM_KEEP_DAYS * 86400;
@@ -769,7 +776,7 @@ async function tick(env, now, maxSteps = 10) {
         await flush(newDay(env, t));
         cache.clear();
       }
-      if (!st.lines_at || t - st.lines_at >= (t - seasonStart < 86400 ? SLOT : 3600) - 1) {
+      if (!st.lines_at || t - st.lines_at >= 300 - 1) {      // every 5 minutes: league lines and empty Grandmaster seats
         st.lines_at = t;
         await flush();
         await refreshLines(env, t);
@@ -1537,7 +1544,7 @@ async function roster(env, now) {
   const m = await getMeta(env, ["roster"], now).catch(() => ({}));
   if (m.roster) {
     const at = Number(m.roster.slice(6, m.roster.indexOf(",")));
-    if (now - at < 120) return json(m.roster);
+    if (now - at < 45) return json(m.roster);
   }
   const [bots, humans, races] = await batch(env, [
     run(env, `SELECT json_group_array(json_array(id,name,clan,country,race,round(mmr,1),s_wins,s_losses,streak,wins,losses,round(peak),

@@ -451,7 +451,7 @@ class OnlineLadder(Ladder):
                 except NetError as e:
                     if e.status == 401 and token:
                         self.net.error = "This PC's shared ladder account was not recognised."
-            if force or now - self.last_roster > 90 or not self.sim.bots:
+            if force or now - self.last_roster > 45 or not self.sim.bots:
                 self.last_roster = now
                 try:
                     data = self.net.call("/roster", timeout=25)

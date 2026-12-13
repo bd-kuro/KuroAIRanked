@@ -136,9 +136,10 @@ def lobby_difficulty(mmr):
 
 # A hard reset: raise this and every Dota save starts over on next launch (all MMR back to placement, a fresh
 # roster). The old save is kept beside it as dota_before_reset_<n>.db. 1 = 12 Dec 2026, with the roster at 10,000;
-# 2 = 13 Dec 2026, back to 5,000 (opening after a few days away took 17-20 s with 10,000) before anyone had played.
-RESET_EPOCH = 2
-PLACEMENT_HEAD = 6        # hours of games a new ladder has behind it when it opens (enough for every bot's placements)
+# 2 = 13 Dec 2026, back to 5,000 (opening after a few days away took 17-20 s with 10,000) before anyone had played;
+# 3 = 13 Dec 2026, medals from calibration (they were bunched in Crusader and Archon), still before anyone had played.
+RESET_EPOCH = 3
+PLACEMENT_HEAD = 36        # hours of games a new ladder has behind it when it opens (enough for every bot's placements)
 
 
 def _hard_reset(db_path):

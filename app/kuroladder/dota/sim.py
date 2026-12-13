@@ -29,6 +29,7 @@ RUSH_DAYS = 3                 # launch days: everyone plays far more than usual
 BUSY = 2.0                    # everyone sits down to play this much more often than their habits say (a fuller ladder at any hour)
 SKILL_MIN, SKILL_MAX, MMR_MAX = 50.0, 7200.0, 9000.0
 UNLOCK_GAMES = 300.0
+CALIBRATION_GAMES, CAL_PERF, CAL_CAP = 20, 0.25, 420.0      # calibration games, MMR per point of play above the lobby, cap per game
 
 
 def expected(a, b):
@@ -43,8 +44,8 @@ def k_for(games):
 def strength(b, t=None):
     """How well a bot plays right now: its hidden skill rating (same rules as core.strength)."""
     games, s = b["wins"] + b["losses"], b["skill"]
-    if s > START_MMR:
-        s = START_MMR + (s - START_MMR) * (1.0 - math.exp(-games / (UNLOCK_GAMES / 4.0 if prodigy(b["id"]) else UNLOCK_GAMES)))
+    # No unlock here (13 Dec 2026): unlike the StarCraft II ladder's bots, these have played Dota for years
+    # before this ladder opened, so they play at their level from their first game.
     t = time.time() if t is None else t
     return clamp(s - learning_dip(b["id"], games) + week_swing(b["id"], b["tilt"], t), SKILL_MIN, SKILL_MAX)
 
@@ -138,7 +139,13 @@ class Sim:
         for team, won, exp in ((radiant, radiant_won, e), (dire, not radiant_won, 1.0 - e)):
             for b in team:
                 before = b["mmr"]
-                b["mmr"] = clamp(before + k_for(b["wins"] + b["losses"]) * ((1.0 if won else 0.0) - exp), 0.0, MMR_MAX)
+                n = b["wins"] + b["losses"]
+                step = k_for(n) * ((1.0 if won else 0.0) - exp)
+                if n < CALIBRATION_GAMES:
+                    # calibration reads how you played, not only who won (like Dota's own): MMR is pulled toward the
+                    # level you actually played at, so medals spread out in the first games and stop there
+                    step += clamp((self.play_skill(b, ts) - b["mmr"]) * CAL_PERF + self.rng.gauss(0, 25), -CAL_CAP, CAL_CAP)
+                b["mmr"] = clamp(before + step, 0.0, MMR_MAX)
                 b["wins" if won else "losses"] += 1
                 b["streak"] = (b["streak"] + 1 if b["streak"] > 0 else 1) if won else (b["streak"] - 1 if b["streak"] < 0 else -1)
                 if self.is_ranked(b):
