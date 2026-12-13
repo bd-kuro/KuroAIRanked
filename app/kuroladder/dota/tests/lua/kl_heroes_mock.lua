@@ -260,7 +260,16 @@ return function(Mock, engineDir, coreDir, overlayDir)
 		return near(self, H.units, r, function(u) return u._kind == "hero" and ((u._team ~= me._team) == (enemies == true)) end)
 	end
 	function HU:GetNearbyTowers() return {} end
-	function HU:GetNearbyTrees() return {} end
+	H.trees = {}
+	function HU:GetNearbyTrees(r)
+		local out = {}
+		for id, p in pairs(H.trees) do
+			if math.sqrt((p.x - self._loc.x) ^ 2 + (p.y - self._loc.y) ^ 2) <= (r or 1600) then out[#out + 1] = id end
+		end
+		table.sort(out)
+		return out
+	end
+	function G.GetTreeLocation(id) return H.trees[id] end
 	-- actions are recorded
 	H.actions = {}
 	local function act(name)
@@ -390,6 +399,7 @@ return function(Mock, engineDir, coreDir, overlayDir)
 	function H.reset()
 		H.units = {}
 		H.actions = {}
+		H.trees = {}
 		nextPid[RAD], nextPid[DIRE] = 0, 5
 		Cast.ClearSpecs()
 	end

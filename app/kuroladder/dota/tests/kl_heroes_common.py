@@ -79,6 +79,8 @@ for i = 1, %(n)d do
   local RAD, DIRE = 2, 3
   local bot = H.hero("%(hero)s", { team = RAD, loc = V(0, 0), level = %(level)d })
   bot.klRng = { s = 1000 + i * 7919 }
+  local sp = bot:GetAbilityByName("monkey_king_primal_spring")
+  if sp ~= nil then sp._hidden = true end
   local opts = (function(bot) %(scene)s end)(bot)
   opts.s, opts.perfect, opts.pos = %(s)s, %(perfect)s, opts.pos or %(pos)d
   local ctx = H.ctx(bot, opts)
