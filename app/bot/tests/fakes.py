@@ -48,6 +48,10 @@ class FakeUnits(list):
         return self
 
     @property
+    def idle(self):
+        return FakeUnits(u for u in self if not u.orders)
+
+    @property
     def center(self):
         return Point2((sum(u.position.x for u in self) / len(self), sum(u.position.y for u in self) / len(self)))
 
@@ -139,6 +143,10 @@ class FakeBot(kurobot.KuroBot):
     @property
     def start_location(self):
         return Point2(HOME)
+
+    @property
+    def enemy_start(self):
+        return Point2(ENEMY_MAIN)
 
     # --- the clock and the library calls the decision code makes
     @property

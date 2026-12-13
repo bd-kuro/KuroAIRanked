@@ -104,6 +104,13 @@ LAPSES_ON = True
 # lapses alone cost 3000 bots 7% of their production time, up to 27% in slow-handed games) (E).
 LAPSE_CALM_S = 20.0
 LAPSE_QUEUE = True
+# Pass 4: with the calm window the 10 s+ rate fell to 0.54 per 10 min at 3000 (measured Platinum 1.11): a lapse
+# that waited for a quiet moment pushed the whole schedule back. The next lapse is now drawn from when the
+# last one fell due (at most LAPSE_OWED_S back), at least LAPSE_MIN_GAP_S after it ends, so lapses that
+# could not happen during fights come in the quiet afterwards and the per-game rate is the measured one.
+# A decisive fight (won) also counts as defending for LAPSE_CALM_S (pass 4: two lapses 8-20 s after one).
+LAPSE_OWED_S = 180.0
+LAPSE_MIN_GAP_S = 5.0
 # Bases and openings. Third, fourth and fifth base times are drawn per game from the league's measured
 # times for its race (LEAGUE_BASES; a game that never takes one in the measured share takes it late,
 # LATE_BASE), with one quantile per game (1 - u +- BASE_NOISE): that alone gives the league's mix of
@@ -114,6 +121,7 @@ LATE_BASE = ((600, 780), (900, 1080), (1080, 1260))      # (E) when a game outsi
 # Most bases it takes (the level's max_bases is raised to this; macro style +1, all-in 2). From the
 # town halls real players have started by 15:00: Bronze-Gold 4.4-5.0, Platinum-Master 5.5-6.0, GM/Pro ~7.
 MAX_BASES_FLOOR = [(1350, 4), (2919, 4), (2920, 5), (5499, 5), (5500, 6)]
+MAX_HALLS_EXTRA = 1          # town halls in all, mined-out ones included: the most live bases + this
 # Off-standard openings with the league's measured share (LEAGUE_OFFBUILD): Terran Engineering Bay before
 # the Factory, Protoss Forge before the Robotics Facility, Zerg pool before the natural. Engineering
 # Bay / Forge openers start their first upgrade by OFFBUILD_FIRST_UPGRADE (E).
@@ -154,6 +162,35 @@ MAXED_EXTRA_PROD = 4
 # (MAXED_UPGRADES), the MAXED_EXTRA_PROD production buildings, and may take one base past its usual most.
 # While trading, a raid at home only keeps the army in when it is worth CLOSE_HOME_FRAC of the army (E).
 MAXED_BANK = 1500
+# Pass 4 banked more (median peak 4,768 at 200/200, max 24,815): a maxed wave went home at 35% of its size
+# and the next one waited for the regroup, so trading never happened. Trading on a maxed bank, a wave ends
+# only below TRADE_WAVE_END of its peak and reinforcements join it in batches of TRADE_BATCH x its size (E).
+TRADE_WAVE_END = 0.15
+MAXED_EXTRA_PROD_MAX = 8     # +1 production building per 2,000 minerals of bank past 4,500, up to this
+# Late in a maxed game real players sacrifice workers to make room for army. At WORKER_SAC_MMR+, trading with
+# WORKER_SAC_BANK+ minerals and more than WORKER_SAC_KEEP live workers, it sends up to WORKER_SAC_MAX of the
+# extra workers along with the wave, at most once per WORKER_SAC_EVERY_S (E).
+WORKER_SAC_MMR = 4200
+WORKER_SAC_BANK = 4000
+WORKER_SAC_KEEP = 60
+WORKER_SAC_MAX = 8
+WORKER_SAC_EVERY_S = 90
+TRADE_BATCH = 0.1
+# A wave going nowhere (pass 4: 245-490 s in "attack" 60-75 from its target, nothing killed or lost).
+WAVE_STALL_S = 60
+WAVE_APPROACH = 6
+WAVE_RETARGETS = 1
+DEAD_SPOT_S = 180
+# Gas: pass 4's 3000 PvAI had 1,389 gas and ~0 minerals. With GAS_BANK+ gas and more than twice its minerals
+# it prefers gas-heavy units (sentries, marauders 1:1, two more tanks, hydras 1:1, more ravagers), and gas
+# workers go back to minerals from GAS_GLUT_AT + (1 - attention) x GAS_GLUT_SLACK gas (was 700 + 2,500).
+GAS_BANK = 400
+GAS_GLUT_AT = 600
+GAS_GLUT_SLACK = 1200
+# Units before research (hard_pressed): also when its buildings/workers were hit in the last PRESSED_HIT_S
+# against a bigger enemy army than its own, or it lost PRESSED_WORKERS+ workers in a minute.
+PRESSED_HIT_S = 20
+PRESSED_WORKERS = 6
 MAXED_UPGRADES = {"T": U.TERRANVEHICLEWEAPONSLEVEL1, "P": U.PROTOSSSHIELDSLEVEL1, "Z": U.ZERGMELEEWEAPONSLEVEL1}
 # Long-distance mining: workers with no mineral line at any of its bases (all mined out or lost) mine
 # the nearest field that has no known enemy building within EXPAND_ENEMY_CLEAR, so it can afford a
@@ -249,11 +286,16 @@ POKE_MIN_LATE = 3
 # Pass 3 sent 3.5 waves per 10 minutes at 4800 (measured 2.34) and 2-3.3 x the measured rate below: pokes
 # filled every gap and main attacks went out on top of them. Now there is one wave clock: after any wave the
 # next one (poke or main attack) may go 600 / WAVES_PER_10 x WAVE_GAP s later (mean 1.0 x the gap, so the
-# rate is at most about the measured one; closing pushes, the Terran timing and trading on a maxed bank do
-# not wait; maxed without a bank waits MAXED_WAVE_GAP x the gap). A poke that is due gives way to a main
+# rate is at most about the measured one; the Terran timing does not wait; kill pushes and maxed armies wait
+# WAVE_URGENT_GAP, below). A poke that is due gives way to a main
 # attack that is ready, and comes home when its own bases are attacked.
 WAVE_GAP = (0.7, 1.3)
-MAXED_WAVE_GAP = 0.5
+# Pass 4: 3.51 / 4.21 per 10 min at 4800 / 6000 anyway, from what the clock let through: moves-out at 190+
+# supply (1.53 per 10 min at 4800) and kill pushes (1.27). Both now count against the clock and wait a fixed
+# WAVE_URGENT_GAP x the gap since the last wave (instead of the drawn 0.7-1.3); a kill push declared while a
+# wave is already out is that wave, not a new one ("the attack out becomes a kill push"). A maxed wave stays
+# out and trades (TRADE_*), so fewer, longer waves carry the remax.
+WAVE_URGENT_GAP = 0.9
 # The first poke is drawn from FIRST_ATTACK but never before FIRST_POKE_MIN ("after 2:30", as measured). The
 # lower quarter used to be clamped there (5 of 28 4800 bots poked at exactly 2:30); it now spreads evenly
 # from FIRST_POKE_MIN to the league's p25, which keeps the measured quartiles.
@@ -1422,6 +1464,8 @@ class KuroBot(BotAI):
     async def on_unit_took_damage(self, unit, amount_damage_taken: float):
         # the game's own "under attack" alert: its units and buildings being hit (its own state only)
         self.note_alarm()
+        if getattr(unit, "is_structure", False) or getattr(unit, "type_id", None) in WORKERS:
+            self.home_hit_t = self.time      # its economy is being hit (hard_pressed)
 
     def quiet_moment(self) -> bool:
         """No fight going on, nothing attacking its bases or buildings, and LAPSE_CALM_S since it last
@@ -1443,6 +1487,7 @@ class KuroBot(BotAI):
         if not self.quiet_moment():
             return False                    # due, but not in the middle of a fight: next quiet moment
         rate, scale = self.lapse_rate()
+        due = self.next_lapse_at
         dur = min(LAPSE_MAX_S, LAPSE_MIN_S + random.expovariate(1.0 / scale))
         self.lapse_until = now + dur
         self.lapse_queue_due = LAPSE_QUEUE
@@ -1452,7 +1497,11 @@ class KuroBot(BotAI):
             self.log(f"{self.time_formatted} attention lapse, {dur:.0f} s with no orders")
         # the next one: lapses per second of play outside lapses, so the rate per game second holds
         busy = min(0.5, rate * (LAPSE_MIN_S + scale))
-        self.next_lapse_at = self.lapse_until + random.expovariate(rate / (1 - busy))
+        # counted from when this one fell due, not from when a quiet moment came (LAPSE_OWED_S): time spent
+        # fighting or defending does not eat the game's lapses, they come in the quiet that follows
+        owed_from = max(due, now - LAPSE_OWED_S)
+        self.next_lapse_at = max(self.lapse_until + LAPSE_MIN_GAP_S,
+                                 owed_from + dur + random.expovariate(rate / (1 - busy)))
         return True
 
     async def queue_before_lapse(self):
@@ -1932,7 +1981,7 @@ class KuroBot(BotAI):
         mineral_tags = {m.tag for m in self.mineral_field if any(m.distance_to(b) <= 8 for b in bases)}
         # Gas glut: thousands of gas banked and no minerals -> stop feeding gas and put most gas
         # workers back on minerals until the bank evens out. Lower ranks notice later (bigger bank).
-        glut_at = 700 + (1 - att) * 2500
+        glut_at = GAS_GLUT_AT + (1 - att) * GAS_GLUT_SLACK
         if self.vespene > glut_at and self.vespene > 3 * self.minerals + 300:
             self.gas_glut = True
         elif self.vespene < 0.4 * glut_at or self.minerals > self.vespene:
@@ -2442,7 +2491,8 @@ class KuroBot(BotAI):
         if self.cheese:
             return 0
         if self.maxed_bank():
-            return MAXED_EXTRA_PROD
+            # the bigger the bank, the more it adds to remax faster (MAXED_EXTRA_PROD_MAX)
+            return int(min(MAXED_EXTRA_PROD_MAX, MAXED_EXTRA_PROD + max(0, self.minerals - 4500) // 2000))
         if not self.banked:
             return 0
         return MAXED_EXTRA_PROD if (self.banked_big and self.trading()) else BANK_EXTRA_PROD
@@ -2450,6 +2500,27 @@ class KuroBot(BotAI):
     def maxed_bank(self) -> bool:
         """At MAXED_SUPPLY+ with MAXED_BANK+ minerals: it cannot make units, so it spends elsewhere."""
         return self.supply_used >= MAXED_SUPPLY and self.minerals >= MAXED_BANK and not self.cheese
+
+    def gas_banked(self) -> bool:
+        """Gas piling up with little mineral to pair it with (GAS_BANK): prefer gas-heavy units."""
+        return self.vespene >= GAS_BANK and self.vespene > 2 * self.minerals + 100
+
+    def army_supply_now(self) -> float:
+        return max(0.0, self.supply_used - self.supply_workers)
+
+    def army_short(self) -> bool:
+        """Less army than a player of its level and draw has now: its supply target less its workers."""
+        if self.time < 180:
+            return False
+        want = self.supply_goal() - self.worker_target()
+        return want > 0 and self.army_supply_now() < want
+
+    def idle_production(self) -> bool:
+        """A production building (or 3+ larva) with nothing to do."""
+        if self.race == Race.Zerg:
+            return getattr(self, "larva", None) is not None and self.larva.amount >= 3
+        prod = self.structures.of_type(self.PROD_TYPES).ready
+        return any(getattr(b, "is_idle", True) for b in prod)
 
     def bank_builds(self) -> bool:
         """Production past the normal target this look (BANK_*, MAXED_BANK)."""
@@ -2468,11 +2539,21 @@ class KuroBot(BotAI):
 
     def hard_pressed(self) -> bool:
         """Attackers at its bases worth more than a fair part of its army: units before research."""
+        mine = self.unit_value(self.army_units())
         threats = self.noticed_threats()
-        if not threats:
-            return False
-        v = self.judged(self.unit_value(threats))
-        return v > 300 and v > 0.7 * self.unit_value(self.army_units())
+        if threats:
+            v = self.judged(self.unit_value(threats))
+            if v > 300 and v > 0.7 * mine:
+                return True
+        # Pass 4, 3000 PvAI: charge at 7:54 and weapons 2 at 8:14 with no attacker near a town hall at that
+        # moment (the natural's nexus was dead) while workers went 44 -> 21. So also: its buildings or workers
+        # were hit in the last PRESSED_HIT_S and the enemy army it has seen outweighs its own, or it lost
+        # PRESSED_WORKERS+ workers in the last minute.
+        seen = self.judged(self.enemy_seen_value())
+        if self.time - getattr(self, "home_hit_t", -99.0) < PRESSED_HIT_S and seen > 300 and seen > mine:
+            return True
+        old = [x for x in self.samples if self.time - 75 <= x["t"] <= self.time - 55]
+        return bool(old) and old[0]["wrk"] - self.supply_workers >= PRESSED_WORKERS
 
     def trading(self) -> bool:
         """Maxed with money to remax: time to trade armies (MAXED_*)."""
@@ -2621,13 +2702,20 @@ class KuroBot(BotAI):
         return {Race.Terran: T.COMMANDCENTER, Race.Zerg: T.HATCHERY, Race.Protoss: T.NEXUS}[self.race]
 
     def max_bases_now(self) -> int:
-        """Most live bases it takes: the level's, +1 while maxed on a bank (MAXED_BANK)."""
-        return self.cfg["max_bases"] + (1 if self.maxed_bank() and self.profile["style"] != "allin" else 0)
+        """Most live bases it takes: the level's (pass 4's +1 on a maxed bank put 4800 bots on 7-8 town
+        halls; real Master players have started 5.5-6 by 15:00)."""
+        return self.cfg["max_bases"]
+
+    def hall_room(self) -> bool:
+        """Room for another town hall: live bases under the level's most, and all town halls (mined-out
+        ones too) under that + MAX_HALLS_EXTRA."""
+        return (self.live_bases() < self.max_bases_now()
+                and self.townhalls.amount < self.max_bases_now() + MAX_HALLS_EXTRA)
 
     async def expand(self):
         th_type = self.townhall_type
         self.check_expansion_order()
-        if self.already_pending(th_type) or self.live_bases() >= self.max_bases_now():
+        if self.already_pending(th_type) or not self.hall_room():
             return
         # the minerals held for this base (SAVE_FOR_BASE) are for exactly this
         held, self.held_minerals = self.held_minerals, 0
@@ -2654,7 +2742,7 @@ class KuroBot(BotAI):
         """From the third base on: a base is due and none is on the way, so it holds the town hall's cost
         back from everything else (SAVE_FOR_BASE)."""
         now = self.time
-        if (self.cheese or self.townhalls.amount < 2 or self.live_bases() >= self.max_bases_now()
+        if (self.cheese or self.townhalls.amount < 2 or not self.hall_room()
                 or self.already_pending(self.townhall_type) or getattr(self, "exp_order", None) is not None):
             self.save_since = None
             return False
@@ -2663,6 +2751,8 @@ class KuroBot(BotAI):
             return False
         if self.unit_value(self.threats_near_bases()) > 300:
             return False                    # defend first
+        if self.army_short() and self.idle_production():
+            return False                    # pass 4, 3000 PvAI: three idle gateways for 2 minutes while saving
         if now < self.save_pause_until:
             return False
         if self.save_since is None:
@@ -2788,7 +2878,10 @@ class KuroBot(BotAI):
         # 4th and 5th: this game's drawn times, or earlier when its bases are saturated.
         third, fourth, fifth = self.base_plan()
         due = fourth if b == 3 else fifth + 150 * (b - 4)
-        return self.supply_workers >= 16 * b or self.time >= due
+        # saturated: its mineral lines and gases all full (pass 4 counted gas workers as mineral workers and
+        # took the fourth ~2 minutes early at 4800)
+        full = self.mineral_slots() + 3 * self.gas_buildings.ready.amount
+        return self.supply_workers >= max(16 * b, full) or self.time >= due
 
     def research_list(self, upgrades):
         if upgrades and self.hard_pressed():
@@ -3075,6 +3168,8 @@ class KuroBot(BotAI):
             armored = self.seen_enemy_types & {T.STALKER, T.ROACH, T.RAVAGER, T.IMMORTAL, T.SIEGETANK,
                                                T.SIEGETANKSIEGED, T.THOR, T.CYCLONE, T.ADEPT}
             ratio = 2 if armored or self.enemy_race == Race.Protoss else 3
+            if self.gas_banked():
+                ratio = 1                       # gas sink (GAS_BANK): marauders 1:1
             if b.has_techlab and marauders * ratio < marines and self.can_afford(T.MARAUDER):
                 b.train(T.MARAUDER)
                 marauders += 1
@@ -3085,7 +3180,8 @@ class KuroBot(BotAI):
                     marines += 1
         tanks = self.units.of_type({T.SIEGETANK, T.SIEGETANKSIEGED}).amount
         for f in self.structures(T.FACTORY).ready.idle:
-            if f.has_techlab and tanks < self.cfg["tank_cap"] and self.can_afford(T.SIEGETANK):
+            if f.has_techlab and tanks < self.cfg["tank_cap"] + (2 if self.gas_banked() else 0) \
+                    and self.can_afford(T.SIEGETANK):
                 f.train(T.SIEGETANK)
                 tanks += 1
             elif not f.has_add_on and self.addon_tries.get(f.tag, 0) >= 10 and self.can_afford(T.WIDOWMINE):
@@ -3187,14 +3283,15 @@ class KuroBot(BotAI):
         hydras = self.units(T.HYDRALISK).amount
         ravagers = self.units(T.RAVAGER).amount + self.already_pending(T.RAVAGER)
         # Morph a few ravagers from roaches (diamond+)
-        if self.cfg["micro"] >= 2 and roaches >= 6 and ravagers < roaches / 5 and self.can_afford(T.RAVAGER):
+        rav_share = 1 / 3 if self.gas_banked() else 1 / 5          # gas sink (GAS_BANK)
+        if self.cfg["micro"] >= 2 and roaches >= 6 and ravagers < roaches * rav_share and self.can_afford(T.RAVAGER):
             r = self.units(T.ROACH).idle.random_or(None)
             if r:
                 r(A.MORPHTORAVAGER_RAVAGER)
         for _ in range(self.larva.amount):
             if self.supply_left < 2:
                 break
-            hydra_ratio = 1.5 if (self.cfg["react"] and self.air_threat) else 0.5
+            hydra_ratio = 1.5 if (self.cfg["react"] and self.air_threat) else (1.0 if self.gas_banked() else 0.5)
             if self.structures(T.HYDRALISKDEN).ready and hydras < roaches * hydra_ratio + 2 and self.can_afford(T.HYDRALISK):
                 self.train(T.HYDRALISK)
                 hydras += 1
@@ -3415,8 +3512,12 @@ class KuroBot(BotAI):
             stalkers = self.units(T.STALKER).amount
             if self.cfg["react"] and self.air_threat and self.can_afford(T.STALKER):
                 return T.STALKER
-            if self.already_pending_upgrade(U.CHARGE) >= 1 and zealots < stalkers and self.can_afford(T.ZEALOT):
+            if self.already_pending_upgrade(U.CHARGE) >= 1 and zealots < stalkers and self.can_afford(T.ZEALOT) \
+                    and not self.gas_banked():
                 return T.ZEALOT
+            sentries = self.units(T.SENTRY).amount + self.already_pending(T.SENTRY)
+            if self.gas_banked() and sentries < min(3, 1 + self.bases() // 2) and self.can_afford(T.SENTRY):
+                return T.SENTRY                 # gas sink (GAS_BANK)
             if self.can_afford(T.STALKER):
                 return T.STALKER
             if self.minerals > 300 and self.can_afford(T.ZEALOT):
@@ -3531,6 +3632,7 @@ class KuroBot(BotAI):
                 self.log(f"{self.time_formatted} decisive fight won (killed {dk}, lost {lost - l0}); "
                          + ("going for it" if self.close_roll else "does not see it"))
             self.won_fight_at = now
+            self.note_alarm()               # just fought: no lapse for LAPSE_CALM_S
 
     def lead_reason(self, mine: float, army_supply: float):
         """Why it thinks the game is in hand right now (see clearly_ahead), or None."""
@@ -3682,19 +3784,25 @@ class KuroBot(BotAI):
         return total
 
     def attack_target(self, army_center: Point2) -> Point2:
+        known = self.enemy_structures
+        if known and getattr(self, "dead_spots", None):
+            known = known.filter(lambda s: not self.written_off(s.position))
         if self.closing_now():
             # ending the game: go for the nearest base it knows of, not the nearest building
-            bases = self.enemy_structures.of_type(TOWNHALLS)
+            bases = known.of_type(TOWNHALLS)
             if bases:
                 return bases.closest_to(army_center).position
-        if self.enemy_structures:
-            return self.enemy_structures.closest_to(army_center).position
+        if known:
+            return known.closest_to(army_center).position
         # Nothing known: sweep expansions closest to the enemy start.
         if self.scout_targets:
-            target = self.scout_targets[0]
-            if self.units.closer_than(6, target):
-                self.scout_targets.append(self.scout_targets.pop(0))
-            return target
+            for _ in range(len(self.scout_targets)):
+                target = self.scout_targets[0]
+                if self.units.closer_than(6, target) or self.written_off(target):
+                    self.scout_targets.append(self.scout_targets.pop(0))
+                    continue
+                return target
+            return self.scout_targets[0]
         return self.enemy_start
 
     def run_harass(self, army):
@@ -3750,14 +3858,13 @@ class KuroBot(BotAI):
         self.last_wave_t = self.time
         self.next_poke_at = self.time + self.wave_gap() * random.uniform(*WAVE_GAP)
 
-    def wave_clock_ok(self) -> bool:
-        """May a main attack go out now (WAVE_GAP)? Trading on a maxed bank never waits; maxed without a
-        bank waits MAXED_WAVE_GAP x the gap; before the first wave it waits for this game's first attack."""
-        if self.trading():
-            return True
+    def wave_clock_ok(self, urgent: bool = False) -> bool:
+        """May a wave go out now (WAVE_GAP)? Urgent ones (a kill push, or maxed at MAXED_SUPPLY+) wait a
+        fixed WAVE_URGENT_GAP x the gap since the last wave instead of the drawn one; before the first wave
+        a normal one waits for this game's first attack."""
         last = getattr(self, "last_wave_t", None)
-        if self.supply_used >= MAXED_SUPPLY and last is not None:
-            return self.time >= last + MAXED_WAVE_GAP * self.wave_gap()
+        if urgent or self.supply_used >= MAXED_SUPPLY:
+            return last is None or self.time >= last + WAVE_URGENT_GAP * self.wave_gap()
         return self.next_poke_at is None or self.time >= self.next_poke_at
 
     def main_attack_ready(self, army_supply: float) -> bool:
@@ -3867,14 +3974,20 @@ class KuroBot(BotAI):
         if lead:
             if self.close_at is None:
                 self.close_at = self.time + closing_delay(self.cfg.get("mmr", 3000))
-            if self.time >= self.close_at:
+            out = self.attacking and bool(getattr(self, "wave_tags", None))
+            if self.time >= self.close_at and (out or self.wave_clock_ok(urgent=True)):
                 self.close_at = self.go_at = None
                 self.attacking = self.closing = True
                 self.close_peak = 0
                 self.close_progress = (self.time, self.kills_total())
-                self.note_wave()
-                self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
-                         f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
+                if out:
+                    # the wave that is already out pushes on: no new wave (WAVE_URGENT_GAP)
+                    self.log(f"{self.time_formatted} the attack out becomes a kill push ({lead}): army "
+                             f"{self.unit_value(army)} vs {self.enemy_seen_value()} seen")
+                else:
+                    self.note_wave()
+                    self.log(f"{self.time_formatted} going for the kill ({lead}): army {self.unit_value(army)} "
+                             f"vs {self.enemy_seen_value()} seen, {army_supply:.0f} army supply")
         else:
             self.close_at = None
         if self.trading() and under_attack:
@@ -3903,6 +4016,7 @@ class KuroBot(BotAI):
         wave_tags = getattr(self, "wave_tags", set())
         if not self.attacking:
             wave_tags = set()
+            self.wave_watch = None
         elif not wave_tags:
             wave_tags = set(army.tags)
             self.wave_start = max(1.0, army_supply)
@@ -3916,7 +4030,9 @@ class KuroBot(BotAI):
                 t0, k0 = getattr(self, "close_progress", (self.time, self.kills_total()))
                 if self.kills_total() > k0:
                     self.close_progress = (self.time, self.kills_total())
-            if wave_supply < 0.35 * self.wave_start and not getattr(self, "poke_end", None):
+            # trading on a maxed bank the wave stays out while the remax streams in (TRADE_*)
+            dead = TRADE_WAVE_END if self.trading() else 0.35
+            if wave_supply < dead * self.wave_start and not getattr(self, "poke_end", None):
                 end = "wave mostly dead"
             elif self.closing and wave and self.time - self.close_progress[0] > CLOSE_STALL_S:
                 end = "closing push stalled, nothing killed"
@@ -3939,6 +4055,8 @@ class KuroBot(BotAI):
                                                and e.distance_to(wc) < 15)
                 if near and self.judged(self.unit_value(near)) > self.fight_ratio() * self.unit_value(wave.closer_than(15, wc)):
                     end = "losing fight, retreating"
+            if end is None and wave and not self.closing:     # (a kill push has its own: CLOSE_STALL_S)
+                end = self.wave_progress(wave)          # WAVE_STALL_S: going nowhere, nothing hit
             if end:
                 self.log(f"{self.time_formatted} attack over ({end})")
                 self.attacking = False
@@ -3966,7 +4084,7 @@ class KuroBot(BotAI):
                 home = army
             else:
                 # reinforcements leave home as a group, not one at a time
-                batch = 2 if self.cheese else max(6, 0.25 * self.wave_start)
+                batch = 2 if self.cheese else max(6, (TRADE_BATCH if self.trading() else 0.25) * self.wave_start)
                 if home and sup(home) >= batch and not threats:
                     wave_tags |= set(home.tags)
                     wave = army.tags_in(wave_tags)
@@ -4015,6 +4133,7 @@ class KuroBot(BotAI):
 
         if wave:
             fight_group(wave, self.attack_target(wave.center))
+            self.sacrifice_workers(self.attack_target(wave.center))
         if home:
             if threats:
                 self.note_alarm()           # defending: no lapse until LAPSE_CALM_S after it
@@ -4034,6 +4153,74 @@ class KuroBot(BotAI):
                 s.attack(center)   # a-move = follow and heal; a move command stops healing
             else:
                 s.move(center)
+
+    def sacrifice_workers(self, target) -> int:
+        """Maxed on a big bank at WORKER_SAC_MMR+: send a few extra workers in with the wave (WORKER_SAC_*),
+        as real players do to make room for army. Returns how many it sent."""
+        now = self.time
+        if (self.cfg.get("mmr", 3000) < WORKER_SAC_MMR or not self.trading() or self.minerals < WORKER_SAC_BANK
+                or now - getattr(self, "last_sac", -999.0) < WORKER_SAC_EVERY_S):
+            return 0
+        extra = int(self.supply_workers - WORKER_SAC_KEEP)
+        if extra <= 0 or not self.workers:
+            return 0
+        idle = self.workers.filter(lambda w: getattr(w, "is_idle", False))
+        pool = idle if idle.amount >= min(extra, WORKER_SAC_MAX) else self.workers.filter(
+            lambda w: not getattr(w, "is_carrying_resource", False))
+        picks = pool.sorted_by_distance_to(target).take(min(WORKER_SAC_MAX, extra))
+        for w in picks:
+            w.attack(target)
+        self.last_sac = now
+        self.log(f"{self.time_formatted} sending {picks.amount} workers in with the army (maxed, "
+                 f"{int(self.minerals)} minerals, {self.supply_workers} workers)")
+        return picks.amount
+
+    def combat_total(self) -> float:
+        """Damage it has dealt and taken, and value killed and lost, from its own score."""
+        sc = self.state.score
+        keys = ("total_damage_dealt_life", "total_damage_dealt_shields", "total_damage_taken_life",
+                "total_damage_taken_shields", "killed_minerals_army", "killed_vespene_army",
+                "lost_minerals_army", "lost_vespene_army")
+        total = 0.0
+        for k in keys:
+            try:
+                total += float(getattr(sc, k, 0) or 0)
+            except Exception:
+                pass
+        return total
+
+    def wave_progress(self, wave):
+        """Pass 4: maxed armies sat in "attack" 60-75 from their target for 245-490 s with nothing killed or
+        lost. A wave that has neither dealt nor taken damage nor got WAVE_APPROACH closer to its target for
+        WAVE_STALL_S writes that target off for DEAD_SPOT_S and tries the next one (WAVE_RETARGETS times),
+        then goes home. Returns why it ends, or None."""
+        now = self.time
+        tgt = self.attack_target(wave.center)
+        d = wave.center.distance_to(tgt)
+        c = self.combat_total()
+        w = getattr(self, "wave_watch", None)
+        if w is None:
+            self.wave_watch = dict(t=now, combat=c, best=d, retargets=0)
+            return None
+        if c > w["combat"] + 1 or d < w["best"] - WAVE_APPROACH:
+            w.update(t=now, combat=c, best=min(d, w["best"]))
+            return None
+        if now - w["t"] < WAVE_STALL_S:
+            return None
+        if w["retargets"] < WAVE_RETARGETS:
+            self.__dict__.setdefault("dead_spots", []).append((tgt, now + DEAD_SPOT_S))
+            w.update(t=now, best=float("inf"), retargets=w["retargets"] + 1)
+            self.log(f"{self.time_formatted} attack going nowhere at {tgt.rounded}, trying another target")
+            return None
+        self.__dict__.setdefault("dead_spots", []).append((tgt, now + DEAD_SPOT_S))
+        return "going nowhere, nothing hit"
+
+    def written_off(self, pos) -> bool:
+        """A target spot a wave got nowhere at lately (wave_progress)."""
+        now = self.time
+        spots = [(p, until) for p, until in getattr(self, "dead_spots", []) if until > now]
+        self.dead_spots = spots
+        return any(pos.distance_to(p) < 12 for p, _ in spots)
 
     def regroup_ok(self, key: str, wants: bool) -> bool:
         """Regroup at most REGROUP_MAX_S at a time, then not for REGROUP_COOLDOWN_S."""

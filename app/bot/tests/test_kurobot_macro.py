@@ -1,5 +1,6 @@
 """Macro targets drawn inside the league's real range, the one bank rule, workers, production.
 No StarCraft II needed:  python3 -m pytest -q app/bot/tests"""
+import asyncio
 import json
 import os
 import random
@@ -318,3 +319,29 @@ def test_no_research_while_its_bases_are_overrun(monkeypatch):
     b.threats = FakeUnits()
     b.research_list([U.EXTENDEDTHERMALLANCE])
     assert started[-1] == U.EXTENDEDTHERMALLANCE
+
+
+def test_gas_banked_prefers_gas_heavy_units_and_pulls_gas_workers_earlier():
+    b = bot_on_four_bases(3050, 100, race=Race.Protoss)
+    b.vespene = 1389                                              # pass 4, 3000 PvAI
+    assert b.gas_banked()
+    b.minerals = 800
+    assert not b.gas_banked()
+    assert kb.GAS_GLUT_AT + 0.25 * kb.GAS_GLUT_SLACK < 700 + 0.25 * 2500
+
+
+def test_research_waits_while_its_economy_is_hit_by_a_bigger_army(monkeypatch):
+    """Pass 4, 3000 PvAI: charge at 7:54 with no attacker near a town hall at that moment."""
+    b = bot_on_four_bases(3050, 1000, race=Race.Protoss)
+    b.army(2, value=100)
+    assert not b.hard_pressed()
+    b.enemy(10, (60, 60), value=150)
+    b.track_enemy()                                               # it has seen 1,500 of army
+    b.enemy_units = FakeUnits()
+    asyncio.run(b.on_unit_took_damage(FakeUnit(T.PROBE, (22, 22)), 10))
+    assert b.hard_pressed()
+    b._t += kb.PRESSED_HIT_S + 1
+    assert not b.hard_pressed()
+    b.samples = [dict(t=b._t - 60, wrk=44)]                       # it had 44 workers a minute ago
+    b.supply_workers = 44 - kb.PRESSED_WORKERS
+    assert b.hard_pressed()

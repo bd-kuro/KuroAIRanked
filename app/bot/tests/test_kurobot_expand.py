@@ -218,3 +218,50 @@ def test_worker_target_counts_the_base_being_built_and_not_the_mined_out_ones():
     assert b.mineral_slots() == 48
     b.mineral_field = FakeUnits(m for m in b.mineral_field if m.distance_to(Point2((20, 20))) > 12)   # main mined out
     assert b.mineral_slots() == 32
+
+
+# ---- pass 5: base cap by level, fourth base on real saturation, no saving with idle production ----
+
+def test_town_halls_capped_by_level_mined_out_ones_included():
+    b = saving_bot(t=900.0)
+    b.cfg["max_bases"] = 3
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS, p) for p in ((20, 20), (40, 30))])
+    assert b.hall_room()
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS, p) for p in ((20, 20), (40, 30), (60, 40))])
+    assert not b.hall_room()                                     # three live bases: the level's most
+    b.mineral_field = FakeUnits(m for m in b.mineral_field if m.distance_to(Point2((20, 20))) > 12)
+    assert b.live_bases() == 2 and b.hall_room()                 # the main mined out: one more allowed
+    b.townhalls = FakeUnits(list(b.townhalls) + [FakeUnit(T.NEXUS, (80, 60))])
+    assert not b.hall_room()                                     # 4 town halls = 3 + MAX_HALLS_EXTRA
+    b.supply_used, b.minerals = 198, 5000
+    assert not b.hall_room()                                     # no extra base on a maxed bank any more
+
+
+def test_fourth_base_early_only_when_minerals_and_gas_are_full():
+    b = saving_bot(t=420.0, third=300.0)                         # fourth drawn at 540
+    b.townhalls = FakeUnits([FakeUnit(T.NEXUS, p) for p in ((20, 20), (40, 30), (60, 40))])
+    b.gas_buildings = FakeUnits(FakeUnit(T.ASSIMILATOR) for _ in range(6))
+    b.supply_workers = 50                                        # 48 + 18 = 66 to be full
+    assert not b.want_next_base()
+    b.supply_workers = 66
+    assert b.want_next_base()
+    b.supply_workers = 50
+    b._t = 541
+    assert b.want_next_base()
+
+
+def test_no_saving_while_production_idles_and_the_army_is_short(monkeypatch):
+    """Pass 4, 3000 PvAI: three gateways idle 4:00-6:20 and 5 army units at 5:00 while it saved."""
+    b = saving_bot(mmr=3050, minerals=100, t=400.0)
+    b.supply_used, b.supply_workers = 46, 42
+    gate = FakeUnit(T.GATEWAY, (25, 25))
+    gate.is_idle = True
+    b.structures = FakeUnits([gate])
+    assert b.army_short() and b.idle_production()
+    assert b.base_reserve() == 0
+    b.supply_used = 46 + 40                                      # army where its level should be
+    assert not b.army_short()
+    assert b.base_reserve() == 400
+    gate.is_idle = False
+    b.supply_used = 46
+    assert not b.idle_production() and b.base_reserve() == 400   # busy production: it can save

@@ -286,3 +286,38 @@ def test_queue_trains_on_idle_buildings_with_the_races_pick(monkeypatch):
     asyncio.run(b.queue_before_lapse())
     assert called == [("workers", T.PROBE, False), ("army", None, False)]
     assert b.lapse_queueing and not b.lapse_queue_due and b.distracted
+
+
+# ---- pass 5: lapses owed during fights come afterwards; a decisive fight is calm-breaking ----
+
+@pytest.mark.parametrize("league", ["Silver", "Platinum"])
+def test_lapse_rate_holds_with_a_fight_every_two_and_a_half_minutes(league):
+    """Pass 4: 0.54 per 10 min at 3000 (measured Platinum 1.11) once lapses waited for quiet moments."""
+    r10 = MEASURED[league][0]
+    random.seed(31)
+    n, long = 300, 0
+    for _ in range(n):
+        b = FakeBot(ANCHORS[league], t=0.0)
+        b.hands_u = max(0.0, min(1.0, kb.draw_macro_u("standard") + random.uniform(-0.15, 0.15)))
+        rate, _ = b.lapse_rate()
+        b.next_lapse_at = random.expovariate(rate)
+        while b._t < 600:
+            b._t += 0.5
+            if int(b._t) % 150 < 30:                             # 30 s of fighting every 2:30
+                b.note_alarm()
+            b.update_lapse()
+        long += sum(d >= 10 for _, d in b.lapses)
+    assert long / n == pytest.approx(r10, rel=0.25)
+
+
+def test_no_lapse_right_after_a_decisive_fight():
+    b = due_bot()
+    b.fight_log = [(b._t - 10, 0, 0)]
+    b.fight_t = -99
+    b.score.killed_minerals_army += 3000
+    b.note_fights()
+    assert any("decisive fight won" in ln for ln in b.lines)
+    b._t += kb.LAPSE_CALM_S - 1
+    assert not b.update_lapse()
+    b._t += 2
+    assert b.update_lapse()

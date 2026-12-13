@@ -472,16 +472,14 @@ def test_maxed_bank_adds_the_second_upgrade_line_one_level_at_a_time():
     assert b.maxed_upgrades() == [U.ZERGMELEEWEAPONSLEVEL2]
 
 
-def test_maxed_bank_builds_more_production_and_one_more_base():
+def test_maxed_bank_builds_more_production_but_no_base_past_the_levels_most():
+    """Pass 5 (pass 4 allowed one more base on a maxed bank: 4800 bots ended on 7-8 town halls)."""
     b = FakeBot(4800)
     assert not b.bank_builds() and b.extra_prod() == 0
     base = b.max_bases_now()
     b.supply_used, b.minerals, b.vespene = 196, 1600, 0         # not a trading bank, still a maxed bank
-    assert b.bank_builds() and b.extra_prod() == kb.MAXED_EXTRA_PROD
-    assert b.max_bases_now() == base + 1
-    allin = FakeBot(4800, style="allin")
-    allin.supply_used, allin.minerals = 196, 1600
-    assert allin.max_bases_now() == allin.cfg["max_bases"]
+    assert b.bank_builds() and b.extra_prod() >= kb.MAXED_EXTRA_PROD
+    assert b.max_bases_now() == base == b.cfg["max_bases"]
 
 
 def test_trading_moves_out_past_a_small_raid_but_not_a_real_attack():
@@ -525,3 +523,162 @@ def test_pass4_decision_code_only_reads_its_own_state_and_vision():
     # the only enemy reads are visible units (snapshots excluded where they would count as attackers)
     assert "enemy_units.filter" in inspect.getsource(kb.KuroBot.alarmed_now)
     assert "is_snapshot" in inspect.getsource(kb.KuroBot.alarmed_now)
+
+
+# ---- pass 5: a wave going nowhere (pass 4: maxed armies in "attack" 245-490 s, nothing killed or lost) ----
+
+def stuck_bot():
+    b = FakeBot(4800)
+    b.army(30, MID)
+    b.attack_threshold = 30
+    b.enemy_structures = FakeUnits([FakeUnit(T.NEXUS, (160, 160)), FakeUnit(T.NEXUS, (40, 160))])
+    b.tick()
+    assert b.attacking
+    return b
+
+
+def test_a_wave_that_hits_nothing_and_gets_no_closer_retargets_then_goes_home():
+    b = stuck_bot()
+    first = b.attack_target(b.army_units().center)
+    for _ in range(kb.WAVE_STALL_S - 1):
+        b.tick()
+    assert b.attacking and not any("going nowhere" in ln for ln in b.lines)
+    for _ in range(3):
+        b.tick()
+    assert b.attacking and any("trying another target" in ln for ln in b.lines)
+    second = b.attack_target(b.army_units().center)
+    assert second != first and b.written_off(first)
+    for _ in range(kb.WAVE_STALL_S + 3):
+        b.tick()
+    assert not b.attacking and any("attack over (going nowhere, nothing hit)" in ln for ln in b.lines)
+
+
+def test_damage_or_getting_closer_is_progress():
+    b = stuck_bot()
+    for i in range(3 * kb.WAVE_STALL_S):
+        if i % 30 == 0:
+            b.score.lost_minerals_army += 50              # it is fighting something
+        b.tick()
+    assert b.attacking and not any("going nowhere" in ln for ln in b.lines)
+    b = stuck_bot()
+    for i in range(3 * kb.WAVE_STALL_S):
+        if i % 20 == 0:                                   # walking toward the target
+            for u in b.army_units():
+                u.position = u.position.towards(Point2((160, 160)), 8)
+        b.tick()
+    assert b.attacking and not any("going nowhere" in ln for ln in b.lines)
+
+
+def test_written_off_spots_expire():
+    b = FakeBot(4800)
+    b.dead_spots = [(Point2((160, 160)), b.time + 10)]
+    assert b.written_off(Point2((165, 160)))
+    b._t += 11
+    assert not b.written_off(Point2((165, 160)))
+
+
+# ---- pass 5: kill pushes and maxed armies count against the wave clock ----
+
+def test_a_kill_push_from_a_wave_already_out_is_not_a_new_wave():
+    b = FakeBot(3050)
+    b.attack_threshold = 30
+    b.army(30, MID)
+    b.tick()
+    assert b.attacking and b.last_wave_t is not None
+    t_wave = b.last_wave_t
+    foes = b.enemy(20, (95, 95))
+    b.tick()
+    for e in foes:
+        asyncio.run(b.on_unit_destroyed(e.tag))
+    b.enemy_units = FakeUnits()
+    win_fight(b, killed=2000, lost=500)
+    b.tick(6)
+    assert b.closing and b.last_wave_t == t_wave
+    assert any("becomes a kill push" in ln for ln in b.lines)
+    assert not any("going for the kill" in ln for ln in b.lines)
+
+
+def test_a_kill_push_from_home_waits_for_the_urgent_gap(monkeypatch):
+    monkeypatch.setattr(kb, "closing_delay", lambda mmr, rng=None: 0.0)
+    b = FakeBot(3050)
+    b.army(30, MID)
+    b.attack_threshold = 999
+    b.note_wave()                                         # a wave just went out (and came back)
+    b.next_poke_at = None                                 # (no poke in between: that would be a wave too)
+    b.enemy(2, (95, 95), value=600)
+    b.tick()
+    win_fight(b, killed=3000, lost=300)
+    for _ in range(20):
+        b.tick()
+    assert not b.closing                                  # decisive, but the clock says not yet
+    b._t = b.last_wave_t + kb.WAVE_URGENT_GAP * b.wave_gap()
+    b.won_fight_at = b._t                                 # (still a fresh win, and acted on)
+    b.close_roll = True
+    b.tick()
+    b.tick()
+    assert b.closing and any("going for the kill" in ln for ln in b.lines), b.lines
+
+
+def test_a_trading_wave_stays_out_down_to_a_small_rest():
+    def ends_at(n_left, bank):
+        b = FakeBot(4800)
+        mine = b.army(40, MID)
+        b.attack_threshold = 30
+        maxed(b, bank)
+        b.tick()
+        assert b.attacking
+        for u in mine[n_left:]:
+            b.units.remove(u)
+        b.supply_used = 196
+        b.tick()
+        return not b.attacking
+    assert ends_at(12, bank=500)                          # 30% left, not trading: home
+    assert not ends_at(12, bank=4000)                     # trading: stays and gets the remax
+    assert ends_at(4, bank=4000)                          # 10%: home
+
+
+# ---- pass 5: workers sacrificed on a big maxed bank (4200+) ----
+
+def worker_bot(mmr=4800, n=74, bank=6000):
+    b = FakeBot(mmr)
+    b.supply_used, b.minerals, b.vespene = 198, bank, 1000
+    b.supply_workers = n
+    b.workers = FakeUnits(FakeUnit(T.PROBE, (20 + i % 10, 20)) for i in range(n))
+    return b
+
+
+def test_sacrifices_a_few_extra_workers_when_maxed_on_a_big_bank():
+    b = worker_bot()
+    sent = b.sacrifice_workers(Point2((150, 150)))
+    assert sent == min(kb.WORKER_SAC_MAX, 74 - kb.WORKER_SAC_KEEP)
+    assert sum(1 for w in b.workers if w.orders and w.orders[-1][0] == "attack") == sent
+    assert b.sacrifice_workers(Point2((150, 150))) == 0           # not again for a while
+    b._t += kb.WORKER_SAC_EVERY_S + 1
+    assert b.sacrifice_workers(Point2((150, 150))) > 0
+
+
+def test_no_sacrifice_below_its_rank_bank_or_worker_count():
+    assert worker_bot(mmr=3050).sacrifice_workers(Point2((150, 150))) == 0
+    assert worker_bot(bank=2500).sacrifice_workers(Point2((150, 150))) == 0
+    assert worker_bot(n=kb.WORKER_SAC_KEEP).sacrifice_workers(Point2((150, 150))) == 0
+
+
+def test_bigger_bank_more_production_up_to_the_cap():
+    b = FakeBot(4800)
+    b.supply_used = 198
+    b.minerals = 4000
+    assert b.extra_prod() == kb.MAXED_EXTRA_PROD
+    b.minerals = 8600
+    assert b.extra_prod() == kb.MAXED_EXTRA_PROD + 2
+    b.minerals = 40000
+    assert b.extra_prod() == kb.MAXED_EXTRA_PROD_MAX
+
+
+def test_pass5_decision_code_only_reads_its_own_state_and_vision():
+    import inspect
+    fns = (kb.KuroBot.wave_progress, kb.KuroBot.combat_total, kb.KuroBot.written_off, kb.KuroBot.attack_target,
+           kb.KuroBot.sacrifice_workers, kb.KuroBot.hall_room, kb.KuroBot.army_short, kb.KuroBot.idle_production,
+           kb.KuroBot.gas_banked, kb.KuroBot.hard_pressed, kb.KuroBot.wave_clock_ok)
+    src = "".join(inspect.getsource(f) for f in fns)
+    for banned in ("all_units", "all_enemy_units", "debug", "show_map", "enemy_minerals", "raw_data", "observation"):
+        assert banned not in src, banned

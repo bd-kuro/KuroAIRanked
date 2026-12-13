@@ -246,17 +246,23 @@ def test_a_due_poke_gives_way_to_a_ready_main_attack():
     assert small.pokes == 1 and not small.attacking
 
 
-def test_maxed_waits_half_a_gap_and_trading_does_not_wait():
+def test_maxed_and_kill_pushes_wait_the_urgent_gap_trading_too():
+    """Pass 5 (was pass 4's "maxed waits half a gap, trading does not wait"): pass 4 ran 3.51 / 4.21 waves per
+    10 min at 4800 / 6000 because maxed move-outs and kill pushes did not count against the clock."""
     b = wave_bot(4600)
     b.note_wave()
     b.supply_used, b.minerals, b.vespene = 196, 300, 200          # maxed, broke
-    b._t += 0.5 * b.wave_gap() - 2
+    b._t += kb.WAVE_URGENT_GAP * b.wave_gap() - 2
     assert not b.wave_clock_ok()
     b._t += 3
     assert b.wave_clock_ok()
     b.note_wave()
-    b.minerals, b.vespene = 4000, 1000                            # maxed on a bank: trading
-    assert b.wave_clock_ok()
+    b.minerals, b.vespene = 4000, 1000                            # maxed on a bank: trading waits as well
+    assert b.trading() and not b.wave_clock_ok()
+    b.supply_used = 120
+    assert not b.wave_clock_ok(urgent=True)                       # a kill push, same budget
+    b._t += kb.WAVE_URGENT_GAP * b.wave_gap() + 1
+    assert b.wave_clock_ok(urgent=True)
 
 
 @pytest.mark.parametrize("league", ["Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster"])
