@@ -8,10 +8,23 @@ local okZ, Zn = pcall(require, GetScriptDirectory() .. '/kuro/positions')
 if not okZ or type(Zn) ~= "table" then Zn = nil end
 -- a place in the zone this bot means to be in (kuro/positions.lua, real players' positions) counts as nearer
 local function pull(bot, loc)
-	if Zn == nil then return 1 end
-	local ok, v = pcall(Zn.Pull, bot, loc)
-	if ok and type(v) == "number" then return v end
-	return 1
+	local m = 1
+	if Zn ~= nil then
+		local ok, v = pcall(Zn.Pull, bot, loc)
+		if ok and type(v) == "number" then m = v end
+	end
+	-- and a place near the team's objective counts as nearer still, the more for a bot that weighs it
+	if okS and S and S.Objective and loc ~= nil then
+		local okO, o = pcall(S.Objective, bot)
+		if okO and o ~= nil and o.loc ~= nil and GetUnitToLocationDistance(bot, o.loc) >= 0 then
+			local dx, dy = loc.x - o.loc.x, loc.y - o.loc.y
+			if math.sqrt(dx * dx + dy * dy) < S.Knob("obj_farm_near", 4000) then
+				local okF, f = pcall(S.ObjFocus, bot)
+				if okF and type(f) == "number" then m = m * (1 - S.Knob("obj_farm_pull", 0.6) * f) end
+			end
+		end
+	end
+	return m
 end
 local cleared = {}          -- camp index -> the game minute it was found empty (camps come back on the minute)
 local camps = nil

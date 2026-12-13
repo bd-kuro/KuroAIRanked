@@ -486,7 +486,7 @@ def test_e_persona_off_removes_trait_form_and_misreads(rt):
     kuro/farm.lua's own routines switch on and off per bot and minute by player ID, which is not persona.)"""
     bold = dict(aggr=1.0, greed=1.0, aware=0.0, team=0.5)
     timid = dict(aggr=0.0, greed=0.0, aware=1.0, team=0.5)
-    g = traits_game(rt, bold, timid, knobs={"persona": 0})
+    g = traits_game(rt, bold, timid, knobs={"persona": 0, "objective": 0})
     for minute in (4, 9, 25, 44):
         g.set_time(minute * 60)
         quiet(g)
@@ -848,7 +848,7 @@ def test_free_towers_are_taken_at_every_rank(rt):
     tower, not when the wave is elsewhere, not for a bot far away, not under half health, not with free_towers 0.
     And a numbers-lead push now wants 0.76 or more at the bottom of the ladder (was 0.63 at 1500)."""
     def setup(mmr, knobs=None, wave_at_tower=True, foe=False, far=False, hp=None):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "persona": 0, "split": 0}
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "persona": 0, "split": 0, "objective": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
         g.set_time(14 * 60)
@@ -1027,7 +1027,7 @@ def test_high_rank_teams_take_buildings_together(rt):
     late minute an outnumbered team is not let up high ground (M1 48:02: out and back in every second)."""
     def setup(mmr, minute, pick=True, ahead=True, knobs=None):
         kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "roshan": 0, "free_towers": 0,
-              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0, "plans": 0}
+              "group": 0, "split": 0, "solo_share": 0, "ganks": 0, "closing": 0, "tempo": 0, "plans": 0, "objective": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(mmr), knobs=kn)
         g.set_time(minute * 60)
@@ -1487,7 +1487,7 @@ def test_objective_push_after_a_pick(rt):
     """Two enemies dead at minute 12 (before the closing rule's minute 15): a healthy bot's desire for the team's
     lane goes up to at least 0.55, the other lanes are not raised, and a bot under half health does not go."""
     g = traits_game(rt, hz.default_traits()[hz.RADIANT[0]], hz.default_traits()[hz.RADIANT[1]], minute=12,
-                    knobs={"solo_share": 0, "objective_core_until": 0, "plans": 0})       # (the carry / mid exception has its own test)
+                    knobs={"solo_share": 0, "objective_core_until": 0, "plans": 0, "objective": 0})       # (the carry / mid exception has its own test)
     for pid in (5, 6):
         g.event("dead_for", pid=pid, seconds=50)
     quiet(g)
@@ -1799,7 +1799,7 @@ def test_team_plans(rt):
     for pid in range(5):
         assert g.desire(pid, PUSH[lane], 0.3) >= 0.76, pid
         for other in set(PUSH.values()) - {PUSH[lane]}:
-            assert g.desire(pid, other, 0.3) == pytest.approx(0.3), (pid, other)
+            assert g.desire(pid, other, 0.3) <= 0.3 + 1e-9, (pid, other)        # (not raised; the objective weighs it down)
     # they respawn: the plan is dropped a few seconds (3 + 8 x (1 - skill)) after the team's walk there
     g.event("respawn", pid=9)
     for step in range(60):
@@ -1863,6 +1863,45 @@ def test_the_team_always_has_an_objective(rt):
     pl = g.S(R).PlanOf(g.with_bot(0))
     assert pl is not None and pl.goal == "push" and pl.lane == O(g).lane
     clean(rt, "objective")
+
+
+def test_desires_are_weighed_against_the_objective(rt):
+    """Pushes on lanes other than the objective's count for less (by focus x 0.5), and a fight that is a chase into
+    the fog counts for less (by focus): focus is 0.1 at the bottom to 0.5 at the top, x (1.2 - aggr x (1 - aware)),
+    so the bold and unaware bot that chases kills into the fog cuts least. Fights near the objective and urgent
+    desires are untouched."""
+    def game(mmr, aggr=0.5, aware=0.5):
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "free_towers": 0, "split": 0,
+              "ganks": 0, "roshan": 0, "plans": 0, "lean": 0}
+        tr = hz.default_traits()
+        tr[hz.RADIANT[0]] = dict(aggr=aggr, greed=0.5, aware=aware, team=0.5)
+        g = rt.game(seed=3, light=True, no_selection=True, set_assigned_role=True, traits=tr, skill=hz.default_skill(mmr), knobs=kn)
+        g.set_time(22 * 60)
+        quiet(g, 0)
+        return g
+    def other_push(mmr):
+        g = game(mmr)
+        o = g.S(R).Objective(g.with_bot(0))
+        other = [k for l, k in PUSH.items() if l != o.lane][0]
+        return g.desire(0, other, 0.5)
+    hi, lo = other_push(6000), other_push(300)
+    assert hi < lo < 0.5 and hi == pytest.approx(0.5 * (1 - 0.5 * 0.5 * 0.95), abs=0.02), (hi, lo)
+    def chase(mmr, aggr=0.5, aware=0.5, seen=False):
+        g = game(mmr, aggr, aware)
+        o = g.S(R).Objective(g.with_bot(0))
+        g.event("place", pid=0, x=o.loc.x - 800, y=o.loc.y - 800, seconds=999)      # at the objective
+        g.event("place", pid=5, x=o.loc.x - 1200, y=o.loc.y - 400, seconds=999)
+        quiet(g, 0)
+        b = g.bot(0)
+        b._target = g.bot(5)
+        if not seen:
+            g.event("unseen", pid=5, seconds=2)
+        return g.desire(0, "fight", 0.6)
+    plain = chase(6000, seen=True)
+    assert chase(6000) < plain * 0.8 and chase(300) > chase(6000)
+    assert chase(6000, aggr=1.0, aware=0.0) > chase(6000, aggr=0.0, aware=1.0)
+    assert game(6000).desire(0, "fight", 0.95) == pytest.approx(0.95)
+    clean(rt, "objective weighting")
 
 
 def test_plans_are_events_not_states(rt):

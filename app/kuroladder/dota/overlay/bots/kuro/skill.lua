@@ -1235,6 +1235,21 @@ local function objLane(bot)
 	return M.TeamLane(bot)
 end
 M.ObjLane = objLane
+-- How much this bot weighs the objective: more the better it is; a bold, unaware bot (the one that chases kills
+-- into the fog) less. obj_focus_lo 0.1 .. obj_focus_hi 0.5, x (1.2 - aggr x (1 - aware)), at most 0.6.
+function M.ObjFocus(bot, s)
+	if knob("objective", 1) ~= 1 then return 0 end
+	if s == nil then
+		local okS, v = pcall(M.Skill, bot)
+		s = (okS and type(v) == "number") and v or 0.5
+	end
+	local f = slope("obj_focus", 0.1, 0.5, s)
+	if knob("persona", 1) == 1 then
+		local okP, p = pcall(M.Persona, bot)
+		if okP and type(p) == "table" then f = f * (1.2 - p.aggr * (1 - p.aware)) end
+	end
+	return math.max(0, math.min(knob("obj_focus_max", 0.6), f))
+end
 
 -- The caller looks once a second: drops a plan that has gone (with a delay that is longer for weaker callers), and
 -- makes the next one. Roshan calls are made in roshan() (by the caller only, with plans on).
@@ -1773,6 +1788,22 @@ function M.Desire(kind, bot, d)
 	if PUSH_LANE[kind] then
 		local v = M.FreeTower(kind, bot, d)
 		if type(v) == "number" and v > d then d = v end
+	end
+	-- Weighed against the team's objective: pushes on other lanes count for less, and so does a fight that is a
+	-- chase into the fog or far from the objective (fights at it, and anything urgent, are untouched).
+	if knob("objective", 1) == 1 and d > 0 and d < 0.9 and (PUSH_LANE[kind] or kind == "fight") then
+		local okO, o = pcall(M.Objective, bot)
+		if okO and o ~= nil then
+			local f = M.ObjFocus(bot, s)
+			if PUSH_LANE[kind] and o.lane ~= nil and (o.kind == "tower" or o.kind == "highground") and PUSH_LANE[kind] ~= o.lane then
+				d = d * (1 - knob("obj_push_cut", 0.5) * f)
+			elseif kind == "fight" then
+				local tg = bot:GetTarget()
+				local chase = tg ~= nil and not tg:IsNull() and tg:IsHero() and not tg:CanBeSeen()
+				local far = o.loc ~= nil and GetUnitToLocationDistance(bot, o.loc) > knob("obj_far", 4500)
+				if chase or far then d = d * (1 - f) end
+			end
+		end
 	end
 	return d
 end
