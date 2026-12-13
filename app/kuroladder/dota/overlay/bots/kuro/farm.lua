@@ -126,7 +126,7 @@ end
 local function campTaken(bot, idx)
 	if knob("kfarm_share", 1) ~= 1 then return false end
 	local c = campClaim[idx]
-	return c ~= nil and c.pid ~= bot:GetPlayerID() and DotaTime() - c.at < knob("kfarm_claim", 12)
+	return c ~= nil and c.pid ~= bot:GetPlayerID() and DotaTime() - c.at < knob("kfarm_claim", 20)
 end
 
 -- The nearest lane whose creeps are fighting somewhere safe for this bot: on its own side of the map, no enemy tower
@@ -157,7 +157,7 @@ local function seeCamps(bot)
 	local minute = math.floor(t / 60)
 	local near = nil
 	for i, c in ipairs(ownCamps(bot)) do
-		if cleared[i] ~= minute and GetUnitToLocationDistance(bot, c.location) < knob("kfarm_see_range", 700) then
+		if cleared[i] ~= minute and GetUnitToLocationDistance(bot, c.location) < knob("kfarm_see_range", 1100) then
 			near = near or (bot:GetNearbyNeutralCreeps(1300) or {})
 			local any = false
 			for _, n in pairs(near) do
@@ -167,12 +167,32 @@ local function seeCamps(bot)
 		end
 	end
 end
+-- What the team can see: a camp in the team's vision with no neutral in it is empty for this minute, whoever on the
+-- team is looking (the table is the team's: every bot of a team shares this file). S2 (6200): 43-66% of the farm
+-- loop's time was walking to camps, 11-21 of them found empty on arrival per bot per 10 minutes.
+local seenAt, neutralsNow = -1000, nil
+local function visibleEmpty(i, c, minute)
+	if knob("kfarm_vision", 1) ~= 1 then return false end
+	local t = DotaTime()
+	if neutralsNow == nil or t - seenAt > 1 or t < seenAt then
+		seenAt = t
+		local ok, list = pcall(GetUnitList, UNIT_LIST_NEUTRAL_CREEPS)
+		neutralsNow = (ok and type(list) == "table") and list or {}
+	end
+	local okV, vis = pcall(IsLocationVisible, c.location)
+	if not (okV and vis) then return false end
+	for _, n in pairs(neutralsNow) do
+		if n ~= nil and not n:IsNull() and n:IsAlive() and GetUnitToLocationDistance(n, c.location) < 600 then return false end
+	end
+	cleared[i] = minute
+	return true
+end
 local function nearestCamp(bot, range)
 	pcall(seeCamps, bot)
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
 		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
-		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) and not gaveUp then
+		if campOk(bot, c) and cleared[i] ~= minute and not campTaken(bot, i) and not gaveUp and not visibleEmpty(i, c, minute) then
 			local d = GetUnitToLocationDistance(bot, c.location) * pull(bot, c.location)
 			if d < bestD then best, bestD = i, d end
 		end
@@ -202,6 +222,7 @@ local function pick(bot)
 			return { kind = "camp", idx = kc.idx, loc = camps[kc.idx].location }
 		end
 		if not inTime then bot.kuroCampSkip = { idx = kc.idx, at = t } end      -- out of time there: not that one again at once
+		if campClaim[kc.idx] ~= nil and campClaim[kc.idx].pid == bot:GetPlayerID() then campClaim[kc.idx] = nil end
 		bot.kuroCamp, bot.kuroCampDone = nil, t
 	end
 	local pos = bot.assignedRole or 1

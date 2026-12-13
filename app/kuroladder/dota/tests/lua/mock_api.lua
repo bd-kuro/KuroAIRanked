@@ -915,7 +915,7 @@ end
 -- --------------------------------------------------------------------------------------------- global API for one team
 -- real global API names this mock answers with a constant (every call is counted)
 local GLOBAL_CONSTANTS = {
-	GetHeightLevel = 1, IsLocationPassable = true, IsLocationVisible = true, IsRadiusVisible = true,
+	GetHeightLevel = 1, IsLocationPassable = true, IsRadiusVisible = true,
 	GetGlyphCooldown = 0, GetNumCouriers = 0, GetCourier = "nil", GetCourierState = 1, IsCourierAvailable = false,
 	IsFlyingCourier = true, GetDroppedItemList = "list", GetIncomingTeleports = "list", GetLinearProjectiles = "list",
 	GetLinearProjectileByHandle = "nil", GetAvoidanceZones = "list", AddAvoidanceZone = 0, RemoveAvoidanceZone = "nil",
@@ -1018,6 +1018,15 @@ function Mock.newTeamEnv(W, team)
 		return { closest_point = c, within = f >= 0 and f <= 1, distance = dist(p, c) }
 	end
 	function G.GetRoshanKillTime() return W.roshanKill end
+	-- this team sees a point when one of its living heroes is within 1200 of it (W.allVisible: everywhere)
+	function G.IsLocationVisible(loc)
+		if W.allVisible then return true end
+		if loc == nil then return false end
+		for _, h in ipairs(W.heroes) do
+			if h._team == team and h._alive and dist(h._loc, loc) < 1200 then return true end
+		end
+		return false
+	end
 	-- where an enemy hero was last seen by this team, and how long ago (0 while it is in sight)
 	function G.GetHeroLastSeenInfo(pid)
 		local h = W.byPid[pid]
