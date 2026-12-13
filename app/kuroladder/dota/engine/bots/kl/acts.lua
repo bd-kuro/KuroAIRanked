@@ -155,7 +155,7 @@ function M.lane(ctx, intent)
 	end
 	if ctx.mem.laneCareful ~= nil and GameTime() < ctx.mem.laneCareful then
 		plan.posture = "safe"
-		plan.harass = 0
+		if me.melee then plan.harass = 0 end                -- a ranged hero still shoots from back there
 		plan.careful = true
 	end
 	ctx.lanePlan = plan
@@ -193,6 +193,23 @@ function M.lane(ctx, intent)
 	end
 	if ctx.mem.dragAt ~= nil and GameTime() - ctx.mem.dragAt < 1.2 and onMe >= 1 and not Attack.Busy(ctx) then
 		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
+	end
+	-- for the trace: how far the bot stands from their creeps while it lanes, and how much of that time it is
+	-- careful / not walking in (overrun) / in a safe posture by its role's plan
+	do
+		local st, dt = ctx.stats, ctx.dt or 0
+		if dt > 0 and dt < 1 then
+			local ecT = Move.Centroid(ctx.creeps.enemy)
+			if ecT ~= nil then
+				st.laneT = (st.laneT or 0) + dt
+				st.laneDist = (st.laneDist or 0) + dt * U.dist(me.loc, ecT)
+				if plan.careful then st.laneCarefulT = (st.laneCarefulT or 0) + dt end
+				if plan.noWalk or plan.overrun then st.laneOverrunT = (st.laneOverrunT or 0) + dt end
+				if plan.posture == "safe" and not plan.careful then st.laneSafeT = (st.laneSafeT or 0) + dt end
+			else
+				st.laneEmptyT = (st.laneEmptyT or 0) + dt
+			end
+		end
 	end
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end

@@ -27,12 +27,16 @@ function M.Line(ctx, minute)
 	local function pct(k) return math.floor(100 * n("t_" .. k) / tot + 0.5) end
 	local err = n("tryErrN") > 0 and math.floor(1000 * n("tryErrSum") / n("tryErrN") + 0.5) or 0
 	return string.format("KLS %d pos=%d lh=%d dn=%d seen=%d tried=%d miss=%d den=%d/%d hit=%d casts=%d fights=%d left=%d sw=%d tp=%d near=%d"
-		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d laps=%d",
+		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d laps=%d",
 		minute, ctx.pos or 0, bot:GetLastHits(), bot:GetDenies(), s.lhSeen, s.lhTried, s.lhMiss, s.denySeen, s.denyTried, s.harass, s.casts,
 		s.fightsJoined, s.left, n("switches"), s.tps, n("creepsNear"),
 		n("lh_got"), n("lh_early"), n("lh_late"), n("lh_lost"), n("lh_dropped"),
 		n("dn_got"), n("dn_early"), n("dn_late"), n("dn_lost"), n("dn_dropped"), err, math.floor(1000 * (m.swingBias or 0) + 0.5), math.floor(1000 * (m.lhLead or 0) + 0.5),
-		pct("lane"), pct("fight"), pct("retreat"), pct("heal"), pct("base"), pct("other"), math.floor(100 * n("t_dead") / tot + 0.5), m.lapses or 0)
+		pct("lane"), pct("fight"), pct("retreat"), pct("heal"), pct("base"), pct("other"), math.floor(100 * n("t_dead") / tot + 0.5),
+		-- ln = mean distance to their creeps while laning / % of lane time careful / overrun / safe by plan / no creeps in sight
+		math.floor(n("laneDist") / math.max(1, n("laneT")) + 0.5), math.floor(100 * n("laneCarefulT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
+		math.floor(100 * n("laneOverrunT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5), math.floor(100 * n("laneSafeT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5),
+		math.floor(100 * n("laneEmptyT") / math.max(1, n("laneT") + n("laneEmptyT")) + 0.5), m.lapses or 0)
 end
 -- Where the time goes and how many enemy creeps died within 900 of the bot (once a frame, also while dead).
 function M.Clock(bot, ctx, kind, dt)

@@ -175,7 +175,10 @@ local function refresh(W)
 			A.mana, A.maxMana = u:GetMana(), u:GetMaxMana()
 			A.manaPct = A.maxMana > 0 and A.mana / A.maxMana or 0
 			A.level = u:GetLevel()
-			A.pos = tonumber(u.assignedRole) or A.pos
+			if A.pos == nil or A.posAt == nil or t - A.posAt > 5 then
+				A.pos = U.position(u) or A.pos or i               -- (last resort: the seat order)
+				A.posAt = t
+			end
 			A.engine = u.klActive == true
 			A.intent = u.klIntentPub
 		end

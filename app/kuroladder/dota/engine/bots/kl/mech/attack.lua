@@ -58,9 +58,12 @@ function M.Committed(ctx)
 		if s.expectFire ~= nil and s.clean then
 			-- (two frames of that are the order reaching the game and the bot seeing the hit go out: the timing
 			-- rules already live with those)
-			local e = U.clamp(last - s.expectFire - U.knob("kl_swing_frames", 0.06), -0.3, 0.6)
+			-- (review 2: Sven's ran to +251 ms.) Only swings that started in reach and were not walked or
+			-- re-ordered on the way count (s.clean), and the learned delay stays within +-0.12 s.
+			local lim = U.knob("kl_swing_bias_max", 0.12)
+			local e = U.clamp(last - s.expectFire - U.knob("kl_swing_frames", 0.06), -lim, lim)
 			local m = ctx.mem
-			m.swingBias = (m.swingBias or 0) * 0.8 + e * 0.2
+			m.swingBias = U.clamp((m.swingBias or 0) * 0.8 + e * 0.2, -lim, lim)
 			m.swingN = (m.swingN or 0) + 1
 		end
 		s.nextStart = last - ctx.me.ap + ctx.me.aps        -- swings begin one attack time apart
@@ -149,7 +152,8 @@ function M.Start(ctx, target, kind)
 	if s.target == target and not s.fired and U.seen(target) and t - s.startedAt < 3 then return true end     -- already ordered
 	local ready = max(t, s.nextStart)
 	local tl0 = target:GetLocation()
-	s.clean = U.dist(ctx.me.loc, tl0) <= U.reach(ctx.bot, target)
+	-- "clean" = standing well inside reach, facing it, attack ready: nothing but the swing between order and hit
+	s.clean = U.dist(ctx.me.loc, tl0) <= U.reach(ctx.bot, target) - 25 and U.angleTo(ctx.bot, tl0) <= 20 and ready <= t + 0.01
 	s.expectFire = ready + U.turnTime(ctx.bot, tl0, ctx.turnRate) + ctx.me.ap
 	ctx.bot:Action_AttackUnit(target, true)
 	s.target, s.kind = target, kind
@@ -310,10 +314,15 @@ function M.LastHit(ctx, plan)
 		if a ~= nil and a.alive and a.unit ~= nil then core = a.unit end
 	end
 	-- whatever the plan says, a support (pos 4, 5) beside a living core of its team leaves the last hits to him
-	if not noLastHits and ctx.pos ~= nil and ctx.pos >= 4 and U.knob("kl_sup_yield", 1) == 1 and not (plan ~= nil and plan.lastHitForce) then
-		for _, a in ipairs(ctx.allies) do
-			if a.alive and (a.pos or 9) <= 3 and a.unit ~= nil and U.dist(a.loc, me.loc) < 1500 then
-				noLastHits, core = true, a.unit
+	-- (Review 2: the earlier exceptions let Crystal Maiden farm the safe lane for 21.) Now: with a core of its team
+	-- alive within 2500 (he can walk to any creep here before it dies) a support takes no last hits at all; with
+	-- no core about it takes a small share (kl_sup_alone_share), the rest it leaves to the creeps.
+	local supShare = nil
+	if ctx.pos ~= nil and ctx.pos >= 4 and U.knob("kl_sup_yield", 1) == 1 and not (plan ~= nil and plan.lastHitForce) then
+		noLastHits, core, supShare = false, nil, U.knob("kl_sup_alone_share", 0.3)
+		for _, a in pairs(ctx.W.allies) do
+			if a.alive and a.unit ~= bot and (a.pos or 9) <= 3 and a.unit ~= nil and U.dist(a.loc, me.loc) < U.knob("kl_sup_core_near", 2500) then
+				noLastHits, core, supShare = true, a.unit, nil
 				break
 			end
 		end
@@ -328,8 +337,7 @@ function M.LastHit(ctx, plan)
 			local c = list[i]
 			local allowed = U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5)
 			if allowed and enemy and noLastHits then
-				-- (review 1: supports took their cores' last hits 17 times) only when the core is nowhere near it
-				allowed = core == nil or U.dist(core:GetLocation(), c:GetLocation()) > U.knob("kl_sup_lh_far", 1100)
+				allowed = core == nil
 			end
 			if allowed and enemy and safeOnly then
 				for _, v in ipairs(ctx.foes) do
@@ -337,6 +345,7 @@ function M.LastHit(ctx, plan)
 				end
 				if allowed and U.dist(me.loc, c:GetLocation()) > U.reach(bot, c) + 350 * plan.lastHit then allowed = false end
 			end
+			if allowed and enemy and supShare ~= nil and not Rating.Roll(bot, "suplh" .. idOf(c), supShare, 10) then allowed = false end
 			if allowed and take ~= nil then
 				local okT, v = pcall(take, ctx, c, enemy)
 				if okT and v == false then allowed = false end
@@ -349,7 +358,13 @@ function M.LastHit(ctx, plan)
 					local delay = M.LandDelay(ctx, c)
 					-- the bot's own estimate of when its hit lands is off by its timing error
 					local err = Rating.Noise(bot, "lh" .. id, 4) * P.lhErr
-					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err), me.aps, 3.5)
+					-- an enemy hero who can reach this creep will go for it too, and the race is decided by a few
+					-- hundredths: the bot starts that much sooner on a contested creep (kl_contest_lead)
+					local contest = 0
+					for _, v in ipairs(ctx.foes) do
+						if v.live and v.loc and U.dist(v.loc, c:GetLocation()) <= (v.range or 150) + 120 then contest = U.knob("kl_contest_lead", 0.05) break end
+					end
+					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err + contest), me.aps, 3.5)
 					local skip = false
 					if enemy then
 						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true end
