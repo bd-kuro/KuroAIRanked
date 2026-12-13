@@ -766,5 +766,13 @@ def test_installed_wrappers_fall_back_under_the_old_mock():
         g.tick(0.5)
     b = g.bot(0)
     assert b.klActive is False and b.klErrors == 5 and "decide" in b.klLastError
-    assert all(g.bot(p).klActive is False and g.bot(p).klErrors is None for p in range(1, 10))
+    # bots whose hero has no engine module never ran it; those with one (heroes1 adds Lion, Witch Doctor, Axe,
+    # Crystal Maiden ... to the harness lineup) fell back the same way as the Sniper
+    mods = set(os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "bots", "kl", "heroes")))
+    for p in range(1, 10):
+        name = (hz.RADIANT + hz.DIRE)[p]
+        if name[len("npc_dota_hero_"):] + ".lua" in mods:
+            assert g.bot(p).klActive is False and g.bot(p).klErrors in (None, 5), name
+        else:
+            assert g.bot(p).klActive is False and g.bot(p).klErrors is None, name
     assert not rt.diag()["errors"]
