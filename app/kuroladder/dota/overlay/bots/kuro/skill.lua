@@ -1230,26 +1230,43 @@ local function roshan(bot, d, s)
 		if not follows(bot) then return d end
 		return math.max(d, want, knob("rosh_called_want", 0.86))
 	end
-	if r.restAt ~= nil and t < r.restAt then return d end
-	-- with plans on, the call is the team caller's, and not in the middle of a pick-off
+	-- For the replay: why no call was made (the team's most recent reason, said at most once a minute).
+	-- (O2: Dire's caller never called in 44 minutes with five chances; nobody could tell why.)
+	local function wait(why)
+		r.why = why
+		if knob("trace", 0) == 1 and (r.whyAt == nil or t - r.whyAt >= knob("rosh_why_every", 60)) then
+			r.whyAt = t
+			note(bot, "KLR wait: " .. why, nil, nil)
+		end
+		return d
+	end
+	if r.restAt ~= nil and t < r.restAt then return wait("resting after the last try") end
+	-- with plans on, any healthy bot that follows the team's current plan (or any bot, with none on) may call it;
+	-- the planner still holds one plan. Not in the middle of a pick-off or a defence.
 	if knob("plans", 1) == 1 then
-		if M.PlanOwner(bot) ~= bot then return d end
 		local pl = M.PlanOf(bot)
-		if pl ~= nil and (pl.goal == "gank" or pl.goal == "smoke") then return d end
+		if pl ~= nil and (pl.goal == "gank" or pl.goal == "smoke" or pl.goal == "defend") then return wait("a " .. pl.goal .. " is on") end
+		if knob("rosh_any_member", 1) ~= 1 then
+			if M.PlanOwner(bot) ~= bot then return d end
+		elseif pl ~= nil and not M.PlanMember(bot) then return d end
 	end
 	-- some teams never take him: about half the Herald games have no Roshan at all, one in ten at Immortal
-	if r.never == nil then r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s) end
-	if r.never then return d end
+	if r.never == nil then
+		r.never = RandomFloat(0, 1) < slope("rosh_never", 0.4, 0.15, s)
+		if r.never then note(bot, "KLR never: this team will not take him (rolled at skill " .. math.floor(100 * s + 0.5) / 100 .. ")", nil, nil) end
+	end
+	if r.never then return wait("never (team roll)") end
 	local mine, theirs = aliveCount(bot:GetTeam()), aliveCount(GetOpposingTeam())
 	local mis = M.Misread(bot, s)
-	if mis == "under" then return d end                                  -- "not now", when it was there
-	if mine < (mis == "over" and 3 or 4) or hp < 0.55 then return d end
+	if mis == "under" then return wait("misread under") end                -- "not now", when it was there
+	if mine < (mis == "over" and 3 or 4) then return wait("only " .. mine .. " alive") end
+	if hp < 0.55 then return d end                                       -- (this bot's own health: another may call)
 	local lead = mine - theirs
 	if mis == "over" then lead = lead + 1 end                            -- a bad call: starts it without the numbers
 	-- after a pick at any time from then on; level on heroes a little later (half of real Roshans are taken level)
-	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 0)))) then return d end
+	if not (lead >= knob("roshan_lead", 1) or (lead >= 0 and t > 60 * math.max(knob("roshan_level_from", 22), from + knob("roshan_level_wait", 0)))) then return wait("behind on heroes, " .. mine .. "v" .. theirs) end
 	local foes = bot:GetNearbyHeroes(1400, true, BOT_MODE_NONE)
-	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end
+	if mis ~= "over" and foes ~= nil and #foes > 0 then return d end     -- (this bot sees one of them: another may call)
 	-- the call lasts long enough for the team to get there: the third-nearest healthy ally's walk, plus a little
 	local pit, ts = pitLoc(r), {}
 	for i = 1, 5 do

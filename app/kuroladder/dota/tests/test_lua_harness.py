@@ -1756,18 +1756,34 @@ def test_team_plans(rt):
     lo, hi, hi_loner = share(600, 0.5), share(6000, 0.5), share(6000, 0.0)
     assert 0.45 <= lo <= 0.7 and hi >= 0.88 and 0.6 <= hi_loner <= hi - 0.1, (lo, hi, hi_loner)
     rt.reset()
-    # the caller: a support when everyone is alike; only it calls Roshan
+    # the caller: a support when everyone is alike
     g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1})
     owner = S(g).PlanOwner(g.with_bot(0))
     assert owner._pid in (3, 4)
-    other = 0 if owner._pid != 0 else 1
-    g.event("alone", pid=owner._pid, seconds=60)
-    assert g.desire(other, "roshan", 0.1) == pytest.approx(0.1)           # not the caller: no call
-    assert g.desire(owner._pid, "roshan", 0.1) >= 0.86
+    # Roshan: any healthy bot may call it (O2: Dire's caller never did); one plan comes of it
+    g.event("alone", pid=0, seconds=60)
+    assert g.desire(0, "roshan", 0.1) >= 0.86
     pl = S(g).PlanOf(g.with_bot(0))
     assert pl is not None and pl.goal == "roshan"
     assert all(g.desire(pid, "roshan", 0.1) >= 0.86 for pid in range(5))
     assert any("KLP roshan" in c for c in rt.diag()["chat"]), rt.diag()["chat"][:5]
+    # with another plan on, only a bot that follows it calls; a pick-off on: nobody
+    g = plan_game(rt, 4800, 29, dead=1, knobs={"plan_join_lo": 0, "plan_join_hi": 0, "plan_join_min": 0})
+    S(g).PlanMake(g.with_bot(0), "push", hz.LANE_MID, 60, "test")
+    g.event("alone", pid=0, seconds=60)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    g = plan_game(rt, 4800, 29, dead=1)
+    S(g).PlanMake(g.with_bot(0), "gank", None, 60, "test")
+    g.event("alone", pid=0, seconds=60)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    assert any("KLR wait: a gank is on" in c for c in rt.diag()["chat"])
+    # the never roll is said in the trace, and why each later look made no call
+    rt.reset()
+    g = plan_game(rt, 4800, 29, dead=1, knobs={"rosh_never_lo": 1, "rosh_never_hi": 1})
+    g.event("alone", pid=0, seconds=60)
+    assert g.desire(0, "roshan", 0.1) == pytest.approx(0.1)
+    chat = rt.diag()["chat"]
+    assert any("KLR never" in c for c in chat) and any("KLR wait: never" in c for c in chat), chat[:6]
     # a pick at minute 24, top team: a push plan on the team's lane, followers there and nowhere else
     g = plan_game(rt, 6000, 24, dead=1, knobs={"plan_join_lo": 1, "plan_join_hi": 1, "obj_team_lo": 1, "obj_team_hi": 1, "roshan": 0})
     for pid in range(5):
