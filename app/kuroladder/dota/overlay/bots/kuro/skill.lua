@@ -415,9 +415,13 @@ local function creepsAtTarget(team, lane)
 	end
 	if target == nil then target = GetAncient(other) end
 	if not standing(target) then return true end
+	return M.CreepsNear(target)
+end
+-- Our creeps at this building (within hg_creep_range)
+function M.CreepsNear(u)
 	local range = knob("hg_creep_range", 1100)
 	for _, c in pairs(GetUnitList(UNIT_LIST_ALLIED_CREEPS) or {}) do
-		if c ~= nil and not c:IsNull() and c:IsAlive() and GetUnitToUnitDistance(c, target) < range then return true end
+		if c ~= nil and not c:IsNull() and c:IsAlive() and GetUnitToUnitDistance(c, u) < range then return true end
 	end
 	return false
 end
@@ -742,6 +746,9 @@ function M.EndTarget(bot)
 			end
 		end
 	end
+	-- (O2: a T4 fell to heroes alone at 40:48 while the barracks stood until 43.) A base tower is the target only with
+	-- our creeps at it, or once the other one is down; otherwise the base script's order (barracks first) stands.
+	if best ~= nil and best ~= anc and knob("end_t4_creeps", 1) == 1 and t4up >= 2 and not M.CreepsNear(best) then best = nil end
 	if best == nil and (t4up == 0 or knob("end_rules", 1) ~= 1) and not anc:IsInvulnerable() then best = anc end
 	if best ~= nil and (endNoted[bot:GetTeam()] == nil or t - endNoted[bot:GetTeam()] > 60) then
 		endNoted[bot:GetTeam()] = t

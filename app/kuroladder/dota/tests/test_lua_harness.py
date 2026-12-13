@@ -990,7 +990,7 @@ def test_the_ancient_once_three_are_dead(rt):
     then the Ancient; through the base script's own PushThink (installed hook). Two dead, minute 28, outside the
     base, or end_target 0: the base script's own choice."""
     def setup(minute=34, dead=3, inside=True, knobs=None, light=True):
-        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "trace": 1}
+        kn = {"form_spread": 0, "tilt": 0, "calls": 0, "misread_lo": 0, "misread_hi": 0, "hg_creeps": 0, "trace": 1, "end_t4_creeps": 0}
         kn.update(knobs or {})
         g = rt.game(seed=3, light=light, no_selection=light, set_assigned_role=True, traits=hz.default_traits(), skill=hz.default_skill(4000), knobs=kn)
         g.set_time(minute * 60)
@@ -1079,6 +1079,11 @@ def test_high_rank_teams_take_buildings_together(rt):
     assert g.S(R).EndTarget(g.with_bot(0)) is None                     # all three T3s up: nothing in the base to hit
     g.event("tower", team=D, id=5, gone=True)                          # their mid tier-3
     quiet(g, 0)
+    # both base towers up and no creep of ours at them: the base script's order (barracks first) (O2 40:48)
+    assert g.S(R).EndTarget(g.with_bot(0)) is None
+    t4 = g.W.towers[D][9]._loc
+    c = [x for x in g.W.creeps.values() if x._kind == "creep" and x._team == R][0]
+    c._loc, c._alive = g.env(R).Vector(t4.x - 300, t4.y - 300, 0), True
     u = g.S(R).EndTarget(g.with_bot(0))
     assert u is not None and (rt.same(u, g.W.towers[D][9]) or rt.same(u, g.W.towers[D][10]))
     g.event("tower", team=D, id=9, gone=True)
