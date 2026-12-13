@@ -95,7 +95,7 @@ function H.Think(ctx, sit)
 		if lc.name == W then
 			hm.graspAt = lc.at
 			local c = ctx.mem.casting
-			hm.graspOn = c and c.target or nil
+			hm.graspOn = L.RecOf(ctx, c and c.target or nil)
 		end
 	end
 	local mass = inMass(ctx)
@@ -186,8 +186,9 @@ function H.Think(ctx, sit)
 		local range = Cast.Range(ctx, E)
 		local held = {}
 		for _, v in ipairs(L.Foes(ctx, range - 100)) do
-			if L.Rooted(v) or L.Disabled(v) or (hm.graspAt and t - hm.graspAt < 3 and hm.graspOn ~= nil and Cast.LocOf(hm.graspOn) ~= nil
-				and U.dist(Cast.LocOf(hm.graspOn), v.loc) <= Cast.Val(ctx, W, "tentacle_range") + 50) then held[#held + 1] = v end
+			local anchor = (hm.graspAt and t - hm.graspAt < 3) and L.Fresh(ctx, hm.graspOn) or nil   -- re-read live (point 9)
+			if L.Rooted(v) or L.Disabled(v) or (anchor ~= nil and Cast.LocOf(anchor) ~= nil
+				and U.dist(Cast.LocOf(anchor), v.loc) <= Cast.Val(ctx, W, "tentacle_range") + 50) then held[#held + 1] = v end
 		end
 		if (sit == "fight" or sit == "lane") and #held > 0 and F.shouldFight ~= false then
 			local v = held[1]

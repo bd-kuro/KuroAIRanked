@@ -60,6 +60,7 @@ ctx = H.ctx(bot, { foes = { v }, s = 1 })
     assert o and o["why"] == "arc harass", o
     o2 = think(hx, """
 bot._mana = 420
+local lh = bot:GetAbilityByName("zuus_lightning_hands") if lh then lh._toggle = true end   -- (generic keeps the shard toggle on)
 local v = H.hero("npc_dota_hero_lina", { team = DIRE, loc = V(600, 0) })
 ctx = H.ctx(bot, { foes = { v }, s = 1 })
 """, sit="lane")

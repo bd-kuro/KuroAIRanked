@@ -120,7 +120,7 @@ function H.Think(ctx, sit)
 			end
 			if best == nil and L.Sloppy(ctx, "blindshackle", 0.7, 6) then best, bestKind = F.target, "nothing" end
 			if best ~= nil and best.unit ~= nil then
-				hm.shackled, hm.shackledAt = best, GameTime()
+				hm.shackledPid, hm.shackledAt = best.pid, GameTime()
 				return L.O(SHACK, "target", "shackle " .. bestKind, 0.82, { target = best.unit })
 			end
 		end

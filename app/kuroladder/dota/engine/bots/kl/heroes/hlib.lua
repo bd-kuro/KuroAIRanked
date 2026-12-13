@@ -73,7 +73,7 @@ function L.Foes(ctx, r, from)
 	local out = {}
 	local c = from or ctx.me.loc
 	for _, v in ipairs(ctx.foes) do
-		if v.live and v.unit ~= nil and v.loc ~= nil and U.dist(c, v.loc) <= r then out[#out + 1] = v end
+		if v.live and v.alive ~= false and v.unit ~= nil and v.loc ~= nil and U.dist(c, v.loc) <= r then out[#out + 1] = v end
 	end
 	table.sort(out, function(a, b) return U.dist2(c, a.loc) < U.dist2(c, b.loc) end)
 	return out
@@ -339,6 +339,13 @@ function L.Build(ctx)
 			end
 		end
 	end
+	if next(set) == nil then
+		-- no builds_data row for this hero: the generic default build (heroes/generic.lua section 4)
+		local okG, G = pcall(require, GetScriptDirectory() .. "/kl/heroes/generic")
+		if okG and type(G) == "table" and G.Build then
+			for _, name in ipairs(G.Build(ctx.name, ctx.pos).build or {}) do set[name] = true end
+		end
+	end
 	m.build = set
 	return set
 end
@@ -468,6 +475,55 @@ end
 do
 	local ok, d = pcall(require, GetScriptDirectory() .. "/kl/data/heroes")
 	L.HeroData = (ok and type(d) == "table") and d or {}
+end
+
+-- ------------------------------------------------------------------------------------------- kept across frames
+-- INTERFACES rev 3 point 9: anything a hero file keeps in its memory across frames (a Duel target after the blink,
+-- the lifted enemy, the charge target, the grasp anchor) is re-checked before it is used. Returns the thing as it is
+-- now, or nil when it cannot be used:
+--   enemy record -> this bot's view record for that pid now, only when live, alive, with a place and a handle;
+--   ally record  -> the ally record now (ctx.allies), alive, with a place and a unit in sight;
+--   unit handle  -> the handle while U.seen (there, alive, in sight, with a place).
+function L.Fresh(ctx, x)
+	if x == nil then return nil end
+	if U.isRec(x) then
+		if rawget(x, "enemy") == true then
+			local v = (ctx.view ~= nil and x.pid ~= nil and ctx.view[x.pid]) or x
+			if v.alive and v.live and v.loc ~= nil and v.unit ~= nil then return v end
+			return nil
+		end
+		local a = x
+		for _, b in ipairs(ctx.allies or {}) do if b.pid ~= nil and b.pid == x.pid then a = b break end end
+		if a.alive and a.loc ~= nil and a.unit ~= nil and U.seen(a.unit) then return a end
+		return nil
+	end
+	if type(x) == "userdata" or type(x) == "table" then
+		if U.seen(x) then return x end
+	end
+	return nil
+end
+-- Is a kept target known to be gone for good (dead, or a handle that is no more)? Unseen is not gone.
+function L.Gone(ctx, x)
+	if x == nil then return true end
+	if U.isRec(x) then
+		local v = x
+		if rawget(x, "enemy") == true and ctx.view ~= nil and x.pid ~= nil and ctx.view[x.pid] ~= nil then v = ctx.view[x.pid] end
+		return v.alive == false
+	end
+	local okN, null = pcall(x.IsNull, x)
+	if okN and null then return true end
+	local okS, seen = pcall(x.CanBeSeen, x)                 -- nothing else is asked of a handle out of sight
+	if not (okS and seen) then return false end
+	local okA, alive = pcall(x.IsAlive, x)
+	return okA and alive == false
+end
+-- The record for a handle when there is one (an enemy hero in this bot's view, an ally hero near), else the handle:
+-- what to keep across frames, so that L.Fresh can re-read it by pid later.
+function L.RecOf(ctx, x)
+	if x == nil or U.isRec(x) then return x end
+	for _, v in pairs(ctx.view or {}) do if v.unit ~= nil and v.unit == x then return v end end
+	for _, a in ipairs(ctx.allies or {}) do if a.unit ~= nil and a.unit == x then return a end end
+	return x
 end
 
 return L
