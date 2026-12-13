@@ -167,10 +167,12 @@ class Sim:
             if b["id"] in self.sessions:
                 continue
             mean_games = 1.5 + b["activity"] * 0.25
-            hurry = PLACEMENT_RUSH if b["wins"] + b["losses"] < PLACEMENTS else 1.0
-            if r.random() < hurry * BUSY * rush * b["activity"] * self.hour_weight(b, ts) / SLOTS_PER_DAY / mean_games:
-                games = 1 + int(r.expovariate(1.0 / mean_games))
-                start = ts + r.uniform(0, SLOT)
+            # Placement blitz (13 Dec 2026, Will): a bot still in placements sits down now, whatever its clock says,
+            # and stays until it has its medal. Habits and time zones take over once it is ranked.
+            placing = b["wins"] + b["losses"] < PLACEMENTS
+            if placing or r.random() < BUSY * rush * b["activity"] * self.hour_weight(b, ts) / SLOTS_PER_DAY / mean_games:
+                games = (PLACEMENTS - b["wins"] - b["losses"] + r.randint(0, 1)) if placing else 1 + int(r.expovariate(1.0 / mean_games))
+                start = ts + r.uniform(0, 120 if placing else SLOT)
                 self.sessions[b["id"]] = start + games * r.uniform(2400, 3300)
                 self.ready[b["id"]] = start
 
@@ -258,6 +260,8 @@ class Sim:
         day, slot = int((t + 4 * 3600) // 86400), int(t // SLOT)
         held = set(hold)
         self.busy |= held
+        if not self.sessions and not self.live:
+            self.start_sessions(t, 2.5 if t - opened < RUSH_DAYS * 86400 else 1.0)
         while t + STEP <= now:
             t += STEP
             games += self.finish_games(t)

@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEROES = json.load(open(os.path.join(HERE, "heroes.json"), encoding="utf-8"))
 GSI_PORT = 47816
 PLACEMENTS = 5
-ROSTER_SIZE = 10000
+ROSTER_SIZE = 5000
 
 # Dota's medals. The first seven have 5 stars each; Immortal has none.
 MEDALS = [("herald", "Herald", 0), ("guardian", "Guardian", 770), ("crusader", "Crusader", 1540), ("archon", "Archon", 2310),
@@ -135,8 +135,10 @@ def lobby_difficulty(mmr):
 
 
 # A hard reset: raise this and every Dota save starts over on next launch (all MMR back to placement, a fresh
-# roster). The old save is kept beside it as dota_before_reset_<n>.db. 1 = 12 Dec 2026, with the roster at 10,000.
-RESET_EPOCH = 1
+# roster). The old save is kept beside it as dota_before_reset_<n>.db. 1 = 12 Dec 2026, with the roster at 10,000;
+# 2 = 13 Dec 2026, back to 5,000 (opening after a few days away took 17-20 s with 10,000) before anyone had played.
+RESET_EPOCH = 2
+PLACEMENT_HEAD = 6        # hours of games a new ladder has behind it when it opens (enough for every bot's placements)
 
 
 def _hard_reset(db_path):
@@ -322,10 +324,18 @@ class DotaLadder:
             rows.append((i + 1, name, dsim.START_MMR, role, json.dumps(self._pool(rng, role)), rng.choice(HABITS),
                          json.dumps(dsim.new_traits(rng, pot))))
         self.db.executemany("INSERT INTO bots (id,name,mmr,role,pool,habit,sim) VALUES (?,?,?,?,?,?,?)", rows)
+        if self.kv("placement_head") is None:
+            # once (13 Dec 2026): a ladder whose bots have not played yet gets the same head start as a new one
+            if self.kv("sim_time") is not None and not self.db.execute("SELECT 1 FROM bots WHERE wins+losses>0 LIMIT 1").fetchone():
+                back = float(self.kv("sim_time")) - PLACEMENT_HEAD * 3600
+                self.set_kv("sim_time", back)
+                self.set_kv("ladder_start", back)
+            self.set_kv("placement_head", 1)
         if self.kv("sim_time") is None:
             # the ladder opened when you first played here (or now)
             first = self.db.execute("SELECT MIN(ts) FROM matches").fetchone()[0]
-            opened = float(first or time.time())
+            # a brand-new ladder opens with its placements already played: everyone sat down PLACEMENT_HEAD hours ago
+            opened = float(first or time.time() - PLACEMENT_HEAD * 3600)
             self.set_kv("ladder_start", opened)
             self.set_kv("sim_time", opened)
         self.db.commit()

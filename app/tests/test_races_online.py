@@ -58,6 +58,20 @@ def main():
     twin = [r for r in L.ladder_view(per=5000)["rows"] if r["name"] == name]
     assert sorted(r["race"] for r in twin) == ["random", "terran"], twin
 
+    # Grandmaster is the player's, and goes with their best ranked race only (12 Dec: a GM's Terran showed "(GM) Diamond")
+    from kuroladder import core
+    me = L.sim.me_id
+    saved = core._GM_IDS
+    try:
+        core._GM_IDS = frozenset([me])
+        mine = sorted((r for r in L.ladder_view(per=5000)["rows"] if r["is_player"]), key=lambda r: -r["mmr"])
+        assert mine[0]["league"] == "grandmaster" and mine[1]["league"] != "grandmaster" and not mine[1]["sub"], mine
+        pv = L.player_view()
+        best_race = max(pv["races"], key=lambda r: r.get("mmr") or 0)["race"]
+        assert pv["gm"] == (L.player()["race"] == best_race), pv
+    finally:
+        core._GM_IDS = saved
+
     L.update_profile(race="zerg")
     pv = L.player_view()
     assert pv["mmr"] == round(zerg) and pv["career"]["wins"] == 3 + PLACEMENTS, pv

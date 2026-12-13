@@ -302,6 +302,18 @@ class Ladder:
             out.append(row)
         return out
 
+    def my_gm(self, rank, mmr, p=None):
+        """Grandmaster for one of your ratings. On the shared ladder membership is yours as a player and goes with your
+        best ranked race, so only that race's rating shows as Grandmaster; your other races are rated as they stand."""
+        me = getattr(self.sim, "me_id", None)
+        if not is_gm(rank, me):
+            return False
+        if me is None:
+            return True
+        p = p or self.player()
+        best = max([e.get("mmr") or 0 for e in (p.get("races") or {}).values() if e and e.get("ranked")] or [mmr])
+        return mmr >= best - 0.5
+
     def player_entry(self, p=None):
         """The player as a ladder row."""
         p = p or self.player()
@@ -321,7 +333,7 @@ class Ladder:
         if p.get("ranked"):
             rank = self.sim.rank_of(p["mmr"])
             cut = self.sim.gm_cut()
-            gm = is_gm(rank, getattr(self.sim, "me_id", None))
+            gm = self.my_gm(rank, p["mmr"], p)
             key, tier = league_of(p["mmr"], gm)
             out.update(mmr=round(p["mmr"]), peak=round(p.get("peak", p["mmr"])), season_peak=round(p.get("season_peak", p["mmr"])),
                        rank=rank, total=len(self.sim.standings()) + 1, league=key, tier=tier, league_name=league_label(p["mmr"], gm),
@@ -437,9 +449,12 @@ class Ladder:
                     next_hard=hard_act(no + 1))
 
     # ------------------------------------------------------------------ ladder views
-    def row(self, b, rank=None):
+    def row(self, b, rank=None, best=None):
         ranked = bool(b.get("is_player")) or self.sim.is_ranked(b)
-        gm = bool(rank and is_gm(rank, getattr(self.sim, "me_id", None) if b.get("is_player") else b.get("id")))
+        if b.get("is_player"):
+            gm = bool(rank) and self.my_gm(rank, b["mmr"])
+        else:
+            gm = bool(rank and is_gm(rank, b.get("id"))) and (best is None or b["mmr"] >= best - 0.5)
         key, tier = league_of(b["mmr"], gm) if ranked else ("unranked", 0)
         games = b["s_wins"] + b["s_losses"]
         live = self.sim.in_game(b["id"]) if b["id"] else None
@@ -462,7 +477,12 @@ class Ladder:
         with self.lock:
             p = self.player()
             rows = self.sim.standings(self.player_entries(p))
-            ranked = [self.row(b, i + 1) for i, b in enumerate(rows)]
+            # a person with several ranked races is listed once per race; Grandmaster goes with their best one only
+            best = {}
+            for b in rows:
+                if not b.get("is_player") and (b.get("id") or 0) < 0:
+                    best[b["id"]] = max(best.get(b["id"], 0), b["mmr"])
+            ranked = [self.row(b, i + 1, best.get(b.get("id")) if not b.get("is_player") else None) for i, b in enumerate(rows)]
             counts = {}
             for r in ranked:
                 counts[r["league"]] = counts.get(r["league"], 0) + 1

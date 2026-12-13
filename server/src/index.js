@@ -182,7 +182,7 @@ function humanDelta(p, oppMmr, won, seasonNo, bot = false) {
 // The first hours are the busiest of all (everyone piles in at once).
 const DAY_ONE_BOOST = 3, OPENING_HOURS = 3, OPENING_BOOST = 6;
 const PLACEMENT_RUSH = 6;
-const BUSY = 1.6;               // everyone sits down to play this much more often than their habits say (a fuller ladder at any hour)
+const BUSY = 2.4;               // everyone sits down to play this much more often than their habits say (a fuller ladder at any hour)
 // ---- a bot's hidden skill rating: how well it plays right now. MMR is only the visible number and
 // never feeds back into this. Same rules in the app: core.strength.
 //
@@ -788,9 +788,12 @@ async function tick(env, now, maxSteps = 10) {
         if (sessions[id] !== undefined) continue;
         const mean = 2.0 + activity * 0.6;
         // someone still in placements wants their league: they play far more until they have it
-        if (Math.random() < (BUSY * Math.max(rush, played < PLACEMENTS ? PLACEMENT_RUSH : 1) * activity * hourWeight(tz, night, t)) / SLOTS_PER_DAY / mean) {
-          const n = 1 + Math.floor(-Math.log(1 - Math.random()) * mean);
-          const start = t + uniform(0, SLOT);
+        // Placement blitz (13 Dec 2026, Will): anyone still in placements sits down now, whatever their clock says,
+        // and stays until their placements are done. Habits and time zones take over once they are ranked.
+        const placing = played < PLACEMENTS;
+        if (placing || Math.random() < (BUSY * rush * activity * hourWeight(tz, night, t)) / SLOTS_PER_DAY / mean) {
+          const n = placing ? PLACEMENTS - played + Math.floor(Math.random() * 2) : 1 + Math.floor(-Math.log(1 - Math.random()) * mean);
+          const start = t + uniform(0, placing ? 120 : SLOT);
           sessions[id] = start + n * uniform(780, 1080);
           ready[id] = start;
         }

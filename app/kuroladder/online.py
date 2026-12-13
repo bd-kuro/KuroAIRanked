@@ -953,7 +953,7 @@ class OnlineLadder(Ladder):
             except Exception:
                 score = {}
             rank_after = self.sim.rank_of(p["mmr"]) if p.get("ranked") else None
-            gm = bool(rank_after and is_gm(rank_after, getattr(self.sim, "me_id", None)))
+            gm = bool(rank_after and self.my_gm(rank_after, p["mmr"], p))
             delta = float(r.get("delta") or 0)
             placement = 1 if r.get("placement") else 0
             score["rating"] = dict(before=round(before), after=round(p["mmr"]), delta=round(delta, 1), friend=True, rated=True,
