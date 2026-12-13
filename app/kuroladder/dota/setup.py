@@ -11,6 +11,7 @@ from . import SCRIPT_VERSION
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPSTREAM_BOTS = os.path.join(HERE, "upstream", "bots")      # Open Hyper AI bots/ at the pinned commit (MIT)
 OVERLAY = os.path.join(HERE, "overlay")
+ENGINE = os.path.join(HERE, "engine")                       # the new engine: engine/bots/kl -> bots/kl (plus its own mode files)
 TEMPLATE = os.path.join(HERE, "customize_template.lua")
 MARKER = os.path.join("kuro", "KUROLADDER_PIN.txt")
 GSI_NAME = "gamestate_integration_kuroladder.cfg"
@@ -329,6 +330,71 @@ do
 	end
 end
 """
+# The new engine (engine/bots/kl, installed as bots/kl). Every mode file is wrapped last, outside all other hooks:
+# for a bot that runs the engine (kl/entry.lua Active: lineup switch, default = heroes with a kl/heroes module) the
+# one mode that matches what the engine is doing reports a high desire and the others 0, and that mode's Think runs
+# the engine. For every other bot nothing is wrapped at all.
+_ENGINE_HOOK = """
+-- KuroLadder engine (bots/kl): for a bot that runs it, this mode mirrors what the engine is doing
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Active(GetBot()) then
+		local klD, klT = GetDesire, Think
+		function GetDesire() return KLE.ModeDesire('%(kind)s', GetBot(), klD, klT) end
+		if klT ~= nil or %(owned)s then
+			function Think() return KLE.ModeThink('%(kind)s', GetBot(), klT) end
+		end
+	end
+end
+"""
+_ENGINE_ABILITY_HOOK = """
+-- KuroLadder engine (bots/kl): an engine bot casts from its own loop; the old base keeps the items the engine has no rule for
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Active(GetBot()) then
+		local klA, klI = AbilityUsageThink, ItemUsageThink
+		function AbilityUsageThink() if KLE.AbilityThink(GetBot()) then return end return klA() end
+		function ItemUsageThink() if not KLE.ItemsFree(GetBot()) then return end return klI() end
+		if X and type(X.ConsiderItemDesire) == "table" then
+			local klNames = {}
+			for klName in pairs(X.ConsiderItemDesire) do klNames[#klNames + 1] = klName end
+			for _, klName in ipairs(klNames) do
+				local klFn = X.ConsiderItemDesire[klName]
+				X.ConsiderItemDesire[klName] = function(hItem)
+					if KLE.OwnsItem(GetBot(), klName) then return BOT_ACTION_DESIRE_NONE end
+					return klFn(hItem)
+				end
+			end
+		end
+	end
+end
+
+"""
+# (mode file, the engine's name for the mode, anchor as in HOOKS, does the engine own the mode's Think)
+ENGINE_MODES = [
+    ("mode_laning_generic.lua", "laning", None, True),
+    ("mode_attack_generic.lua", "attack", None, True),
+    ("mode_retreat_generic.lua", "retreat", "\nreturn X", True),
+    ("mode_farm_generic.lua", "farm", None, False),
+    ("mode_push_tower_top_generic.lua", "push_top", None, False),
+    ("mode_push_tower_mid_generic.lua", "push_mid", None, False),
+    ("mode_push_tower_bot_generic.lua", "push_bot", None, False),
+    ("mode_defend_tower_top_generic.lua", "defend_top", None, False),
+    ("mode_defend_tower_mid_generic.lua", "defend_mid", None, False),
+    ("mode_defend_tower_bot_generic.lua", "defend_bot", None, False),
+    ("mode_roam_generic.lua", "roam", None, True),
+    ("mode_team_roam_generic.lua", "team_roam", "X.GetDesire = GetDesire", False),
+    ("mode_roshan_generic.lua", "roshan", None, False),
+    ("mode_rune_generic.lua", "rune", None, False),
+    ("mode_ward_generic.lua", "ward", None, False),
+    ("mode_secret_shop_generic.lua", "secret_shop", None, False),
+    ("mode_side_shop_generic.lua", "side_shop", None, False),
+    ("mode_assemble_generic.lua", "assemble", None, True),
+    ("mode_outpost_generic.lua", "outpost", None, False),
+]
+ENGINE_HOOKS = [(f, anchor, _ENGINE_HOOK % dict(kind=kind, owned="true" if owned else "false")) for f, kind, anchor, owned in ENGINE_MODES]
+ENGINE_HOOKS.append(("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _ENGINE_ABILITY_HOOK))
+
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
     ("mode_push_tower_top_generic.lua", None, _DESIRE_HOOK % "push_top"),
@@ -370,6 +436,7 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),
 ]
+HOOKS += ENGINE_HOOKS          # last: the engine's wrappers sit outside every other hook
 
 
 def apply_hooks(bots_dir):
@@ -402,6 +469,13 @@ def _copy_script(dest):
         os.makedirs(os.path.join(dest, rel), exist_ok=True)
         for f in files:
             shutil.copy2(os.path.join(base, f), os.path.join(dest, rel, f))
+    src = os.path.join(ENGINE, "bots")
+    for base, _, files in os.walk(src):
+        rel = os.path.relpath(base, src)
+        os.makedirs(os.path.join(dest, rel), exist_ok=True)
+        for f in files:
+            if f.endswith(".lua"):
+                shutil.copy2(os.path.join(base, f), os.path.join(dest, rel, f))
     apply_hooks(dest)
     pin = open(os.path.join(os.path.dirname(UPSTREAM_BOTS), "PINNED.txt"), encoding="utf-8").read().strip()
     with open(os.path.join(dest, MARKER), "w", encoding="utf-8") as f:
@@ -490,7 +564,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None, human_role=None, traits=None, seats=None):
+                  skill=None, knobs=None, human_role=None, traits=None, seats=None, engine=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -524,6 +598,11 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
             rows = seats.get(side) or {}
             extra += "    %s = {\n" % side + "".join("        [%d] = %s,\n" % (int(r), seat(rows[r])) for r in sorted(rows, key=int) if 1 <= int(r) <= 5) + "    },\n"
         extra += "}\n"
+    if engine:          # which bots run the new engine (bots/kl): "kl" / "base" for everyone, or by hero / team / default.
+        # Absent: a bot runs it when its hero has a kl/heroes module (kl/entry.lua).
+        if isinstance(engine, str):
+            engine = {"default": engine}
+        extra += "Customize.KuroEngine = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), _lua_str(v)) for k, v in engine.items() if v in ("kl", "base")) + "}\n"
     if knobs:
         extra += "Customize.KuroKnobs = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), float(v)) for k, v in knobs.items()) + "}\n"
     sub(r"\nreturn Customize", "\n" + extra + "\nreturn Customize")
