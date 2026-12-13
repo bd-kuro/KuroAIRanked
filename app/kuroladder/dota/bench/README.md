@@ -2,7 +2,7 @@
 
 - `benchmarks.json` holds real numbers per band (Herald to Immortal, tier-2 pro, tier-1 pro) and per position (1-5). Bots are graded against it.
 - `hero_order.json` ranks every hero by ranked pick count. Hero modules are written in this order.
-- `../tools/grade_replay.py` grades each bot in a replay against its band: `python3 -I grade_replay.py X.dem --general general.lua` or `--rating 2700`.
+- `../tools/grade_replay.py` grades each bot in a replay against its band: `python3 grade_replay.py X.dem --general general.lua` or `--rating 2700` (add `--brief` for flagged metrics only).
 
 ## Layout of benchmarks.json
 

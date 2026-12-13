@@ -1,6 +1,6 @@
 """Grade every bot of a Dota 2 replay against real players of its rating band (bench/benchmarks.json).
 
-usage: python3 -I grade_replay.py REPLAY.dem [--general general.lua] [--rating R ...] [--bench benchmarks.json]
+usage: python3 grade_replay.py REPLAY.dem [--general general.lua] [--rating R ...] [--bench benchmarks.json]
                                              [--brief] [--json OUT.json]
 
 Ratings, first match wins for each bot:
@@ -20,7 +20,8 @@ Per bot: role, set rating and band, each metric, the band's real middle half (p2
 and a verdict: the band whose real numbers this bot's are closest to ("plays like Archon pos 1"). A team line gives
 the mean of its bots. Numbers of a losing team run low at every rank; read the verdict with the score in mind.
 
-Needs gem-dota. A zstd-compressed replay is decompressed to a temp file first.
+Needs gem-dota (on Will's PC it is a user-site install, so run without python's -I, which hides it).
+A zstd-compressed replay is decompressed to a temp file first.
 """
 import argparse
 import json
