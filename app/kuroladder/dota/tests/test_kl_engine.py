@@ -601,10 +601,14 @@ def test_modes_mirror_the_engine(kind):
     a = fight(kind, allies=[[-100, 100]], foes=[[350, 0]])
     a.run(MODES)
     assert a.run("S.run(2, mode_think) return active_mode") == "attack"
-    a = fight(kind, time=1500)
+    # (one hero a side: the team brain would call a push "after a pick"; its plans are off for this part)
+    a = fight(kind, time=1500, knobs={"plans": 0, "closing": 0, "free_towers": 0, "split": 0})
     a.run(MODES)
-    mode, thinks = a.run("base_desire.push_mid = 0.8 S.run(2, mode_think) return active_mode, base_thinks.push_mid or 0")
-    assert mode == "push_mid" and thinks > 30
+    # (a push, a defence and Roshan are the team brain's: kl/team/init.lua T.Owns; the roam mode is still the base's)
+    mode, thinks = a.run("base_desire.roam = 0.8 S.run(2, mode_think) return active_mode, base_thinks.roam or 0")
+    assert mode == "roam" and thinks > 30
+    mode = a.run("base_desire.roam = 0.1 base_desire.push_mid = 0.85 S.run(2, mode_think) return active_mode")
+    assert mode != "push_mid"
     mode = a.run("base_desire.push_mid = 0.1 base_desire.farm = 0.7 S.run(2, mode_think) return active_mode")
     assert mode == "farm"
 
