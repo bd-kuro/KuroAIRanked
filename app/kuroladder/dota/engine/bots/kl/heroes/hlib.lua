@@ -1,0 +1,310 @@
+-- KuroLadder engine: shared helpers for the hand-written hero modules (heroes1). Nothing here decides for a hero;
+-- it answers the questions every hero file asks: who is in reach, is a skill-shot line clear, would this kill,
+-- does the bot know this trick at its rating, what is in its build. Judgment lives in the hero files.
+--
+-- Rating, the same way for every hero (INTERFACES section 8): the core already applies reaction time, aim error,
+-- combo gaps and fumbles to every order. On top of that a hero file asks here
+--   L.Knows(ctx, key, need)   does the bot use this trick at all (soft edge around `need` on the 0..1 scale)
+--   L.Sloppy(ctx, key, p)     a low-rated habit today (a wasted spell, a hook through creeps), held for seconds
+--   L.Est(ctx, key, x)        x as this bot estimates it (kill maths, ranges): a held error that shrinks with rating
+-- so a top bot uses a spell nearly as a pro would and misjudges rarely, a low bot late, wasted or not at all.
+local U = require(GetScriptDirectory() .. "/kl/util")
+local Rating = require(GetScriptDirectory() .. "/kl/rating")
+local Cast = require(GetScriptDirectory() .. "/kl/mech/cast")
+local L = {}
+local max, min, abs, sqrt, exp = math.max, math.min, math.abs, math.sqrt, math.exp
+
+-- ------------------------------------------------------------------------------------------- rating
+function L.S(ctx) return (ctx.P and ctx.P.s) or 0.5 end
+-- Does the bot know / use this trick? 0 below need - 0.15, 1 above need + 0.15, a roll held for 45 s in between.
+function L.Knows(ctx, key, need)
+	if ctx.P.perfect then return true end
+	local s = L.S(ctx)
+	local p = U.clamp((s - need) / 0.3 + 0.5, 0, 1)
+	return Rating.Roll(ctx.bot, "hk" .. key, p, 45)
+end
+-- A low-rated habit (p at rating 0, falling to ~0 at the top), held for `hold` seconds.
+function L.Sloppy(ctx, key, p, hold)
+	if ctx.P.perfect then return false end
+	local s = L.S(ctx)
+	return Rating.Roll(ctx.bot, "hs" .. key, p * (1 - s) ^ 1.5, hold or 4)
+end
+-- x as the bot reads it: a multiplicative error from its fight-read noise, held 4 s (sd ~25% at 0, ~5% at the top).
+function L.Est(ctx, key, x)
+	local P = ctx.P
+	if P.perfect then return x end
+	local sd = 0.05 + 0.2 * (1 - L.S(ctx))
+	return x * exp(Rating.Noise(ctx.bot, "he" .. key, 4) * sd)
+end
+
+-- ------------------------------------------------------------------------------------------- trace
+function L.Note(ctx, text)
+	if U.knob("kl_trace_hero", 0) == 1 then U.note(ctx.bot, "KLH " .. ctx.short .. " " .. text) end
+end
+-- an order table (the shape Cast.Issue takes)
+function L.O(ability, on, why, prio, extra)
+	local o = { ability = ability, on = on, why = why, prio = prio or 0.5 }
+	if extra ~= nil then for k, v in pairs(extra) do o[k] = v end end
+	return o
+end
+-- per-bot hero memory
+function L.Mem(ctx)
+	local m = ctx.mem.hero
+	if m == nil then m = {} ctx.mem.hero = m end
+	return m
+end
+
+-- ------------------------------------------------------------------------------------------- units
+local function locOf(x) return Cast.LocOf(x) end
+L.Loc = locOf
+function L.Dist(ctx, x)
+	local p = locOf(x)
+	if p == nil then return 1e9 end
+	return U.dist(ctx.me.loc, p)
+end
+-- enemy heroes in sight within r (E records with a handle), nearest first
+function L.Foes(ctx, r, from)
+	local out = {}
+	local c = from or ctx.me.loc
+	for _, v in ipairs(ctx.foes) do
+		if v.live and v.unit ~= nil and v.loc ~= nil and U.dist(c, v.loc) <= r then out[#out + 1] = v end
+	end
+	table.sort(out, function(a, b) return U.dist2(c, a.loc) < U.dist2(c, b.loc) end)
+	return out
+end
+-- ally hero records within r (not the bot)
+function L.Allies(ctx, r, from)
+	local out = {}
+	local c = from or ctx.me.loc
+	for _, a in ipairs(ctx.allies) do
+		if a.alive and a.loc ~= nil and a.unit ~= nil and U.dist(c, a.loc) <= r then out[#out + 1] = a end
+	end
+	return out
+end
+function L.CountAt(list, loc, r)
+	local n = 0
+	for i = 1, #list do
+		local p = locOf(list[i])
+		if p ~= nil and U.dist(p, loc) <= r then n = n + 1 end
+	end
+	return n
+end
+-- visible state of an enemy (what a player sees on the unit: stun, hex, root, channel, BKB)
+function L.Disabled(v)
+	if v == nil then return false end
+	if v.stunned then return true end
+	local u = v.unit or (not (type(v) == "table" and v.enemy) and v) or nil
+	if u ~= nil and U.seen(u) then
+		local ok1, s = pcall(u.IsStunned, u)
+		local ok2, h = pcall(u.IsHexed, u)
+		if (ok1 and s) or (ok2 and h) then return true end
+	end
+	return false
+end
+function L.Rooted(v)
+	local u = v and v.unit
+	if u == nil or not U.seen(u) then return false end
+	local ok, r = pcall(u.IsRooted, u)
+	return ok and r == true
+end
+function L.Channeling(v)
+	local u = v and v.unit
+	if u == nil or not U.seen(u) then return false end
+	local ok, c = pcall(u.IsChanneling, u)
+	return ok and c == true
+end
+function L.Immune(v)
+	if v == nil then return false end
+	if v.immune then return true end
+	local u = v.unit
+	if u ~= nil and U.seen(u) then
+		local ok, i = pcall(u.IsMagicImmune, u)
+		return ok and i == true
+	end
+	return false
+end
+-- how straight the target is moving (1 = steady line or standing, 0 = juking); a player reads this off the model
+function L.Steady(v)
+	local u = v and v.unit
+	if u == nil or not U.seen(u) then return 0.5 end
+	local ok, st = pcall(u.GetMovementDirectionStability, u)
+	if ok and type(st) == "number" then return U.clamp(st, 0, 1) end
+	return 0.7
+end
+-- hp now as seen (regen added while the record is old)
+function L.Hp(v)
+	if v == nil then return 0 end
+	if v.unit ~= nil and U.seen(v.unit) then return v.unit:GetHealth() end
+	return v.hp or 0
+end
+function L.HpPct(v)
+	local hp = L.Hp(v)
+	local mx = v.maxHp or (v.unit and v.unit:GetMaxHealth()) or 1
+	return hp / max(1, mx)
+end
+-- the hero with the lowest hp-to-kill among a list (E records)
+function L.Weakest(list)
+	local best, bh
+	for _, v in ipairs(list) do
+		local h = L.Hp(v)
+		if bh == nil or h < bh then best, bh = v, h end
+	end
+	return best
+end
+-- the core / the support among visible foes: cores have more damage (as seen); position guess when there is one
+function L.MostValuable(list)
+	local best, bv
+	for _, v in ipairs(list) do
+		local val = (v.dmg or 50) / max(0.3, v.aps or 1.6) + (v.level or 1) * 4
+		if v.pos ~= nil and v.pos <= 2 then val = val * 1.3 end
+		if bv == nil or val > bv then best, bv = v, val end
+	end
+	return best
+end
+
+-- ------------------------------------------------------------------------------------------- lines and cones
+-- distance of p from the segment a-b, and how far along it (0..1)
+function L.SegDist(a, b, p)
+	local abx, aby = b.x - a.x, b.y - a.y
+	local l2 = abx * abx + aby * aby
+	local f = l2 > 0 and ((p.x - a.x) * abx + (p.y - a.y) * aby) / l2 or 0
+	local fc = U.clamp(f, 0, 1)
+	local cx, cy = a.x + abx * fc, a.y + aby * fc
+	local dx, dy = p.x - cx, p.y - cy
+	return sqrt(dx * dx + dy * dy), f
+end
+-- Units (handles or records) that stand in a line from a to b of half-width w before the end (except `skip`).
+function L.Blockers(a, b, w, units, skip)
+	local n, first, firstF = 0, nil, nil
+	for i = 1, #units do
+		local u = units[i]
+		if u ~= skip and (skip == nil or type(skip) ~= "table" or skip.unit ~= u) then
+			local p = locOf(u)
+			if p ~= nil then
+				local d, f = L.SegDist(a, b, p)
+				local hull = 24
+				if type(u) ~= "table" or not (u.enemy or u.ally) then hull = U.hull(u) end
+				if f > 0.02 and f < 0.98 and d <= w + hull then
+					n = n + 1
+					if firstF == nil or f < firstF then first, firstF = u, f end
+				end
+			end
+		end
+	end
+	return n, first
+end
+-- creeps (both sides and neutrals) the bot can see up to 1600: for hooks, arrows and shackles
+function L.LineUnits(ctx)
+	local m = L.Mem(ctx)
+	local t = GameTime()
+	if m.lineAt == t and m.lineUnits ~= nil then return m.lineUnits end
+	local out = {}
+	local bot = ctx.bot
+	local okE, e = pcall(bot.GetNearbyLaneCreeps, bot, 1600, true)
+	local okA, a = pcall(bot.GetNearbyLaneCreeps, bot, 1600, false)
+	local okN, nn = pcall(bot.GetNearbyNeutralCreeps, bot, 1600)
+	for _, list in ipairs({ okE and e or ctx.creeps.enemy, okA and a or ctx.creeps.ally, okN and nn or ctx.creeps.neutral }) do
+		if type(list) == "table" then
+			for i = 1, #list do if U.valid(list[i]) then out[#out + 1] = list[i] end end
+		end
+	end
+	m.lineAt, m.lineUnits = t, out
+	return out
+end
+-- is p inside the cone from `from` toward `to`, half-angle deg, within len?
+function L.InCone(from, to, p, deg, len)
+	local dx, dy, l = U.dir(from, to)
+	local px, py = p.x - from.x, p.y - from.y
+	local pl = sqrt(px * px + py * py)
+	if pl < 1 then return true end
+	if len ~= nil and pl > len then return false end
+	local c = (px * dx + py * dy) / pl
+	return c >= math.cos(deg * 3.14159265 / 180)
+end
+
+-- ------------------------------------------------------------------------------------------- kill maths
+-- seconds until the bot can be on a target (walk at its speed to `reach`)
+function L.Eta(ctx, v, reach)
+	local d = L.Dist(ctx, v) - (reach or ctx.me.range)
+	if d <= 0 then return 0 end
+	return d / max(100, ctx.me.ms or 300)
+end
+-- the bot's right-click damage per second on a hero (rough, armour from the record)
+function L.Dps(ctx, v)
+	local a = (v and v.armor) or 3
+	local mult = 1 - 0.06 * a / (1 + 0.06 * abs(a))
+	return ctx.me.dmg * mult / max(0.25, ctx.me.aps)
+end
+-- spells' damage in a list that are ready, on v
+function L.SpellDmg(ctx, names, v)
+	local d = 0
+	for _, n in ipairs(names) do
+		if Cast.Ready(ctx, n) then d = d + Cast.Damage(ctx, n, v) end
+	end
+	return d
+end
+-- would `dmg` kill v as this bot reads it (regen over `delay`, the bot's estimate error)?
+function L.Kills(ctx, key, dmg, v, delay)
+	local hp = L.Hp(v) + (v.hpRegen or 2) * (delay or 0.5)
+	return L.Est(ctx, key, dmg) >= hp
+end
+
+-- ------------------------------------------------------------------------------------------- items
+L.BLINKS = { "item_blink", "item_overwhelming_blink", "item_swift_blink", "item_arcane_blink" }
+function L.Ready(ctx, name) return Cast.Ready(ctx, name) end
+function L.Blink(ctx)
+	for _, n in ipairs(L.BLINKS) do if Cast.Ready(ctx, n) then return n end end
+	return nil
+end
+function L.Has(ctx, name)
+	return Cast.Handle(ctx, name) ~= nil
+end
+function L.Scepter(ctx)
+	local ok, v = pcall(ctx.bot.HasScepter, ctx.bot)
+	if ok and v then return true end
+	return L.Has(ctx, "item_ultimate_scepter") or L.Has(ctx, "item_ultimate_scepter_2")
+end
+function L.Shard(ctx)
+	local ok, v = pcall(ctx.bot.HasModifier, ctx.bot, "modifier_item_aghanims_shard")
+	return ok and v == true
+end
+
+-- The build the bot follows (kuro/builds_data.lua, ours): the item list for its hero and position, as a set.
+-- Hero files read it to know what the build is aiming for (a blink initiator, a support with glimmer ...).
+local BuildsData = nil
+function L.Build(ctx)
+	local m = L.Mem(ctx)
+	if m.build ~= nil then return m.build end
+	if BuildsData == nil then
+		local ok, d = pcall(require, GetScriptDirectory() .. "/kuro/builds_data")
+		BuildsData = (ok and type(d) == "table") and d or false
+	end
+	local set = {}
+	local h = BuildsData and BuildsData.heroes and BuildsData.heroes[ctx.name]
+	if h ~= nil then
+		local row = h[ctx.pos or 1]
+		if row == nil then for p = 1, 5 do if h[p] ~= nil then row = h[p] break end end end
+		if row ~= nil and type(row.build) == "table" then
+			for _, e in ipairs(row.build) do
+				local name = type(e) == "table" and e[1] or e
+				if type(name) == "string" then set[name] = true end
+			end
+		end
+	end
+	m.build = set
+	return set
+end
+function L.BuildHas(ctx, name) return L.Build(ctx)[name] == true end
+
+-- ------------------------------------------------------------------------------------------- toggles
+function L.ToggleOn(ctx, name)
+	local ab = Cast.Handle(ctx, name)
+	if ab == nil then return false end
+	local ok, v = pcall(ab.GetToggleState, ab)
+	return ok and v == true
+end
+
+-- the point `d` units from the bot along its line to loc
+function L.Toward(ctx, loc, d) return U.toward(ctx.me.loc, loc, d) end
+
+return L
