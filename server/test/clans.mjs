@@ -52,7 +52,7 @@ assert.equal((await clanTick(db, t + 60)).did, "tick");
 // only new tables: the old ones have the columns they had
 for (const [table, cols] of [["bots", 40], ["players", 27], ["games", 18]]) assert.equal(sql(env, `SELECT COUNT(*) AS n FROM pragma_table_info('${table}')`)[0].n, cols, table + " untouched");
 assert.deepEqual(sql(env, "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'clan%' ORDER BY name").map((r) => r.name), [...CLAN_TABLES].sort());
-assert.equal(sql(env, "SELECT value FROM meta WHERE key='schema'")[0].value, "11", "the ladder's schema number does not move");
+assert.equal(sql(env, "SELECT value FROM meta WHERE key='schema'")[0].value, "12", "clans do not move the ladder's schema number (12 is the scene's: server/test/scene.mjs)");
 // a database with the tables gone entirely (as the live one is today)
 const env2 = makeEnv();
 await call(env2, "/admin/tick", { now: T0, steps: 5, clans: false });

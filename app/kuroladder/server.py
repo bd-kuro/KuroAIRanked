@@ -32,6 +32,19 @@ DOTA = None
 DOTA_LOCK = threading.Lock()      # making the Dota ladder or a chat store: one at a time
 
 
+def _dota_inbox(text, link):
+    """Dota news that is about you (a tryout, your team's moves) also goes to the app's inbox."""
+    try:
+        lock = LADDER.lock
+        if lock.acquire(timeout=5):          # never wait on the other game's lock for long (the Teams page has it anyway)
+            try:
+                LADDER.living._add([], [dict(ts=time.time(), kind="team", text=text, ids=[], link=link)])
+            finally:
+                lock.release()
+    except Exception:
+        pass
+
+
 def dota():
     """The Dota 2 ladder, made on first use (its own save file, dota.db). Only ever one: two pages asking at the
     same moment must not each start a ladder on the same save."""
@@ -41,6 +54,7 @@ def dota():
             if DOTA is None:
                 from .dota.ladder import DotaLadder
                 DOTA = DotaLadder()
+                DOTA.inbox = _dota_inbox
     return DOTA
 
 
@@ -82,7 +96,7 @@ def dev_call(path, body):
 MAX_NUM = 2 ** 53
 INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture")
 TEXT_FIELDS = ("name", "league", "race", "region", "matchup", "build", "mode", "which", "code", "where", "mime", "data", "kind",
-               "start", "what", "channel", "text", "q", "medal", "around")
+               "start", "what", "channel", "text", "q", "medal", "around", "game")
 
 
 def num(v, default=0):
@@ -388,8 +402,11 @@ class Handler(BaseHTTPRequestHandler):
         if name == "dota_tuning":
             return dota().tuning_view()
         if name == "sc2_orgs":
-            from .orgs import Orgs
-            return Orgs(L).view()
+            return L.orgs.view()
+        if name == "scene":
+            from . import scene
+            D = dota() if dev_cfg().get("dota") else None
+            return scene.view(L, D, game=q.get("game") or "all", limit=min(200, max(1, q.get("limit") or 80)))
         if name == "sc2_clans":
             return clans_mod.clans_for(L).view()
         if name == "sc2_clan":
@@ -508,6 +525,8 @@ class Handler(BaseHTTPRequestHandler):
                 return T.found(b.get("name"))
             if what == "decline":
                 return T.decline(b.get("id") or 0)
+            if what in ("tryout_accept", "tryout_decline"):
+                return T.answer(what == "tryout_accept")
             if what == "leave":
                 T.leave()
                 return T.view()
@@ -527,8 +546,7 @@ class Handler(BaseHTTPRequestHandler):
                 return C.leave()
             raise ValueError("Unknown action.")
         if name == "sc2_orgs":
-            from .orgs import Orgs
-            O = Orgs(L)
+            O = L.orgs
             if b.get("what") in ("accept", "decline"):
                 return O.answer(b.get("what") == "accept")
             if b.get("what") == "leave":

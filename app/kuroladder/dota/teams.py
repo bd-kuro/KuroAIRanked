@@ -12,7 +12,21 @@
   Leagues       Acts are the solo ladder's: calendar months, UTC. Challengers and the Pro League play two matches a
                 week for points (3 a win); points start again every act. A league match of yours that you don't
                 play before the week ends is played by your stand-in.
-  Orgs          Flavour only: an org signs a team the first time it makes Challengers or the Pro League.
+  Orgs          An org signs a team the first time it makes Challengers or the Pro League.
+  The scene     (13 Dec 2026) Everything below is decided from the teams' own results (tmatches), never from dice alone:
+                - every league week ends with a line on who leads Challengers and the Pro League;
+                - a Team Ranked bot team that went BENCH_RATE or worse over a week of BENCH_GAMES+ games benches its
+                  lowest-MMR player for a free agent in that role with a higher MMR (at most BENCH_MAX a week);
+                - a Team Ranked team that won DISBAND_RATE or less of DISBAND_GAMES+ games this act, or played none in
+                  two weeks, disbands (at most DISBAND_MAX a week), and a new team forms from free agents in its region;
+                - at an act's end (the transfer window) org teams that finished in the bottom half of Challengers or the
+                  Pro League replace their lowest-MMR player with the best player in that role from the tier below
+                  (Pro League from Challengers teams, Challengers from Team Ranked teams): a player moves up only from
+                  a team one tier down, so nobody reaches a league without a team that earned it.
+  Tryouts       If you climb (TRYOUT_RISE solo MMR in a week), your Team Ranked team is in the top 32, or your team beats
+                teams 150+ MMR above it, a top-32 Team Ranked team whose player in your role is below your MMR asks you
+                to try out (Teams page; also in the inbox). A tryout is TRYOUT_DAYS days on their roster: play
+                TRYOUT_GAMES team games and win half to stay. Tryouts only ever come from Team Ranked teams.
 
 To qualify, a team needs its placements done and QUALIFY_GAMES team games in the act. All of it is on this PC.
 Team games never move ladder MMR. Old saves (twelve orgs with T1/T2 rosters, before 13 Dec 2026) are rebuilt once
@@ -36,6 +50,13 @@ FIRST_ACT_DAYS = 7                # Team Ranked must have run this long before a
 CATCHUP = 10 * 86400              # bot teams' games are worked out for at most this much time the app was closed
 JOIN_GAP = 900                    # a team takes a ranked player whose MMR is within this of its players' average
 HOUR, WEEK = 3600, 7 * 86400
+BENCH_GAMES, BENCH_RATE, BENCH_MAX = 8, 0.25, 4
+DISBAND_GAMES, DISBAND_RATE, DISBAND_MAX, IDLE_DAYS = 15, 0.2, 2, 14
+TRANSFERS_MAX = 4
+TRYOUT_RISE, TRYOUT_DAYS, TRYOUT_GAMES, TRYOUT_GAP = 300, 5, 3, 150
+OFFER_DAYS, DECLINE_DAYS = 4, 7
+NEWS_MAX = 80
+ROLE_NAME = {1: "carry", 2: "mid", 3: "offlane", 4: "soft support", 5: "hard support"}
 TIER_NAME = {"ranked": "Team Ranked", "chal": "Challengers", "pro": "Pro League"}
 IN_TIER = {"ranked": "Team Ranked", "chal": "Challengers", "pro": "the Pro League"}
 ORGS = ["Kestrel", "Northwind", "Black Lantern", "Vanta", "Paper Tigers", "Halcyon", "Ironclad", "Saffron", "Nightjar", "Meridian",
@@ -210,10 +231,17 @@ class Teams:
         teams = self._tier("ranked") if teams is None else teams
         return sorted((t for t in teams if self.placed(t)), key=lambda t: (-t["mmr"], t["id"]))
 
-    def _news(self, text, mine=False, ts=None):
+    def _news(self, text, mine=False, ts=None, kind="news"):
         news = self.L.kv("team_news") or []
-        news.append(dict(ts=ts or time.time(), text=text, mine=bool(mine)))
-        self.L.set_kv("team_news", news[-30:])
+        news.append(dict(ts=ts or time.time(), text=text, mine=bool(mine), kind=kind))
+        self.L.set_kv("team_news", news[-NEWS_MAX:])
+        if mine:
+            hook = getattr(self.L, "inbox", None)          # the app's inbox (server.py sets it), so it shows on any page
+            if hook:
+                try:
+                    hook(text, "dteams")
+                except Exception:
+                    pass
 
     def _ranked_result(self, a, b, a_won, ts, mine=0):
         """One Team Ranked game: both team MMRs move, like a solo game (big steps during placements). a, b: team
@@ -273,8 +301,10 @@ class Teams:
                 self._open_week(c, bound)
             elif seg >= c["week_end"]:
                 self._close_week(c)
+                self._week_scene(c)
                 self._open_week(c, seg)
         self.L.set_kv("team_clock", c)
+        self._tryouts(now)
         self.db.commit()
 
     def _play(self, t0, t1, now):
@@ -448,13 +478,288 @@ class Teams:
             if not moves["formed"]:
                 news.append(("%s ended: %d up to the Pro League, %d up to Challengers." % (name, len(moves["up_pro"]), len(moves["up_chal"])), False))
             self.L.set_kv("team_moves", moves)
+        self._transfer_window(bound, name, pro, chal, mid)
         no = self._act_no(nxt)
         pull = 1.0 if hard_act(no) else SOFT_PULL
         self.db.execute("UPDATE teams SET pts=0, played=0, lw=0, ll=0, act_games=0, mmr=ROUND(mmr+(?-mmr)*?, 1)", (dsim.START_MMR, pull))
         self.db.execute("DELETE FROM tmatches WHERE mine=0 AND ts<?", (bound - 45 * 86400,))
         self.L.set_kv("team_tiers", tiers)
         for text, mine in news:
-            self._news(text, mine, bound)
+            self._news(text, mine, bound, kind="act")
+
+    # ------------------------------------------------------------------ the scene: weeks, rosters, the window
+    def _used(self):
+        used = set()
+        for r in self.db.execute("SELECT roster FROM teams").fetchall():
+            used.update(json.loads(r["roster"]))
+        try:
+            used.update(self.L.social.hold())
+        except Exception:
+            pass
+        return used
+
+    def _free(self, role, used, region=None):
+        """Free agents in a role (on no team), best MMR first."""
+        out = [b for b in self.L.sim.bots.values() if b["role"] == role and b["id"] not in used and (region is None or b.get("region") == region)]
+        out.sort(key=lambda b: -b["mmr"])
+        return out
+
+    def _record(self, tid, since, until=None):
+        r = self.db.execute("SELECT COUNT(*) n, SUM(winner=?) w FROM tmatches WHERE (a=? OR b=?) AND ts>=? AND ts<?",
+                            (tid, tid, tid, since, until or 9e12)).fetchone()
+        return int(r["n"] or 0), int(r["w"] or 0)
+
+    def _week_scene(self, c):
+        """A league week has ended (not at an act's end: the window handles that): who leads, then Team Ranked's roster
+        moves, disbandings and new teams. All from this week's and this act's results."""
+        end, start = c["week_end"], c["week_start"]
+        for tier in ("pro", "chal"):
+            order = self.league_order(self._tier(tier))
+            if order and order[0]["played"]:
+                t = order[0]
+                second = order[1] if len(order) > 1 else None
+                gap = " (%d clear)" % (t["pts"] - second["pts"]) if second and t["pts"] > second["pts"] else " (level on points with %s)" % second["name"] if second else ""
+                week = max(1, int(-(-(end - act_start(c["act"])) // WEEK)))
+                act = season_name(c["act"], self._act_no(c["act"])).split(" (")[0]
+                self._news("%s, week %d of %s: %s lead on %d points, %d\u2013%d%s." % (TIER_NAME[tier], week, act, t["name"], t["pts"], t["lw"], t["ll"], gap),
+                           ts=end, kind="league")
+        m = self.L.kv("my_team")
+        mid = m["id"] if m else None
+        used = self._used()
+        ranked = [t for t in self._tier("ranked") if t["id"] != mid and not t["founded"]]
+        # disbandings: a hopeless act, or a team that stopped playing
+        act0 = act_start(c["act"])
+        gone = []
+        for t in ranked:
+            if len(gone) >= DISBAND_MAX:
+                break
+            n, w = self._record(t["id"], act0, end)
+            idle = self.placed(t) and self._record(t["id"], end - IDLE_DAYS * 86400, end)[0] == 0 and end - (t["since"] or 0) > IDLE_DAYS * 86400
+            if (n >= DISBAND_GAMES and w <= DISBAND_RATE * n) or idle:
+                why = "after a %d–%d act" % (w, n - w) if not idle else "after two weeks without a game"
+                self.db.execute("DELETE FROM teams WHERE id=?", (t["id"],))
+                for i in t["roster"]:
+                    used.discard(i)
+                self._news("%s (%s) disbanded %s." % (t["name"], t["region"] or "?", why), ts=end, kind="disband")
+                gone.append(t)
+        ranked = [t for t in ranked if t not in gone]
+        # benchings: a bad week
+        bench = []
+        for t in ranked:
+            n, w = self._record(t["id"], start, end)
+            if n >= BENCH_GAMES and w <= BENCH_RATE * n:
+                bench.append((w / n, -n, t, n, w))
+        bench.sort(key=lambda x: (x[0], x[1], x[2]["id"]))
+        bots = self.L.sim.bots
+        done = 0
+        for _, _, t, n, w in bench:
+            if done >= BENCH_MAX:
+                break
+            seats = [(bots[i]["mmr"], k, i) for k, i in enumerate(t["roster"]) if i in bots]
+            if not seats:
+                continue
+            low, seat, out_id = min(seats)
+            avg = sum(x[0] for x in seats) / len(seats)
+            cands = [b for b in self._free(seat + 1, used, t["region"] or None) if b["mmr"] > low and abs(b["mmr"] - avg) <= JOIN_GAP]
+            if not cands:
+                continue
+            new = min(cands, key=lambda b: abs(b["mmr"] - avg))
+            t["roster"][seat] = new["id"]
+            used.add(new["id"])
+            used.discard(out_id)
+            self.db.execute("UPDATE teams SET roster=? WHERE id=?", (json.dumps(t["roster"]), t["id"]))
+            self._news("%s went %d–%d this week and bench %s (%s, %s MMR); %s (%s MMR) takes the seat." % (
+                t["name"], w, n - w, bots[out_id]["name"], ROLE_NAME[seat + 1], "{:,}".format(round(low)), new["name"], "{:,}".format(round(new["mmr"]))),
+                ts=end, kind="roster")
+            done += 1
+        for t in gone:
+            self._form_team(t["region"], used, end, t["mmr"])
+
+    def _form_team(self, region, used, ts, level):
+        """A new Team Ranked team from five free agents in one region: the best free player of a role (the one the region
+        is shortest of, by id order) and four around their MMR."""
+        rng = random.Random("%d:%s" % (int(ts), region))
+        role = 1 + int(ts // 3600) % 5
+        # the best free agent near the level of the team that just went (so a region keeps teams at every level)
+        anchors = [b for b in self._free(role, used, region or None) if abs(b["mmr"] - level) <= 400] or self._free(role, used, region or None)[-1:]
+        if not anchors:
+            return None
+        anchor = anchors[0]
+        roster = []
+        for r in range(1, 6):
+            if r == role:
+                b = anchor
+            else:
+                cands = self._free(r, used, region or None)
+                if not cands:
+                    return None
+                b = min(cands, key=lambda x: abs(x["mmr"] - anchor["mmr"]))
+            used.add(b["id"])
+            roster.append(b["id"])
+        names = {r["name"] for r in self.db.execute("SELECT name FROM teams").fetchall()}
+        name = self._new_name(rng, names)
+        bots = self.L.sim.bots
+        mmr = round(sum(bots[i]["mmr"] for i in roster) / 5.0, 1)
+        self.db.execute("INSERT INTO teams (name,tag,tier,org,roster,mmr,activity,tz,region,since) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (name, tag_of(name), "ranked", "", json.dumps(roster), mmr, round(dsim.clamp(rng.lognormvariate(0.95, 0.5), 0.4, 10.0), 2),
+                         anchor.get("tz", 0), region, ts))
+        self._news("New team: %s (%s) formed around %s (%s, %s MMR)." % (name, region or "?", anchor["name"], ROLE_NAME[role], "{:,}".format(round(anchor["mmr"]))),
+                   ts=ts, kind="new")
+        return name
+
+    def _transfer_window(self, ts, act_name, pro, chal, mid):
+        """An act's end: org teams that finished in the bottom half of their league sign the best player in their weakest
+        seat's role from a team one tier down (Pro League from Challengers, Challengers from Team Ranked's top 40)."""
+        bots = self.L.sim.bots
+        moved, done = set(), 0
+        lines_ = []
+        for tier, order in (("pro", pro), ("chal", chal)):
+            below = "chal" if tier == "pro" else "ranked"
+            for t0 in order[len(order) // 2:]:
+                if done >= TRANSFERS_MAX:
+                    break
+                t = self.team(t0["id"])
+                if not t or t["tier"] != tier or not t["org"] or t["id"] == mid or t["id"] in moved:
+                    continue
+                seats = [(bots[i]["mmr"], k, i) for k, i in enumerate(t["roster"]) if i in bots]
+                if not seats:
+                    continue
+                low, seat, out_id = min(seats)
+                src = [x for x in (self._tier(below) if below == "chal" else self.ranked_order()[:40]) if x["id"] not in (mid,) and x["id"] not in moved]
+                best = None
+                for x in src:
+                    i = x["roster"][seat]
+                    if i in bots and i != 0 and bots[i]["mmr"] > low + 100 and (best is None or bots[i]["mmr"] > bots[best[1]]["mmr"]):
+                        best = (x, i)
+                if not best:
+                    continue
+                x, inn = best
+                # a straight swap: the player who loses the seat goes to the team that sold
+                t["roster"][seat], x["roster"][seat] = inn, out_id
+                self.db.execute("UPDATE teams SET roster=? WHERE id=?", (json.dumps(t["roster"]), t["id"]))
+                self.db.execute("UPDATE teams SET roster=? WHERE id=?", (json.dumps(x["roster"]), x["id"]))
+                moved.update((t["id"], x["id"]))
+                lines_.append("Transfer window: %s sign %s (%s, %s MMR) from %s; %s (%s MMR) goes the other way." % (
+                    t["name"], bots[inn]["name"], ROLE_NAME[seat + 1], "{:,}".format(round(bots[inn]["mmr"])), x["name"], bots[out_id]["name"],
+                    "{:,}".format(round(low))))
+                done += 1
+        if lines_:
+            self._news("%s ended: the transfer window is open." % act_name, ts=ts, kind="window")
+            for text in lines_:
+                self._news(text, ts=ts, kind="transfer")
+
+    # ------------------------------------------------------------------ tryouts for you
+    def signals(self, now=None):
+        """What a team sees in your results: [(key, text)]."""
+        now = now or time.time()
+        p, out = self.L.player(), []
+        if not p:
+            return out
+        snaps = self.L.kv("team_me_snaps") or []
+        for day, ts, mmr, games in snaps:
+            if now - ts <= 7 * 86400 + 3600 and now - ts >= 0.9 * 86400:
+                if p["mmr"] - mmr >= TRYOUT_RISE and self._games_since(ts) >= 5:
+                    out.append(("climb", "%+d solo MMR in %d days" % (round(p["mmr"] - mmr), max(1, round((now - ts) / 86400)))))
+                break
+        m = self.mine()
+        if m:
+            t = self.team(m["id"])
+            if t and t["tier"] == "ranked" and self.placed(t):
+                rank = self._rank_of(t)
+                if rank and rank <= CHAL_SIZE:
+                    out.append(("team", "#%d in Team Ranked with %s" % (rank, t["name"])))
+        ups = [u for u in (self.L.kv("team_me_wins") or []) if now - u[0] <= 14 * 86400]
+        if len(ups) >= 2:
+            best = max(ups, key=lambda u: u[2] - u[3])
+            out.append(("upsets", "%d team wins over higher-rated teams in two weeks (best: %s, %s team MMR)" % (len(ups), best[1], "{:,}".format(round(best[2])))))
+        return out
+
+    def _games_since(self, ts):
+        r = self.db.execute("SELECT COUNT(*) n FROM matches WHERE ts>=? AND outcome IN ('win','loss')", (ts,)).fetchone()
+        return int(r["n"] or 0)
+
+    def _tryouts(self, now):
+        """Every half hour: a daily snapshot of your solo MMR, the end of a tryout, and (with two signals) an offer."""
+        p = self.L.player()
+        if not p or now - float(self.L.kv("team_scout_at") or 0) < 1800:
+            return
+        self.L.set_kv("team_scout_at", now)
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        snaps = self.L.kv("team_me_snaps") or []
+        if not snaps or snaps[-1][0] != day:
+            snaps.append([day, now, p["mmr"], self._games_since(0)])
+            self.L.set_kv("team_me_snaps", snaps[-8:])
+        m = self.mine()
+        if m and m.get("trial") and m["trial"]["until"] <= now:
+            self._tryout_end(m, now)
+            return
+        off = self.L.kv("team_offer")
+        if off and off["until"] < now:
+            self.L.set_kv("team_offer", None)
+            off = None
+        if off or (m and (m.get("trial") or self.team(m["id"])["tier"] != "ranked")):
+            return
+        if now - float(self.L.kv("team_offer_at") or 0) < DECLINE_DAYS * 86400:
+            return
+        sig = self.signals(now)
+        if len(sig) < 2:
+            return
+        role = p.get("role", 2)
+        declined = self.L.kv("team_declined") or {}
+        bots = self.L.sim.bots
+        for i, t in enumerate(self.ranked_order()[:CHAL_SIZE]):
+            if (m and t["id"] == m["id"]) or t["founded"] or now - declined.get(str(t["id"]), 0) < 30 * 86400:
+                continue
+            seat = t["roster"][role - 1]
+            if seat in bots and bots[seat]["mmr"] < p["mmr"]:
+                reasons = [x for _, x in sig]
+                text = "%s (Team Ranked #%d) want you to try out at %s: %d days on their roster. They noted: %s." % (
+                    t["name"], i + 1, ROLE_NAME[role], TRYOUT_DAYS, "; ".join(reasons))
+                self.L.set_kv("team_offer", dict(id=t["id"], team=t["name"], rank=i + 1, role=role, ts=now, until=now + OFFER_DAYS * 86400,
+                                                 text=text, why=reasons))
+                self.L.set_kv("team_offer_at", now)
+                self._news(text, True, now, kind="tryout")
+                return
+
+    def answer(self, accept):
+        L = self.L
+        with L.lock:
+            off = L.kv("team_offer")
+            if not off:
+                raise ValueError("There is no tryout offer to answer.")
+            L.set_kv("team_offer", None)
+            t = self.team(off["id"])
+            if not accept or not t or t["tier"] != "ranked":
+                d = L.kv("team_declined") or {}
+                d[str(off["id"])] = time.time()
+                L.set_kv("team_declined", d)
+                if accept:
+                    raise ValueError("%s are no longer in Team Ranked, so the tryout is off." % off["team"])
+                self._news("You turned down a tryout with %s." % off["team"], True, kind="tryout")
+                return self.view()
+            if (L.player() or {}).get("role", 2) != off["role"]:
+                raise ValueError("The tryout is at %s. Set that role on the Play page first." % ROLE_NAME[off["role"]])
+            self.join(t["id"], offer=True)
+            m = L.kv("my_team")
+            now = time.time()
+            m["trial"] = dict(until=now + TRYOUT_DAYS * 86400, games=m.get("games", 0), wins=m.get("wins", 0), team=t["name"])
+            L.set_kv("my_team", m)
+            self._news("You are trying out with %s for %d days: %d team games, win half, and the seat is yours." % (t["name"], TRYOUT_DAYS, TRYOUT_GAMES),
+                       True, kind="tryout")
+            self.db.commit()
+            return self.view()
+
+    def _tryout_end(self, m, now):
+        tr = m["trial"]
+        n, w = m.get("games", 0) - tr["games"], m.get("wins", 0) - tr["wins"]
+        if n >= TRYOUT_GAMES and 2 * w >= n:
+            m.pop("trial")
+            self.L.set_kv("my_team", m)
+            self._news("%s sign you after the tryout (%d–%d)." % (tr["team"], w, n - w), True, now, kind="tryout")
+        else:
+            why = "%d of the %d team games they wanted" % (n, TRYOUT_GAMES) if n < TRYOUT_GAMES else "%d–%d" % (w, n - w)
+            self.leave()
+            self._news("%s went another way after your tryout (%s)." % (tr["team"], why), True, now, kind="tryout")
 
     # ------------------------------------------------------------------ joining, founding and leaving
     def _busy_check(self):
@@ -477,7 +782,7 @@ class Teams:
             if t["tier"] != "ranked":
                 raise ValueError("%s are in %s and can't take new players. Teams get there by qualifying: join or found a team in Team Ranked."
                                  % (t["name"], IN_TIER[t["tier"]]))
-            if not p.get("placements_left") and abs(self.mmr(t) - p["mmr"]) > JOIN_GAP:
+            if not offer and not p.get("placements_left") and abs(self.mmr(t) - p["mmr"]) > JOIN_GAP:
                 raise ValueError("%s are looking for players nearer their own level." % t["name"])
             self.leave()
             seat = p.get("role", 2) - 1
@@ -602,6 +907,9 @@ class Teams:
             else:       # the week (or the act) turned over while you played: the result is kept in your match list only
                 return
         else:
+            if won and b["mmr"] - a["mmr"] >= TRYOUT_GAP:       # a win over a team well above yours (team MMR before the game)
+                ups = (self.L.kv("team_me_wins") or []) + [[time.time(), b["name"], b["mmr"], a["mmr"]]]
+                self.L.set_kv("team_me_wins", ups[-20:])
             row = self._ranked_result(a, b, won, time.time(), mine=1)
             self._write([a, b])
             self.db.execute("INSERT INTO tmatches (ts,a,b,winner,tier,week,mine,da,db) VALUES (?,?,?,?,?,?,?,?,?)", row)
@@ -682,11 +990,14 @@ class Teams:
                        formed=dict(chal=bool(tiers.get("chal")), pro=bool(tiers.get("pro"))), chal_note=chal_note, pro_note=pro_note,
                        sizes=dict(chal=CHAL_SIZE, pro=PRO_SIZE), movers=MOVERS, placements=TEAM_PLACEMENTS, qualify_games=QUALIFY_GAMES,
                        week_end=c["week_end"], champions=(L.kv("team_champions") or [])[-5:], moves=L.kv("team_moves"),
-                       news=list(reversed(L.kv("team_news") or []))[:8])
+                       news=list(reversed(L.kv("team_news") or []))[:12], offer=L.kv("team_offer"), signals=[dict(key=k, text=t) for k, t in self.signals(now)],
+                       tryout=dict(days=TRYOUT_DAYS, games=TRYOUT_GAMES, rise=TRYOUT_RISE))
             if m:
                 t = self.team(m["id"])
+                tr = m.get("trial")
                 out["mine"] = dict(self._team_view(t, True), my_games=m.get("games", 0), my_wins=m.get("wins", 0), founded=bool(m.get("founded")),
-                                   seat_ok=(p or {}).get("role", 2) - 1 == m["seat"])
+                                   seat_ok=(p or {}).get("role", 2) - 1 == m["seat"],
+                                   trial=dict(until=tr["until"], games=m.get("games", 0) - tr["games"], wins=m.get("wins", 0) - tr["wins"]) if tr else None)
                 out["fixtures"] = [dict(i=i, opp=self.team(f["opp"])["name"], opp_id=f["opp"], done=f["done"], league=TIER_NAME[f["tier"]])
                                    for i, f in enumerate(L.kv("fixtures") or []) if self.team(f["opp"])]
             ranked_all = self._tier("ranked")
