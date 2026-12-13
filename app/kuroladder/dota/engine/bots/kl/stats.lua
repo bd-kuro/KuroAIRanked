@@ -26,21 +26,22 @@ end
 
 function M.Tick(ctx)
 	local s = ctx.stats
+	if ctx.bot.kuroPingQ ~= nil and #ctx.bot.kuroPingQ > 0 then
+		local S = U.skill()
+		if S and S.FlushPings then S.FlushPings(ctx.bot) end
+	end
 	local minute = DotaTime() / 60
 	for _, mk in ipairs(MARKS) do
 		if minute >= mk and minute < mk + 0.5 and not s.marks[mk] then
 			s.marks[mk] = true
 			U.note(ctx.bot, M.Line(ctx, mk))
-			local S = U.skill()
-			if S and S.Code then
-				pcall(S.Code, ctx.bot, U.PING.lh_seen, s.lhSeen)
-				pcall(S.Code, ctx.bot, U.PING.lh_tried, s.lhTried)
-				pcall(S.Code, ctx.bot, U.PING.lh_miss, s.lhMiss)
-				pcall(S.Code, ctx.bot, U.PING.deny_chances, s.denySeen)
-				pcall(S.Code, ctx.bot, U.PING.denies, ctx.bot:GetDenies())
-				pcall(S.Code, ctx.bot, U.PING.fights_joined, s.fightsJoined)
-				pcall(S.Code, ctx.bot, U.PING.fights_won, s.fightsWon)
-			end
+			U.code(ctx.bot, U.PING.lh_seen, s.lhSeen)
+			U.code(ctx.bot, U.PING.lh_tried, s.lhTried)
+			U.code(ctx.bot, U.PING.lh_miss, s.lhMiss)
+			U.code(ctx.bot, U.PING.deny_chances, s.denySeen)
+			U.code(ctx.bot, U.PING.denies, ctx.bot:GetDenies())
+			U.code(ctx.bot, U.PING.fights_joined, s.fightsJoined)
+			U.code(ctx.bot, U.PING.fights_won, s.fightsWon)
 		end
 	end
 end
