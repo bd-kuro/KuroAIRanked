@@ -127,14 +127,22 @@ return { n = n, bad = bad, derived = d }
 """)
     assert r["n"] >= 600 and not r["bad"], r["bad"]
     derived = set((r["derived"] or {}).values())
-    assert {"npc_dota_hero_muerta", "npc_dota_hero_lone_druid"} <= derived, derived
-    assert "npc_dota_hero_dark_willow" not in derived and "npc_dota_hero_wisp" not in derived, derived
+    # every hero has builds_data rows now (allheroes added Lone Druid, Muerta and Bex); "derived" is left only where
+    # a row's order does not pass ValidOrder
+    for h in ("npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_muerta", "npc_dota_hero_lone_druid", "npc_dota_hero_bex"):
+        assert h not in derived, derived
 
 
 def test_derived_skill_order_and_next_skill(hx):
     r = run(hx, """
 local G = require(GetScriptDirectory() .. "/kl/heroes/generic")
+-- a hero without a builds_data row (Muerta has one since allheroes: taken out for this test)
+local BD = require(GetScriptDirectory() .. "/kuro/builds_data")
+G.BuildsRow("npc_dota_hero_muerta", 1)
+local keep = BD.heroes["npc_dota_hero_muerta"]
+BD.heroes["npc_dota_hero_muerta"] = nil
 local o = G.SkillOrder("npc_dota_hero_muerta", 1)
+BD.heroes["npc_dota_hero_muerta"] = keep
 local bot = H.hero("npc_dota_hero_muerta", { team = RAD, loc = V(0, 0), level = 3, abLevels = {} })
 for _, ab in pairs(bot._abilities.byName) do ab._lvl = 0 ab.CanAbilityBeUpgraded = function() return true end end
 bot.GetAbilityPoints = function() return 1 end

@@ -5,7 +5,14 @@ purchase, the most common fifteen-point skill order, and the most common talent 
 
   python3 extra_heroes.py            prints the Lua rows (cached downloads in $KL_BUILDS_DATA/raw/extra_<id>.json)
 
-The rows were pasted into builds_data.lua under "-- extra_heroes.py" (13 Dec 2026, heroes_fix)."""
+The rows were pasted into builds_data.lua under "-- extra_heroes.py" (13 Dec 2026, heroes_fix; Lone Druid, Muerta and
+Bex added by allheroes the same day).
+
+Bex has too few professional games (3 in 7.41/7.42 on OpenDota), so its rows are not derived here: they are the
+high-rank (Immortal bracket) 7.42a builds published by dota2protracker.com (guides/bex-and-bogg-pos4: 1002 games;
+pos5: 779 games), copied by hand into BEX below: start items bought by 45%+, the core items in their timing order,
+the most common order of the first ten points and the most-picked talent per tier. Points 11-15 are not shown
+there: they finish the half-levelled spell and take the ultimate at its levels (marked "11-15 GUESS" in src)."""
 import collections
 import json
 import os
@@ -19,9 +26,29 @@ DATA = os.environ.get("KL_BUILDS_DATA", "/home/claude/builds_data") + "/raw/"
 # hero: (OpenDota id, ability name fixes, groups: position -> filter on a row)
 SUP = lambda r: (r.get("obs_placed") or 0) + (r.get("sen_placed") or 0) >= 4
 CORE = lambda r: not SUP(r)
+LANE = lambda n: (lambda r: CORE(r) and r.get("lane_role") == n)
 HEROES = {
     "npc_dota_hero_dark_willow": (119, {}, {4: SUP, 5: SUP}),
     "npc_dota_hero_wisp": (91, {"wisp_tether_break": "wisp_tether"}, {1: CORE, 2: CORE, 3: CORE, 4: SUP, 5: SUP}),
+    # allheroes: by lane for the cores (lane_role 1 safe, 2 mid, 3 off); a group under 20 games takes the nearest's
+    "npc_dota_hero_lone_druid": (80, {}, {1: LANE(1), 2: LANE(2), 3: LANE(3), 4: SUP, 5: SUP}),
+    "npc_dota_hero_muerta": (138, {}, {1: LANE(1), 2: LANE(2), 3: LANE(3), 4: SUP, 5: SUP}),
+}
+ULT = {"npc_dota_hero_dark_willow": "dark_willow_terrorize", "npc_dota_hero_wisp": "wisp_relocate",
+       "npc_dota_hero_lone_druid": "lone_druid_true_form", "npc_dota_hero_muerta": "muerta_pierce_the_veil"}
+# Bex (see the top): dota2protracker.com, 7.42a, high-rank games, fetched 13 Dec 2026. Positions 1-3 take pos 4's.
+_BH, _BG, _BS, _BU = "bex_cosmic_horrors", "bex_eldritch_grasp", "bex_shriek", "bex_howling_mass"
+_BT = ["special_bonus_unique_bex_cosmic_horrors_cooldown", "special_bonus_unique_bex_howling_mass_cooldown",
+       "special_bonus_unique_bex_engorge_shield_per_hero", "special_bonus_unique_bex_horror_haste"]
+BEX = {
+    4: dict(n=1002, start=["item_blood_grenade", "item_tango", "item_magic_stick"],
+            build=[("item_boots", "b"), ("item_magic_wand", "e"), ("item_arcane_boots", "b"), ("item_essence_distiller", "c"),
+                   ("item_consecrated_wraps", "c"), ("item_blink", "c"), ("item_aghanims_shard", "x")],
+            order=[_BH, _BS, _BS, _BG, _BS, _BU, _BS, _BH, _BH, _BH] + [_BG, _BU, _BG, _BG, _BU]),
+    5: dict(n=779, start=["item_blood_grenade", "item_tango", "item_magic_stick"],
+            build=[("item_boots", "b"), ("item_magic_wand", "e"), ("item_arcane_boots", "b"), ("item_blink", "c"),
+                   ("item_ghost", "c"), ("item_aghanims_shard", "x"), ("item_glimmer_cape", "c")],
+            order=[_BH, _BG, _BH, _BG, _BH, _BU, _BH, _BG, _BG, _BS] + [_BS, _BU, _BS, _BS, _BU]),
 }
 CONSUMABLE = {"tango", "flask", "clarity", "faerie_fire", "enchanted_mango", "blood_grenade", "tpscroll", "ward_observer", "ward_sentry",
               "ward_dispenser", "dust", "smoke_of_deceit", "famango", "great_famango", "greater_famango", "gem", "tome_of_knowledge",
@@ -151,14 +178,15 @@ def main():
     for hero, (hid, fix, groups) in HEROES.items():
         rows = rows_for(hid)
         print("\t['%s'] = {" % hero)
-        ult = {"npc_dota_hero_dark_willow": "dark_willow_terrorize", "npc_dota_hero_wisp": "wisp_relocate"}[hero]
+        ult = ULT[hero]
         made = {}
         for pos in range(1, 6):
             g = groups.get(pos)
             sub = [r for r in rows if g is not None and g(r)]
             src_pos = pos
             if len(sub) < 20:            # no group of its own: the nearest role's (as gen_lua.py marks it)
-                near = min(groups, key=lambda p: abs(p - pos))
+                big = [p for p in groups if sum(1 for r in rows if groups[p](r)) >= 20]
+                near = min(big, key=lambda p: (abs(p - pos), p))
                 sub, src_pos = [r for r in rows if groups[near](r)], near
             patches = sorted({r["patch"] for r in sub}, reverse=True)
             src = "+".join(patches) + ("" if src_pos == pos else " (pos %d)" % src_pos)
@@ -168,6 +196,12 @@ def main():
             start, build, order, talents = made[key]
             print(lua_row(pos, len(sub), src, start, build, order, ult, talents))
         print("\t},")
+    print("\t['npc_dota_hero_bex'] = {")
+    for pos in range(1, 6):
+        b = BEX[5 if pos == 5 else 4]
+        src = "7.42a d2pt high-rank" + ("" if pos >= 4 else " (pos 4)") + ", 11-15 GUESS"
+        print(lua_row(pos, b["n"], src, b["start"], b["build"], b["order"], _BU, _BT))
+    print("\t},")
 
 
 if __name__ == "__main__":
