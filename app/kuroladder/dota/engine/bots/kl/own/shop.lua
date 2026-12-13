@@ -226,7 +226,8 @@ function M.Think(ctx)
 		if buy(ctx, bot, "item_tpscroll") then return end
 	end
 	-- (L5: a harassed laner ran out and walked home five times.) Under 55% with no salve: one comes, at most every 80 s
-	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.55 and bot:IsAlive() and not has(ctx, "item_flask")
+	local mainFree, bagFree = Inv.FreeSlots(ctx)
+	if t > 60 and t < U.knob("kl_regen_until", 900) and ctx.me.hpPct < 0.55 and bot:IsAlive() and not has(ctx, "item_flask") and mainFree + bagFree > 0
 		and gold >= cost("item_flask") and (m.flaskAt == nil or t - m.flaskAt > U.knob("kl_flask_rebuy", 80)) then
 		m.flaskAt = t
 		if buy(ctx, bot, "item_flask") then return end
@@ -272,7 +273,6 @@ function M.Think(ctx)
 			local okV, stash = pcall(bot.GetStashValue, bot)
 			local okC, carried = pcall(bot.GetCourierValue, bot)
 			local away = bot:DistanceFromFountain() > 1500
-			local mainFree, bagFree = Inv.FreeSlots(ctx)
 			if okC and type(carried) == "number" and carried > 0 and state ~= COURIER_STATE_DELIVERING_ITEMS and mainFree + bagFree > 0 then
 				m.courierAt = GameTime()
 				bot:ActionImmediate_Courier(c, COURIER_ACTION_TRANSFER_ITEMS)
