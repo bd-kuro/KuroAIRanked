@@ -11,7 +11,7 @@ export const GLOSSARY = {
 Terran: SCV, marine, marauder, reaper, ghost, hellion, hellbat, widow mine, cyclone, siege tank, thor, viking, medivac, liberator, banshee, raven, battlecruiser (BC). Buildings: command center (CC), orbital command, planetary fortress, supply depot, barracks (rax), factory, starport, engineering bay, armory, bunker, missile turret. Also: MULE, scan, stim, reactor, tech lab.
 Zerg: drone, larva, overlord, overseer, queen, zergling (ling), baneling (bane), roach, ravager, hydralisk (hydra), lurker, mutalisk (muta), corruptor, brood lord, infestor, viper, swarm host, ultralisk. Buildings: hatchery (hatch), lair, hive, spawning pool, roach warren, evolution chamber, spire, spine crawler, spore crawler, nydus worm. Also: creep tumors, larva injects.
 Protoss: probe, zealot, stalker, sentry, adept, high templar, dark templar (DT), archon, immortal, colossus, disruptor, observer, warp prism, phoenix, oracle, void ray, tempest, carrier, mothership. Buildings: nexus, pylon, gateway, cybernetics core, forge, photon cannon, shield battery, robotics facility, stargate, twilight council, dark shrine. Also: chrono boost, blink, charge, psi storm, force field, warp-ins.
-Words players use: matchups TvZ, TvP, TvT, ZvP, ZvZ, PvP; minerals, gas, supply (max 200), supply block, workers, main, natural, third base, ramp, wall, scouting, macro, micro, APM, build order, upgrades (+1, +2, +3), drops, harass, timing attack, all-in, cheese, base trade, bio, mech, skytoss, ling bane, 12 pool, proxy 2 rax, cannon rush, 4 gate, DT rush, hatch first, worker rush, floating minerals, MMR.
+Words players use: matchups TvZ, TvP, TvT, ZvP, ZvZ, PvP; minerals, gas, supply (max 200), supply block, workers, main, natural, third base, ramp, wall, scouting, macro, micro, APM, build order, upgrades (+1, +2, +3), drops, harass, timing attack, all-in, cheese, base trade, bio, mech, skytoss, ling bane, 12 pool, cannon rush, 4 gate, DT rush, hatch first, worker rush, floating minerals, MMR.
 Leagues, low to high: Bronze, Silver, Gold, Platinum (plat), Diamond, Master, Grandmaster (GM).
 There are no heroes, items, lanes, wards, levels or teammates in this game.`,
   dota: `Dota 2 is a 5v5 game, Radiant against Dire. Every player controls one hero.
@@ -23,21 +23,78 @@ Ranks are medals, low to high: Herald, Guardian, Crusader, Archon, Legend, Ancie
 This is not League of Legends and not StarCraft: use Dota's own names for everything.`,
 };
 
-const ex = (text) => text.split(" / ").map((p) => ({ who: p[0], text: p.slice(3) }));
+// Each example: who is talking (persona cards, as convos.js writes them), the situation, and the lines. Written for
+// this ladder, about invented players. Three of them are shown per call, a different set each time.
+const ex = (cast, situation, text) => ({ cast, situation, lines: text.split(" / ").map((p) => ({ who: p[0], text: p.slice(3) })) });
 export const EXAMPLES = {
   sc2: [
-    "A: cannon rushed three games in a row. i hate protoss with my whole chest / B: pull four scvs and kill the first pylon, it's not hard / A: i pulled twelve. they all died to one probe / B: how the fuck / A: micro",
-    "A: why does every terran below diamond open hellion banshee into nothing / B: because it works on you / C: he had two queens at five minutes, of course it works / A: i was droning / C: 31 drones on three hatcheries. that's not droning, that's a museum",
-    "A: floated 2k minerals at 180 supply and still lost to skytoss / B: what did you make / A: marines / B: into carriers and storm? / A: +3 marines / B: rip",
-    "A: promoted to plat / B: nice, how / A: 12 pool every game. zero shame / B: see you back in gold when people learn to wall",
-  ].map(ex),
+    ex({ A: "Silver 1 Zerg. Friendly. New to StarCraft, still learning the basics.", B: "Diamond 2 Protoss. Tryhard, talks timings." },
+      "A asks how to stop oracle harass; B answers.",
+      "A: how do you stop oracles. lost 14 drones to one oracle last game / B: did you see the stargate? / A: i saw a building. it looked expensive / B: lol. stargate = one spore in each mineral line right away, and walk your queens over / A: one spore per base, got it / B: and pull the drones away from it while the queens shoot. queens win that fight"),
+    ex({ A: "Gold 3 Terran. Jokes and wild exaggeration.", B: "Gold 1 Protoss. Says little, dry.", C: "Platinum 2 Zerg. Complains about balance, funny about it." },
+      "A tells a game story; the others react.",
+      "A: lifted my command center and floated it into the corner when the game was lost / C: the classic flying building defense / A: he had 12 carriers and no idea where i was / B: how long / A: 9 minutes. then he found it, i typed gg like a gentleman / C: this is why i hate terran"),
+    ex({ A: "Platinum 3 Zerg. Complains a lot. Right now: has lost 4 games in a row.", B: "Platinum 1 Terran. Warm and helpful." },
+      "A vents about a losing streak; B helps.",
+      "A: 4 losses in a row. all to the same marine tank push at 7 minutes / B: are you scouting it? the third CC comes late with that build / A: i see it coming and i still lose / B: then it's the fight. don't run lings into sieged tanks, go around and hit the medivacs / A: i definitely run into sieged tanks / B: bile the tanks first, then go in. you'll hold the next one"),
+    ex({ A: "Masters 3 Protoss, just promoted. Warm. Right now: on a 6-game win streak.", B: "Diamond 1 Terran. Cocky, trash talks." },
+      "A got promoted; B congratulates in his own way.",
+      "A: made masters. 6 wins in a row / B: congrats. who did you cheese / A: nobody. chargelot immortal archon every game / B: boring. respect though / A: turns out chrono boosting probes was the whole secret / B: gg. see you on ladder, i'm bringing ghosts"),
+    ex({ A: "Gold 2 Protoss. Jokes, never fully serious.", B: "Gold 2 Zerg. Complains about balance." },
+      "Which race is easiest; each defends his own.",
+      "A: zerg is the easiest race and i will not be taking questions / B: you a-move zealots into my base every game / A: with intention / B: i inject 4 hatcheries and spread creep. you press w and walk / A: warp-ins are a skill. sometimes the pylon is in the wrong place / B: hope i get you next game"),
+    ex({ A: "Platinum 1 Terran. Serious about improving.", B: "Masters 2 Terran. Says little.", C: "Platinum 3 Protoss. Plain." },
+      "A asks bio or mech; B answers, C chips in.",
+      "A: is mech worth learning or should i stay bio / B: bio. mech is slow and you'll lose a lot while you learn it / C: please learn mech, i like free wins / A: what about vs protoss / B: still bio. ghosts, medivacs, drop a lot, don't fight their army head on / A: ok. bio and drops it is"),
+    ex({ A: "Bronze 2 Zerg. Polite. New to StarCraft.", B: "Gold 1 Zerg. Jokes a lot." },
+      "A asks when to stop making drones.",
+      "A: how many drones before i make an army / B: honestly? as many as you can until you see something scary / A: what counts as scary / B: lots of lings at your natural. or having no scouting info, that's scary too / A: so send an overlord and a ling / B: yep. and keep 2 queens. they fix most problems"),
+    ex({ A: "Diamond 2 Zerg. Plays a lot every day.", B: "Diamond 3 Protoss. Warm and helpful." },
+      "A looks for a practice partner.",
+      "A: anyone want a bo3, i need ZvP practice against blink stalkers / B: sure. blink stalkers every game, no mercy / A: perfect. i keep losing my queens to the first blink / B: more spines at the natural and hold until roach speed is done / A: deal. queueing"),
+  ],
   dota: [
-    "A: our pos 1 anti-mage went battle fury into midas at 25 minutes / B: was he at least six slotted by the end / A: the end was minute 32. he had fury, midas and treads / B: richest corpse in the fountain",
-    "A: who buys wards in this bracket, serious question / B: pos 5 does / C: i was pos 5. i bought a blink dagger / A: on crystal maiden? / C: it was a great blink for about four seconds / B: reported",
-    "A: lost the rosh fight, lost the aegis, lost two lanes of rax right after / B: buybacks? / A: nobody had gold. our sniper bought a rapier instead / B: and / A: their pudge has a rapier now",
-    "A: finally hit ancient / B: grats, how many games / A: don't ask. i spam wraith king and mute everyone at minute zero / C: let him have one night / B: fine. legend 5 misses you already though",
-  ].map(ex),
+    ex({ A: "Crusader 2. Plays pos 1 carry (Juggernaut). New to Dota.", B: "Ancient 4. Plays pos 1 carry (Medusa, Spectre). Serious about improving." },
+      "A asks when to buy Black King Bar.",
+      "A: how do you know when to buy bkb / B: when their team has a lot of stuns and you die before you hit anything / A: so every game / B: most games. get it before the big fights, not after you died three times / A: i usually buy it after dying three times / B: everyone does once. try battle fury into bkb on jugg next game"),
+    ex({ A: "Legend 1. Plays pos 4 (Earthshaker, Mirana).", B: "Legend 3. Plays pos 2 mid (Invoker).", C: "Archon 5. Plays pos 3 (Axe)." },
+      "A tells what happened in his game.",
+      "A: blinked into five as earthshaker and got a 4 man echo slam / C: and the fifth? / A: their crystal maiden. killed me with a tango in her mouth / B: still a great echo / A: we took mid rax after. worth it"),
+    ex({ A: "Guardian 4. Plays pos 2 mid (Pudge). Complains a lot. Right now: lost 3 in a row.", B: "Divine 1. Plays pos 5 (Dazzle). Warm and helpful." },
+      "A vents; B gives a tip.",
+      "A: 3 games in a row our carry farmed jungle until minute 40 / B: what were you playing / A: pudge mid / B: smoke with your supports and make space, then he can farm the safelane / A: or i rotate and hook him into the lane / B: also valid"),
+    ex({ A: "Immortal. Plays pos 3 (Mars). Plain.", B: "Ancient 2. Plays pos 4 (Hoodwink). Jokes a lot." },
+      "A reached Immortal.",
+      "A: hit immortal last night / B: grats. what did you spam / A: mars offlane. blink, bkb, then whatever the game needs / B: insane. i'm still trying to land one sharpshooter / A: aim where they're going, not where they are"),
+    ex({ A: "Archon 2. Plays pos 5 (Lion). Dry.", B: "Archon 1. Plays pos 1 (Phantom Assassin). Cocky." },
+      "Supports against carries.",
+      "A: support players deserve a medal for every ward / B: i bought a ward once. it was for my lane / A: you bought it with my gold / B: shared economy. it's called teamwork / A: next game i'm playing carry / B: then who's warding"),
+    ex({ A: "Legend 2. Plays pos 2 mid (Storm Spirit).", B: "Legend 4. Plays pos 3 (Bristleback)." },
+      "A wants to practise the mid lane.",
+      "A: anyone up for a few 1v1 mid games to practise last hitting / B: sure, shadow fiend only, first to 2 kills or a tower / A: deal. runes on? / B: runes on. i need every edge i can get"),
+  ],
 };
+
+// Phrases that turn into a habit of the model. Each conversation's are remembered (convos.js) and kept out of the next few.
+const T = (id, re, soft = false) => ({ id, re, soft });
+const S = (id, re) => T(id, re, true);   // a unit or an item: only named in the prompt as "used lately", never a reason to throw a script away
+export const TROPES = {
+  sc2: [T("proxy", /\bprox(?:y|ied|ies)\b/), T("cannon rush", /\bcannon(?:ed)?\s*rush/), T("12 pool", /\b12\s*pool\b/), T("skill issue", /\bskill issue/),
+    T("gg no re", /\bgg no re\b/), T("smurf", /\bsmurf/), T("back to a lower league", /\bback (?:to|in) (?:bronze|silver|gold|plat\w*|diamond)\b/),
+    T("get good", /\b(?:get|git) (?:good|gud)\b/), T("supply block", /\bsupply.?block/), T("floating minerals", /\bfloat(?:ed|ing)?\b/), S("widow mine", /\bwidow ?mines?\b/),
+    T("balance complaints", /\b(?:imba|imbalanced|nerf\w*|buff\w*|broken)\b/), S("apm", /\bapm\b/), S("carriers", /\b(?:skytoss|carriers?)\b/), S("dark templar", /\b(?:dts?|dark templar)\b/),
+    S("nydus", /\bnydus\b/), T("worker rush", /\bworker rush/), T("base trade", /\bbase ?trade/), T("one more game", /\bone more (?:game|ladder)\b/), T("uninstall", /\buninstall/),
+    T("rank 1", /\brank ?1\b/), S("banelings", /\bbane(?:ling)?s?\b/), T("losing mmr", /\b(?:lose|losing|lost) (?:my )?mmr\b/), T("late night", /\b[1-5] ?am\b/),
+    T("cheese", /\bchees(?:e|ed|ing|y)\b/), S("mass void rays", /\bvoid ?rays?\b/), T("trash/garbage", /\b(?:trash|garbage)\b/), T("touch grass", /\btouch grass\b/)],
+  dota: [T("rapier", /\brapier\b/), S("battle fury", /\bbattle ?fury|bfury\b/), S("wards", /\bwards?\b/), S("techies", /\btechies\b/), S("pudge", /\bpudge\b/),
+    S("invoker", /\binvoker\b/), T("gg end", /\bgg end\b/), T("report", /\breport/), S("midas", /\bmidas\b/), S("buyback", /\bbuy ?back/), S("roshan", /\b(?:rosh(?:an)?|aegis)\b/),
+    T("mute", /\bmut(?:e|ed|ing)\b/), T("feeding", /\bfeed(?:ing|er|s)?\b/), S("bkb", /\b(?:bkb|black king bar)\b/), S("blink", /\bblink\b/), T("skill issue", /\bskill issue/),
+    T("one more game", /\bone more (?:game|match)\b/), T("trash/garbage", /\b(?:trash|garbage)\b/), S("mega creeps", /\bmega(?:s| creeps)\b/), T("smurf", /\bsmurf/), T("late night", /\b[1-5] ?am\b/)],
+};
+export function tropesIn(game, lines) {
+  const text = lines.map((l) => String(l.text || "").toLowerCase()).join(" \n ");
+  return (TROPES[game] || []).filter((t) => t.re.test(text)).map((t) => t.id);
+}
 
 // ------------------------------------------------------------------ the check
 const rx = (terms) => new RegExp("(?<![a-z0-9])(?:" + terms.map((t) => t.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s-]+/g, "[\\s-]*")).join("|") + ")(?:e?s)?(?![a-z0-9])", "i");
@@ -115,4 +172,61 @@ export function vocabulary(game, lines) {
   const texts = lines.map((l) => String(l.text || "").toLowerCase().replace(/[\u2018\u2019]/g, "'"));
   for (const t of texts) for (const re of WRONG[game]) { const m = t.match(re); if (m) return "word from another game: " + m[0].trim().slice(0, 24); }
   return texts.some((t) => OWN[game].test(t)) ? "" : "no " + (game === "sc2" ? "StarCraft" : "Dota") + " word in it";
+}
+
+// ------------------------------------------------------------------ things that are not true in the game, and people out of character
+// Each speaker's own race's words. A line in which a speaker says "my"/"i" about another race's units, with nothing in
+// it that points at the opponent, is a speaker playing the wrong race ("i had bio" from a Zerg).
+const RACE_WORDS = {
+  terran: list(`scv, marine, marauder, reaper, hellion, hellbat, widow mine, cyclone, siege tank, thor, viking, medivac, liberator, banshee, raven, battlecruiser, bc,
+    command center, orbital, planetary, supply depot, barracks, factory, starport, engineering bay, ebay, armory, bunker, missile turret, mule, stim, bio, mech`),
+  zerg: list(`drone, overlord, overseer, queen, zergling, ling, baneling, bane, roach, ravager, hydralisk, hydra, lurker, mutalisk, muta, corruptor, brood lord, infestor,
+    swarm host, ultralisk, hatchery, hatch, lair, hive, spawning pool, roach warren, baneling nest, spire, spine crawler, spine, spore crawler, spore, nydus, inject, creep tumor`),
+  protoss: list(`probe, zealot, stalker, sentry, adept, high templar, dark templar, archon, immortal, colossus, disruptor, observer, warp prism, phoenix, oracle,
+    void ray, tempest, carrier, mothership, nexus, pylon, gateway, warpgate, cybernetics core, forge, photon cannon, shield battery, robo, stargate, twilight council,
+    dark shrine, fleet beacon, chrono, skytoss`),
+};
+const RACE_RX = Object.fromEntries(Object.entries(RACE_WORDS).map(([r, w]) => [r, rx(w)]));
+const MINE = /(?<![a-z'])(?:i|i'm|im|i've|ive|i'd|my|mine|me|we|our)(?![a-z'])/;
+const POINTS_AWAY = /(?<![a-z'])(?:vs\.?|versus|against|into|to|their|theirs|his|her|he|he's|hes|she|they|they're|them|enemy|opponent|you|you're|your|ur|u|from|by|scouted|scout|saw|see|seen|kill(?:ed|s)?|hold|held|stop(?:ped)?|counter(?:ed)?|beat|beats|deny|denied|zergs?|terrans?|protoss|toss|tvz|tvp|tvt|zvt|zvp|zvz|pvt|pvz|pvp|like|what|how|why|which|should|or|if|without|instead|no|never)(?![a-z'])/;
+// Claims nobody on this ladder can make.
+const NONSENSE = {
+  sc2: [
+    [/\bveto(?:es|ed|ing)?\b/, "map vetoes (this ladder has none)"],
+    [/\bbio macro\b/, "'bio macro' is not a thing"],
+    [/\b(?:2[1-9]\d|[3-9]\d\d)\s*(?:\/\s*200\s*)?supply\b|\bsupply (?:of )?(?:2[1-9]\d|[3-9]\d\d)\b/, "more than 200 supply"],
+    [/\+\s?[4-9](?![\d%])\s*(?:upgrades?|weapons|armor|attack|carapace|melee|missile|ranged)?\b(?!\s*(?:mmr|points|elo|games?|wins?))/, "upgrades above +3"],
+    [/\b(?:bronze|silver|gold|plat(?:inum)?|diamond|masters?) [4-9]\b/, "league tiers only go from 3 to 1"],
+    [/\bgrand ?masters? \d\b/, "Grandmaster has no tiers"],
+    [/\b(?:level|lvl) ?\d+\b/, "there are no levels in StarCraft"],
+    [/\bteam ?mates?\b|\b[2-4]v[2-4]\b|\bmy team\b/, "this is a 1v1 ladder"],
+  ],
+  dota: [
+    [/\b(?:level|lvl) ?(?:3[1-9]|[4-9]\d)\b/, "heroes stop at level 30"],
+    [/\b(?:herald|guardian|crusader|archon|legend|ancient|divine) [6-9]\b/, "medals have 1 to 5 stars"],
+  ],
+};
+// "lost to a single widow mine while 60 supply up": a fight that big is not decided by one unit
+const ONE_UNIT_UPSET = /\b(?:single|one|1|lone) (?:widow mine|ling|zergling|marine|zealot|probe|drone|scv|adept|reaper|stalker|roach)\b/;
+const BIG_LEAD = /\b(?:\d{2,3} supply (?:up|ahead)|supply (?:up|ahead) by \d{2,3})\b/;
+const JAB = /\b(?:skill issue|trash|garbage|get good|git gud|noob|clown|cringe|bad at|imagine (?:losing|being)|lmao you|cope|bozo|idiot|stupid|braindead|uninstall|back to (?:bronze|silver|gold))\b/;
+const REPLY_ONLY = /^(?:lol|lmao|true|same|real|fr|this|ok|k|yes|no|nah|facts|based|f|w|l|gz|grats|nice)[.!?]*$/;
+
+// "" when nothing is wrong, otherwise the reason. `races`: {A: "zerg", ...} (SC2 only; a Random player is not checked).
+export function sanity(game, lines, races = {}) {
+  const texts = lines.map((l) => String(l.text || "").toLowerCase().replace(/[‘’]/g, "'"));
+  for (const t of texts) for (const [re, why] of NONSENSE[game] || []) if (re.test(t)) return "not true in the game: " + why;
+  if (game === "sc2") {
+    for (const t of texts) if (ONE_UNIT_UPSET.test(t) && BIG_LEAD.test(t)) return "not true in the game: a big lead lost to one unit";
+    for (let i = 0; i < lines.length; i++) {
+      const own = races[lines[i].who], t = texts[i];
+      if (!RACE_RX[own] || !MINE.test(t) || POINTS_AWAY.test(t)) continue;
+      for (const [r, re] of Object.entries(RACE_RX)) if (r !== own) { const m = t.match(re); if (m) return `out of character: a ${own} player with ${m[0].trim()}`; }
+    }
+  }
+  // the shape of a conversation: it starts with something to answer, nobody talks to himself for three lines, and it is not all put-downs
+  if (REPLY_ONLY.test(texts[0].trim())) return "starts with a reply to nothing";
+  for (let i = 2; i < lines.length; i++) if (lines[i].who === lines[i - 1].who && lines[i].who === lines[i - 2].who) return "one speaker three lines in a row";
+  if (texts.filter((t) => JAB.test(t)).length > Math.max(1, Math.floor(lines.length / 3))) return "too many put-downs";
+  return "";
 }
