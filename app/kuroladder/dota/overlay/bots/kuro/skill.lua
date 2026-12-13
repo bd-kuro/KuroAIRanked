@@ -1833,7 +1833,7 @@ function M.Order(kind, lane)
 	local team, t = b:GetTeam(), DotaTime()
 	local say = nil
 	if kind == "roshan" then
-		if roshanDead() then pcall(b.ActionImmediate_Chat, b, "rosh is dead", false) return false end
+		if roshanDead() then orders[team] = { kind = "none", at = t, till = t + 5, say = "rosh is dead" } return false end
 		local r = roshRec(b)
 		r.never, r.restAt, r.human = false, nil, true
 		r.call = t + knob("order_rosh_time", 90)
@@ -1853,8 +1853,9 @@ function M.Order(kind, lane)
 	else
 		return false
 	end
-	note(b, "KLU order " .. kind .. (lane and (" " .. (LANE_NAME[lane] or "?")) or ""), nil, nil)
-	pcall(b.ActionImmediate_Chat, b, say, false)
+	-- (the answer is said by the next bot that thinks: the engine refuses chat from any bot but the one whose script
+	-- is running, and this runs from the chat callback. T2, 13 Dec: "ActionImmediate_Chat called on an entity ...")
+	orders[team].say = say
 	return true
 end
 local ORDER_WORDS = {
@@ -1907,6 +1908,13 @@ function M.OrderOf(bot)
 	pcall(orderPings, bot)
 	local o = orders[bot:GetTeam()]
 	if o == nil then return nil end
+	if o.say ~= nil and bot:IsBot() then
+		local text = o.say
+		o.say = nil
+		pcall(bot.ActionImmediate_Chat, bot, text, false)
+		if knob("trace", 0) == 1 then note(bot, "KLU order " .. o.kind .. (o.lane and (" " .. (LANE_NAME[o.lane] or "?")) or ""), nil, nil) end
+	end
+	if o.kind == "none" then orders[bot:GetTeam()] = nil return nil end
 	if DotaTime() > o.till or DotaTime() < o.at then orders[bot:GetTeam()] = nil return nil end
 	return o
 end
