@@ -1154,6 +1154,7 @@ function dotaChecklist(c) {
     <li>Open <b>Advanced lobby settings</b> and tick <b>Fill empty slots with bots</b>.</li>
     <li>Radiant and Dire difficulty: <b>${esc(c.difficulty)}</b>. Radiant bots and Dire bots: <b>Local Dev Script</b>.</li>
     <li><b>Create lobby</b>, take a slot on <b>The Radiant</b>, press <b>Start game</b>, and pick your hero.</li></ol>
+    <div class="small muted mt8">Want out of a lost game? Type <b>gg</b> (or <b>ff</b>) in chat: your team concedes, it counts as a loss, and you can leave right away. Only you can call it; the bots never give up.</div>
     <div class="small muted mt8">The app finds the game by itself. If the bots don't have the names above, the lobby settings are wrong and the game won't count.</div></div>`;
 }
 async function pageDota() {

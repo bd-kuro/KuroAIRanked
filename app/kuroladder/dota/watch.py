@@ -193,6 +193,11 @@ class Match:
                     self.ends[team] = d
                 elif kind == "BEAT":
                     self.beats.append(d)
+                elif kind == "GG" and team == self.human_team and self.loaded.get(team):
+                    # you typed gg: your team concedes, a loss straight away (only you can; bots never concede)
+                    self.winner = "dire" if team == "radiant" else "radiant"
+                    self.status, self.reason = "done", "You typed gg, so your team conceded."
+                    return self.status
         post_game = False
         if self.gsi:
             with self.gsi.lock:

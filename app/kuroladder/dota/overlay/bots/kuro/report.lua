@@ -1,7 +1,7 @@
 -- KuroLadder report hook (test version 0.1). Prints status lines to the console only.
 -- Lines start with "[KUROLADDER]" so the app can find them in console.log.
 local R = {}
-local VERSION = "2.0"
+local VERSION = "2.1"
 local loaded = false
 local lastBeat = -1000
 local ended = false
@@ -45,10 +45,35 @@ local function playersLine()
 	return "[" .. table.concat(parts, ",") .. "]"
 end
 
+-- gg = ff (13 Dec 2026, Will): when the person playing types "gg" (or "ff") in chat, their team concedes. The app
+-- counts it as a loss the moment it reads this line, so they can leave straight away. Only a human can do it: bots
+-- never concede, and a bot typing gg (they do, after a game) means nothing here.
+local GG_WORDS = { ["gg"] = true, ["ff"] = true, ["gg wp"] = true, ["ggwp"] = true, ["gg go next"] = true, ["/ff"] = true }
+local conceded = false
+
+local function onChat(c)
+	if conceded or type(c) ~= "table" then return end
+	local pid, text = c.player_id, c.string
+	if pid == nil or type(text) ~= "string" then return end
+	if safe(IsPlayerBot, pid) ~= false then return end
+	local words = string.lower(text):gsub("^%s+", ""):gsub("%s+$", "")
+	if not GG_WORDS[words] then return end
+	conceded = true
+	local mine = safe(GetTeamForPlayer, pid) == GetTeam()
+	if mine then
+		print(string.format('[KUROLADDER] GG {"team":"%s","pid":%s,"time":%s}', teamName(GetTeam()), num(pid), num(safe(DotaTime))))
+	end
+	local unit = safe(GetTeamMember, 2) or safe(GetTeamMember, 1)
+	if unit ~= nil and safe(function() return unit:IsBot() end) then
+		safe(function() unit:ActionImmediate_Chat(mine and "gg" or "gg wp", true) end)
+	end
+end
+
 function R.Think()
 	local team = teamName(GetTeam())
 	if not loaded then
 		loaded = true
+		safe(InstallChatCallback, onChat)
 		local lineup, lineupId = "none", "none"
 		local ok, c = pcall(require, "game/Customize/general")
 		if ok and type(c) == "table" then

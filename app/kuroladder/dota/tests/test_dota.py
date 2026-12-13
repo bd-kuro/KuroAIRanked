@@ -252,3 +252,20 @@ def test_hard_reset_keeps_who_you_are(tmp_path, monkeypatch):
     p = b.player()
     assert p["name"] == "Kuro" and p["role"] == 1 and p["placements_left"] == L.PLACEMENTS and p["mmr"] == L.START["some"], p
     assert b.kv("gsi_token") == "tok123" and b.profile_view()["onboarded"]
+
+
+def test_gg_concedes_for_the_human_only(tmp_path):
+    from kuroladder.dota import watch
+    log = tmp_path / "console.log"
+    log.write_text("")
+    t = watch.LogTail(str(log))
+    m = watch.Match("KL-1", human_team="radiant", log=t)
+    with open(log, "a") as f:
+        f.write('[KUROLADDER] LOADED {"team":"radiant","lineup_id":"KL-1"}\n')
+        f.write('[KUROLADDER] GG {"team":"dire","pid":7}\n')        # not your team: nothing
+    assert m.step(now=100) == "waiting"
+    with open(log, "a") as f:
+        f.write('[KUROLADDER] GG {"team":"radiant","pid":0}\n')
+    assert m.step(now=101) == "done"
+    r = m.result()
+    assert r["won"] is False and r["winner"] == "dire" and "gg" in r["reason"]

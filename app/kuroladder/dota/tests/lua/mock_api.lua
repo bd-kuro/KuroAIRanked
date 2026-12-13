@@ -926,7 +926,7 @@ local GLOBAL_CONSTANTS = {
 	GetRoamDesire = 0, GetRoamTarget = "nil", GetRoshanDesire = 0, GetWorldBounds = "bounds", GetHeroPickState = 1,
 	GetCMPhaseTimeRemaining = 0, IsInCMBanPhase = false, IsInCMPickPhase = false, GetCMCaptain = -1, IsCMPickedHero = false,
 	IsCMBannedHero = false, SetCMCaptain = "nil", CMBanHero = "nil", CMPickHero = "nil",
-	InstallChatCallback = "nil", InstallDamageCallback = "nil",
+	InstallDamageCallback = "nil",
 	InstallCastCallback = "nil", InstallCourierDeathCallback = "nil", InstallRoshanDeathCallback = "nil",
 	InstallRuneSpawnCallback = "nil", InstallTowerDeathCallback = "nil", InstallBarracksDeathCallback = "nil",
 	InstallAncientDeathCallback = "nil", InstallHPChangeCallback = "nil", InstallOutpostCallback = "nil", InstallTeamPlayerCallback = "nil",
@@ -976,6 +976,8 @@ function Mock.newTeamEnv(W, team)
 	function G.GetTeamMember(i) return W.byPid[W.players[team][i] or -1] end
 	function G.GetTeamForPlayer(pid) if pid == nil or pid < 0 or pid > 9 then return K.TEAM_NONE end return pid < 5 and RAD or DIRE end
 	function G.IsPlayerBot(pid) return pid ~= nil and pid >= 0 and pid <= 9 and not W.human[pid] end
+	-- chat: the callback is kept so a test can type into chat (W.chat(pid, text))
+	function G.InstallChatCallback(f) W.chat_cbs = W.chat_cbs or {}; table.insert(W.chat_cbs, f) end
 	function G.IsHeroAlive(pid) local h = W.byPid[pid] return h ~= nil and h._alive end
 	function G.GetSelectedHeroName(pid) return W.selected[pid] or "" end
 	function G.SelectHero(pid, name)
