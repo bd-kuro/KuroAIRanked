@@ -982,6 +982,18 @@ def test_aegis_and_a_lead_group_the_team_and_entries_need_creeps(rt):
     quiet(g, 0)
     ok, why = S.MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
     assert ok and why == "aegis", why
+    # S6 (6200 on 2.7): a team up two heroes (the Aegis counting as one) does not wait for a wave the defenders keep
+    # clearing. Aegis and one of theirs dead, no creep at the T3: go. One dead without the Aegis: still a wave first.
+    g = game(30, aegis=True, front=0.85, knobs={"group": 0})
+    g.event("dead_for", pid=7, seconds=60)
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
+    assert ok and why == "aegis", why
+    g = game(30, aegis=True, front=0.85, knobs={"group": 0, "hg_creeps_skip_up": 3})
+    g.event("dead_for", pid=7, seconds=60)
+    quiet(g, 0)
+    ok, why = g.S(R).MayGoUp(g.with_bot(0), hz.LANE_TOP, 0.9)[:2]
+    assert not ok and why == "no creeps at it", why
     clean(rt, "aegis, lead, creeps")
 
 

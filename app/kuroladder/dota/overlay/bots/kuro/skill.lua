@@ -553,14 +553,20 @@ function M.MayGoUp(bot, lane, s)
 	end
 	-- no entry without our creeps at the building (not for one already up and finishing it)
 	-- (only to start an entry: one under way is ended by the 20-second rule, not by a wave that died)
-	if ok and not latched and why ~= "still up" and why ~= "finishing" and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
+	-- (not when two or more heroes up, the Aegis counting as one: a team that strong dives without a wave. S6, script
+	-- 2.7: Dire were up 2-5 heroes for long spells of 36-55 min, twice with the Aegis; every entry was refused "no
+	-- creeps at it" because the defenders cleared each wave before it reached the tower, and the game ran 59 minutes.
+	-- The Aegis alone with even numbers still waits for a wave: O1 on 1.7, such entries took nothing.)
+	local up = aliveCount(team) - aliveCount(GetOpposingTeam()) + (M.TeamHasAegis(bot) and 1 or 0)
+	local strong = up >= knob("hg_creeps_skip_up", 2)
+	if ok and not latched and why ~= "still up" and why ~= "finishing" and not strong and knob("hg_creeps", 1) == 1 and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7)
 	and not creepsAtTarget(team, lane) then ok, why = false, "no creeps at it" end
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
 	if ok and upLatch[team] == nil and GetLaneFrontAmount(team, lane, false) >= knob("hg_amount", 0.7) then
 		upLatch[team] = lane
 	elseif not ok and latched then upLatch[team], st.since = nil, nil end
 	-- the entry's clock starts when the first of the team is actually on their high ground
-	if upLatch[team] == lane and st.since == nil and (knob("hg_creeps", 1) ~= 1 or creepsAtTarget(team, lane)) then
+	if upLatch[team] == lane and st.since == nil and (knob("hg_creeps", 1) ~= 1 or strong or creepsAtTarget(team, lane)) then
 		for i = 1, 5 do
 			local m = GetTeamMember(i)
 			if m ~= nil and m:IsAlive() and M.OnTheirHighGround(m) then st.since, st.standing = t, standingNow break end
