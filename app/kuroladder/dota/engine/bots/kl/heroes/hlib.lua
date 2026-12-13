@@ -267,7 +267,8 @@ function L.Has(ctx, name)
 	return Cast.Handle(ctx, name) ~= nil
 end
 function L.Scepter(ctx)
-	local ok, v = pcall(ctx.bot.HasScepter, ctx.bot)
+	local bot = ctx.bot
+	local ok, v = pcall(function() return bot:HasScepter() end)
 	if ok and v then return true end
 	return L.Has(ctx, "item_ultimate_scepter") or L.Has(ctx, "item_ultimate_scepter_2")
 end

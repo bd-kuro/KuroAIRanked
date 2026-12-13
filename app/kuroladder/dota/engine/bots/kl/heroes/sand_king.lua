@@ -196,7 +196,10 @@ local function fight(ctx)
 	-- Burrowstrike: a line through two, or the stun on a free target
 	if Cast.Ready(ctx, BURROW) then
 		local to, n = H.BurrowLine(ctx, foes)
-		if to ~= nil and (n >= 2 or (not L.Disabled(v) and not L.Immune(v) and H.BurrowHits(ctx, to, { v }) == 1)) then
+		-- one hero: only to start a kill or a fight that is clearly on (not to answer a lane trade)
+		local single = not L.Disabled(v) and not L.Immune(v) and H.BurrowHits(ctx, to or v.loc, { v }) == 1
+			and (F.targetWhy == "kill" or (F.killChance or 0) >= 0.45 or F.odds >= 0.65 or L.Sloppy(ctx, "burrowone", 0.5, 8))
+		if to ~= nil and (n >= 2 or single) then
 			-- without a blink, Epicenter follows while they are stunned
 			if Cast.Ready(ctx, EPI) and n >= 2 and blink == nil and L.Knows(ctx, "burrowepi", 0.4) then startSeq(ctx, { EPI, STING }, 0.15, 3) end
 			return L.O(BURROW, "point", "burrow " .. n, 0.82, { loc = to, clamp = true })
@@ -248,7 +251,10 @@ local function lane(ctx)
 	if v ~= nil and Cast.Ready(ctx, BURROW) and not L.Disabled(v) and not L.Immune(v) and L.Dist(ctx, v) <= burrowRange(ctx) then
 		local under = tw ~= nil and U.valid(tw) and U.dist(tw:GetLocation(), v.loc) < 850
 		local kc = F.killChance or 0
-		if (kc >= U.knob("sk_lane_burrow_kc", 0.5) and not under) or (under and L.Sloppy(ctx, "burrowdive", 0.35, 8)) then
+		-- his own read of the kill: burrow + stinger + three hits (and a partner's help counted by the core's chance)
+		local dmg = Cast.Damage(ctx, BURROW, v) + (Cast.Ready(ctx, STING) and stingHit(ctx, v.unit) or 0) + 3 * L.HitDmg(ctx, v.unit)
+		local mine = L.Kills(ctx, "bk" .. v.pid, dmg, v, 2) or (kc >= 0.75 and #L.Allies(ctx, 900) > 0)
+		if (kc >= U.knob("sk_lane_burrow_kc", 0.5) and mine and not under) or (under and L.Sloppy(ctx, "burrowdive", 0.35, 8)) then
 			startSeq(ctx, { STING }, 0.1, 3)
 			return L.O(BURROW, "point", under and "burrow under their tower" or "burrow lane kill", 0.75, { loc = U.toward(me.loc, v.loc, L.Dist(ctx, v) + 100), clamp = true, walk = false })
 		end

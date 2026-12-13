@@ -142,7 +142,9 @@ local function fight(ctx)
 	local d = L.Dist(ctx, v)
 	local inForm = H.InForm(ctx)
 	-- the form before the fight (and before the Tail: +350 cast range)
-	if not inForm and Cast.Ready(ctx, FORM) and d < 1000 and L.Knows(ctx, "formfirst", 0.25) then
+	-- (a 100 s ultimate: for a real fight or a kill that is there, not for every lane scuffle)
+	local worth = F.them.n >= 2 or F.odds >= 0.6 or (F.killChance or 0) >= 0.6 or F.targetWhy == "kill"
+	if not inForm and Cast.Ready(ctx, FORM) and d < 1000 and worth and L.Knows(ctx, "formfirst", 0.25) then
 		return L.O(FORM, "self", "dragon form for the fight", 0.8)
 	end
 	-- blink -> Tail -> Breathe Fire
