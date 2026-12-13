@@ -273,15 +273,15 @@ function R.Propose(ctx, out)
 		if sp ~= nil then out[#out + 1] = sp end
 		local route = R.FarmRoute(ctx)
 		local step = route[1]
-		if step ~= nil then
-			out[#out + 1] = { kind = "farm", loc = step.loc, lane = step.lane, score = 0.48, src = "role", ttl = 2.5, data = { route = route, camp = step.camp },
+		if step ~= nil and CC.FoesNear(ctx, U.knob("rc_farm_foe", 1100)) == 0 then
+			out[#out + 1] = { kind = "farm", loc = step.loc, lane = step.lane, score = CC.FoesNear(ctx, 1500) > 0 and 0.38 or 0.48, src = "role", ttl = 2.5, data = { route = route, camp = step.camp },
 				why = string.format("pos3 farm %s %.0fg/s", step.kind, step.rate or 0) }
 		end
 	end
 end
 
 function R.Weights(ctx)
-	local w = { lane = 1, farm = 0.9, fight = 1.08, push = 1.05, defend = 1.05, rune = 0.6, gank = 0.9, roshan = 1 }
+	local w = { lane = 1, farm = 1, fight = 1.08, push = 1.05, defend = 1.05, rune = 0.6, gank = 0.9, roshan = 1, base = U.knob("rc_base_w3", 1) }
 	if R.InLane(ctx) and laneState(ctx) == "lose" then w.fight = 0.8 end
 	return w
 end
@@ -313,4 +313,4 @@ end
 
 function R.Buyback(ctx, respawnIn, cost) return CC.Buyback(ctx, respawnIn, cost) end
 
-return R
+return CC.Guard(R)

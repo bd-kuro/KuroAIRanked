@@ -2,7 +2,7 @@
 -- tests set by hand (clock, lane fronts, camps, runes, unit lists, outposts), fake units with the methods the role
 -- files and the core's helpers call, and a builder for the `ctx` a decision tick gets (INTERFACES.md section 2).
 -- Python (test_roles_core.py) sets package.path so that `bots/kl/x` resolves to engine/bots/kl/x.lua first, then the
--- overlay (bots/kuro/...), then tests/lua/kl_stubs (fallbacks for core files not yet on the branch).
+-- overlay (bots/kuro/...).
 local Env = {}
 
 -- ---------------------------------------------------------------------------------------------- vectors
@@ -132,6 +132,7 @@ function Env.reset(o)
 	o = o or {}
 	Env.T = { time = o.time or 600, team = o.team or 2, fronts = {}, camps = {}, runes = {}, runeStatus = {}, lists = {}, outposts = {}, cost = {} }
 	for k in pairs(Env.C.KuroKnobs) do Env.C.KuroKnobs[k] = nil end
+	Env.C.KuroKnobs.rc_strict = 1
 	for k, v in pairs(o.knobs or {}) do Env.C.KuroKnobs[k] = v end
 	Env.notes = {}
 	local CC = require("bots/kl/roles/cores")

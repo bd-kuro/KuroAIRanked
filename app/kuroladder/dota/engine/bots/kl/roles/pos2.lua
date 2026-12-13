@@ -51,19 +51,21 @@ end
 -- ------------------------------------------------------------------------------------------------ runes
 local function spots()
 	local out = {}
-	for _, id in ipairs({ RUNE_POWERUP_1, RUNE_POWERUP_2 }) do
-		if id ~= nil then
-			local ok, loc = pcall(GetRuneSpawnLocation, id)
-			if ok and loc ~= nil then out[#out + 1] = { id = id, loc = loc } end
-		end
+	local f = CC.api("GetRuneSpawnLocation")
+	if f == nil then return out end
+	for _, id in ipairs({ CC.api("RUNE_POWERUP_1") or 0, CC.api("RUNE_POWERUP_2") or 1 }) do
+		local ok, loc = pcall(f, id)
+		if ok and loc ~= nil then out[#out + 1] = { id = id, loc = loc } end
 	end
 	return out
 end
 R.Spots = spots
 
 local function runeStatus(id)
-	local ok, s = pcall(GetRuneStatus, id)
-	if ok then return s end
+	local f = CC.api("GetRuneStatus")
+	if f == nil then return nil end
+	local ok, st = pcall(f, id)
+	if ok then return st end
 	return nil
 end
 
@@ -87,7 +89,7 @@ function R.RuneIntent(ctx)
 	end
 	if best == nil then return nil end
 	-- seen empty after it should be there: switch (P2-RUNESWITCH)
-	if t > at + 1 and bd < 350 and runeStatus(best.id) == RUNE_STATUS_MISSING then
+	if t > at + 1 and bd < 350 and runeStatus(best.id) == (CC.api("RUNE_STATUS_MISSING") or 2) then
 		r.runeEmpty[best.id] = at
 		CC.note(ctx, "runeempty", "rune spot empty, checking the other", 4)
 		return R.RuneIntent(ctx)
@@ -116,6 +118,22 @@ function R.RuneIntent(ctx)
 end
 
 -- ------------------------------------------------------------------------------------------------ ganks
+-- where their towers stand (buildings are always on the map), refreshed every 5 s
+function R.EnemyTowers(ctx)
+	local r = CC.mem(ctx)
+	if r.towers ~= nil and U.every(ctx.mem, "rc_towers", 5) == false then return r.towers end
+	local out = {}
+	local fl, kind = CC.api("GetUnitList"), CC.api("UNIT_LIST_ENEMY_BUILDINGS")
+	local list = (fl ~= nil and kind ~= nil) and select(2, pcall(fl, kind)) or nil
+	if type(list) == "table" then
+		for _, b in ipairs(list) do
+			if U.valid(b) and CC.call(b, "IsTower") == true then out[#out + 1] = b:GetLocation() end
+		end
+	end
+	r.towers = out
+	return out
+end
+
 -- Chance to kill v where it stands with what reaches it: this bot's burst and hits plus allies near v, against its
 -- effective health; less with an escape item seen, less under its tower; the bot's read error on top.
 function R.GankChance(ctx, v)
@@ -144,11 +162,8 @@ function R.GankChance(ctx, v)
 	local c = U.sigmoid((dmg - ehp) / max(1, 0.3 * ehp) * 2)
 	if v.items and (v.items.item_blink or v.items.item_force_staff or v.items.item_black_king_bar or v.items.item_glimmer_cape) and lock < 1.5 then c = c * 0.7 end
 	-- their tower over the target
-	local okT, tw = pcall(GetUnitList, UNIT_LIST_ENEMY_BUILDINGS)
-	if okT and type(tw) == "table" then
-		for _, b in ipairs(tw) do
-			if U.valid(b) and b:IsTower() and U.dist(b:GetLocation(), v.loc) < 900 then c = c * 0.55 break end
-		end
+	for _, b in ipairs(R.EnemyTowers(ctx)) do
+		if U.dist(b, v.loc) < 900 then c = c * 0.55 break end
 	end
 	c = U.clamp(c + CC.err(ctx, "gank" .. (v.pid or 0), 0.15, 8), 0, 1)
 	return c, with
@@ -271,8 +286,8 @@ function R.Propose(ctx, out)
 		-- P2-FARM: mid wave and the camps near it between fights
 		local route = R.FarmRoute(ctx)
 		local step = route[1]
-		if step ~= nil then
-			out[#out + 1] = { kind = "farm", loc = step.loc, lane = step.lane, score = 0.5, src = "role", ttl = 2.5, data = { route = route, camp = step.camp },
+		if step ~= nil and CC.FoesNear(ctx, U.knob("rc_farm_foe", 1100)) == 0 then
+			out[#out + 1] = { kind = "farm", loc = step.loc, lane = step.lane, score = CC.FoesNear(ctx, 1500) > 0 and 0.4 or 0.5, src = "role", ttl = 2.5, data = { route = route, camp = step.camp },
 				why = string.format("pos2 farm %s %.0fg/s", step.kind, step.rate or 0) }
 		end
 	end
@@ -280,7 +295,7 @@ end
 
 function R.Weights(ctx)
 	local since = CC.Spike(ctx)
-	local w = { lane = 1, farm = 0.95, fight = 1.0, push = 1, defend = 1, rune = 1.1, gank = 1.1, roshan = 1 }
+	local w = { lane = 1, farm = 1, fight = 1.0, push = 1, defend = 1, rune = 1.1, gank = 1.1, roshan = 1, base = U.knob("rc_base_w2", 1) }
 	if since ~= nil and since < U.knob("rc_spike_window", 150) then w.fight, w.gank = 1.08, 1.15 end
 	return w
 end
@@ -291,4 +306,4 @@ end
 
 function R.Buyback(ctx, respawnIn, cost) return CC.Buyback(ctx, respawnIn, cost) end
 
-return R
+return CC.Guard(R)

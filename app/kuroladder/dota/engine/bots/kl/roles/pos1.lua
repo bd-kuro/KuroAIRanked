@@ -123,7 +123,10 @@ local function farmIntent(ctx, out, extra)
 	local step = route[1]
 	if step == nil then return end
 	local name, cost, missing = CC.NextItem(ctx)
-	local score = U.knob("rc_farm_score", 0.52) + (extra or 0)
+	local score = U.knob("rc_farm_score", 0.5) + (extra or 0)
+	-- an enemy hero close: the core's fight / retreat read decides, not the farm loop
+	if CC.FoesNear(ctx, U.knob("rc_farm_foe", 1100)) > 0 then return end
+	if CC.FoesNear(ctx, 1500) > 0 then score = score - 0.1 end
 	-- P1-ITEM: an item about to finish keeps the carry on the farm
 	if name ~= nil and missing > 0 and missing < U.knob("rc_item_close", 700) then score = score + 0.06 end
 	local why = string.format("pos1 farm %s%s %.0fg/s", step.kind, step.camp and (" " .. step.camp.tier .. ((step.stacks or 1) > 1 and (" x" .. step.stacks) or "")) or "", (step.rate or 0))
@@ -199,7 +202,7 @@ end
 function R.Weights(ctx)
 	local t = ctx.t or DotaTime()
 	local since = CC.Spike(ctx)
-	local w = { lane = 1, farm = 1.05, fight = 0.92, push = 1, defend = 1, rune = 0.5, gank = 0.6, roshan = 1 }
+	local w = { lane = 1, farm = 1, fight = 1, push = 1, defend = 1, rune = 0.5, gank = 0.6, roshan = 1, base = U.knob("rc_base_w1", 1) }
 	if R.InLane(ctx) then w.fight = 0.85 end
 	if since ~= nil and since < U.knob("rc_spike_window", 150) then w.fight, w.push = 1.05, 1.1 end
 	if t > 35 * 60 then w.farm, w.fight = 0.95, 1.05 end
@@ -215,4 +218,4 @@ end
 function R.Buyback(ctx, respawnIn, cost) return CC.Buyback(ctx, respawnIn, cost) end
 function R.BuybackReserve(ctx, cost) return CC.BuybackReserve(ctx, cost) end
 
-return R
+return CC.Guard(R)

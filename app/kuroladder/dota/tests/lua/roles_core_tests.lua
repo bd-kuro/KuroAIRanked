@@ -288,7 +288,11 @@ T["P1-GIVEUP a lost lane: the jungle (top rating notices, low often does not)"] 
 	local out = {}
 	P1.Propose(ctx, out)
 	check(CC.mem(ctx).leftLane ~= nil, "left the lane")
-	check(E.find(out, "farm") ~= nil, "farming instead")
+	check(E.find(out, "farm") == nil, "not farming with the enemy on it")
+	ctx.foes, ctx.view = {}, {}
+	out = {}
+	P1.Propose(ctx, out)
+	check(E.find(out, "farm") ~= nil and E.find(out, "farm").score > 0.5, "then farming instead of the lane")
 	check(E.noted("lane lost"), "traced why")
 	local low = 0
 	for i = 1, 30 do
@@ -403,12 +407,12 @@ T["P1-FIGHT joins a fight worth more than the farm; P1-ITEM close to an item onl
 		E.restore()
 		return E.find(o, "fight", "join"), E.find(o, "farm"), name
 	end
-	local j1 = fair(nil)
+	local j1, f1 = fair(nil)
 	local j2, f2, name = fair(300)
 	check(name ~= nil, "has a next item")
 	check(j1 ~= nil, "fair gain joined")
 	check(j2 == nil, "not 300 gold from the item")
-	check(f2 ~= nil and f2.score >= 0.57, "farm score up near the item")
+	check(f1 ~= nil and f2 ~= nil and f2.score > f1.score + 0.05, "farm score up near the item")
 end
 T["P1-LATE late the carry joins at a smaller gain"] = function()
 	local function at(t)

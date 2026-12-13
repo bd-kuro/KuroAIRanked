@@ -21,6 +21,27 @@ local Rating = require(GetScriptDirectory() .. "/kl/rating")
 local M = {}
 local max, min, floor, abs = math.max, math.min, math.floor, math.abs
 
+-- Optional API, looked up without tripping a strict global table (the engine's arena raises on names it does not
+-- model; the game has them all). api(name) -> the global or nil; call(u, method, ...) -> its results or nil.
+local function getg(name) return _G[name] end
+local found = {}
+function M.api(name)
+	local v = found[name]
+	if v ~= nil then return v end
+	local ok, g = pcall(getg, name)
+	if ok and g ~= nil then found[name] = g return g end
+	return nil
+end
+local unpack = rawget(_G, "unpack") or table.unpack
+local function callm(u, name, ...) return u[name](u, ...) end
+function M.call(u, name, ...)
+	if u == nil then return nil end
+	local r = { pcall(callm, u, name, ...) }
+	if r[1] then return unpack(r, 2) end
+	return nil
+end
+local api, call = M.api, M.call
+
 -- optional modules: loaded on first use so this file has no load-order ties to the core
 local mods = {}
 local function mod(path)
@@ -121,14 +142,22 @@ function M.SafeLane(team) return team == TEAM_RADIANT and LANE_BOT or LANE_TOP e
 function M.OffLane(team) return team == TEAM_RADIANT and LANE_TOP or LANE_BOT end
 
 function M.Front(ctx, lane)
-	local ok, loc = pcall(GetLaneFrontLocation, ctx.team, lane, 0)
+	local f = api("GetLaneFrontLocation")
+	if f == nil then return nil end
+	local ok, loc = pcall(f, ctx.team, lane, 0)
 	if ok and loc ~= nil then return loc end
 	return nil
 end
 -- 0 at our fountain .. 1 at theirs along that lane
 function M.FrontAmount(ctx, lane)
-	local ok, a = pcall(GetLaneFrontAmount, ctx.team, lane, true)
-	if ok and type(a) == "number" then return a end
+	local f = api("GetLaneFrontAmount")
+	if f ~= nil then
+		local ok, a = pcall(f, ctx.team, lane, true)
+		if ok and type(a) == "number" then return a end
+	end
+	-- without the API: how far along our base -> their base the front is
+	local loc = M.Front(ctx, lane)
+	if loc ~= nil then return M.Depth(ctx, loc) end
 	return 0.5
 end
 
@@ -162,6 +191,15 @@ function M.Missing(ctx)
 	local W = M.World()
 	if W and W.Missing and ctx.view then return W.Missing(ctx) end
 	return 0, {}
+end
+
+-- enemy heroes in sight within r of the bot
+function M.FoesNear(ctx, r)
+	local n = 0
+	for _, v in ipairs(ctx.foes or {}) do
+		if v.live and v.loc ~= nil and U.dist(v.loc, ctx.me.loc) <= r then n = n + 1 end
+	end
+	return n
 end
 
 -- Risk of standing at loc for a while, from what this bot knows: 0 calm .. 1+ deadly. Enemies in sight that reach
@@ -200,24 +238,19 @@ end
 
 -- ------------------------------------------------------------------------------------------------ the hero
 function M.HasItem(ctx, name)
-	local bot = ctx.bot
-	local ok, slot = pcall(bot.FindItemSlot, bot, name)
-	if not ok or type(slot) ~= "number" or slot < 0 then return false end
+	local slot = call(ctx.bot, "FindItemSlot", name)
+	if type(slot) ~= "number" or slot < 0 then return false end
 	return slot <= 8 or slot == 15 or slot == 16
 end
 function M.ItemReady(ctx, name)
-	local bot = ctx.bot
-	local ok, slot = pcall(bot.FindItemSlot, bot, name)
-	if not ok or type(slot) ~= "number" or slot < 0 or (slot > 5 and slot ~= 15 and slot ~= 16) then return false end
-	local it = bot:GetItemInSlot(slot)
-	if it == nil then return false end
-	local ok2, r = pcall(it.IsFullyCastable, it)
-	return ok2 and r == true
+	local slot = call(ctx.bot, "FindItemSlot", name)
+	if type(slot) ~= "number" or slot < 0 or (slot > 5 and slot ~= 15 and slot ~= 16) then return false end
+	local it = call(ctx.bot, "GetItemInSlot", slot)
+	return it ~= nil and call(it, "IsFullyCastable") == true
 end
 function M.TPReady(ctx) return M.ItemReady(ctx, "item_tpscroll") or M.ItemReady(ctx, "item_travel_boots") or M.ItemReady(ctx, "item_travel_boots_2") end
 function M.HasMod(ctx, name)
-	local ok, r = pcall(ctx.bot.HasModifier, ctx.bot, name)
-	return ok and r == true
+	return call(ctx.bot, "HasModifier", name) == true
 end
 -- a power rune buff that makes a gank: haste, invisibility, amplify damage, illusions (7.42 invis also disguises)
 M.GANK_RUNES = { modifier_rune_haste = 1.0, modifier_rune_invis = 1.0, modifier_rune_doubledamage = 0.7, modifier_rune_illusion = 0.4,
@@ -253,10 +286,11 @@ function M.FarmKit(ctx)
 					if tg == "farm" then farm = true elseif tg == "aoe" then aoe = true elseif tg == "nuke" or tg == "dot" then nuke = true end
 				end
 				if farm or (aoe and nuke) then
-					local okL, h = pcall(ctx.bot.GetAbilityByName, ctx.bot, ab)
-					if okL and h ~= nil and h:GetLevel() > 0 then
+					local h = call(ctx.bot, "GetAbilityByName", ab)
+					local lvl = h ~= nil and call(h, "GetLevel") or 0
+					if lvl > 0 then
 						kit.spells = kit.spells + 1
-						kit.aoe = kit.aoe + 0.25 + 0.08 * h:GetLevel()
+						kit.aoe = kit.aoe + 0.25 + 0.08 * lvl
 					end
 				end
 			end
@@ -312,7 +346,9 @@ local CampList = nil
 function M.Camps()
 	if CampList ~= nil then return CampList end
 	local list = {}
-	local ok, raw = pcall(GetNeutralSpawners)
+	local f = api("GetNeutralSpawners")
+	local ok, raw = false, nil
+	if f ~= nil then ok, raw = pcall(f) end
 	if ok and type(raw) == "table" then
 		for i, c in pairs(raw) do
 			if type(c) == "table" then
@@ -472,8 +508,9 @@ local function buildsData()
 	return Builds or nil
 end
 function M.Cost(name)
-	local ok, c = pcall(GetItemCost, name)
-	if ok and type(c) == "number" and c > 0 then return c end
+	local f = api("GetItemCost")
+	local c = f ~= nil and select(2, pcall(f, name)) or nil
+	if type(c) == "number" and c > 0 then return c end
 	local row = M.ItemData()[name]
 	if row and type(row.cost) == "number" then return row.cost end
 	return 0
@@ -619,14 +656,15 @@ function M.LaneRead(ctx)
 	local k = math.exp(-dt / 120)
 	r.pressure = (r.pressure or 0) * k + (bad and dt or 0)
 	r.good = (r.good or 0) * k + ((foes > 0 and F ~= nil and (F.odds or 0.5) > 0.6) and dt or 0)
-	local ok, deaths = pcall(ctx.bot.GetDeaths, ctx.bot)
-	if not ok or type(deaths) ~= "number" then
-		local ok2, d2 = pcall(GetHeroDeaths, ctx.pid)
-		deaths = (ok2 and type(d2) == "number") and d2 or 0
+	local deaths = call(ctx.bot, "GetDeaths")
+	if type(deaths) ~= "number" then
+		local f = api("GetHeroDeaths")
+		deaths = f ~= nil and select(2, pcall(f, ctx.pid)) or 0
+		if type(deaths) ~= "number" then deaths = 0 end
 	end
 	r.deaths = deaths
-	local okL, lh = pcall(ctx.bot.GetLastHits, ctx.bot)
-	r.lh = (okL and type(lh) == "number") and lh or 0
+	local lh = call(ctx.bot, "GetLastHits")
+	r.lh = type(lh) == "number" and lh or 0
 	return r
 end
 
@@ -730,19 +768,21 @@ function M.Objects()
 			if x ~= nil and y ~= nil then addObj(kind, Vector(x, y, 0), team) end
 		end
 	end
-	local okO, outs = pcall(GetOutposts)
-	if okO and type(outs) == "table" then
+	local fo = api("GetOutposts")
+	local outs = fo ~= nil and select(2, pcall(fo)) or nil
+	if type(outs) == "table" then
 		for _, u in pairs(outs) do
-			if u ~= nil and type(u) ~= "number" and not u:IsNull() then addObj("outpost", u:GetLocation(), u:GetTeam(), u) end
+			if type(u) == "table" and call(u, "IsNull") == false then addObj("outpost", call(u, "GetLocation"), call(u, "GetTeam"), u) end
 		end
 	end
-	local okU, all = pcall(GetUnitList, UNIT_LIST_ALL)
-	if okU and type(all) == "table" then
+	local fl, all = api("GetUnitList"), nil
+	if fl ~= nil and api("UNIT_LIST_ALL") ~= nil then all = select(2, pcall(fl, api("UNIT_LIST_ALL"))) end
+	if type(all) == "table" then
 		for _, u in pairs(all) do
-			if u ~= nil and not u:IsNull() then
-				local okN, name = pcall(u.GetUnitName, u)
-				local kind = okN and NAMES[name]
-				if kind then addObj(kind, u:GetLocation(), u:GetTeam(), u) end
+			if type(u) == "table" and call(u, "IsNull") == false then
+				local kind = NAMES[call(u, "GetUnitName") or ""]
+				local loc = kind and call(u, "GetLocation")
+				if loc ~= nil then addObj(kind, loc, call(u, "GetTeam"), u) end
 			end
 		end
 	end
@@ -789,6 +829,32 @@ function M.BuybackReserve(ctx, cost)
 	local t = ctx.t or DotaTime()
 	if t < U.knob("rc_bb_keep_from", 1800) then return 0 end
 	return M.notices(ctx, "bbkeep", 0.15, 0.9, 120) and (cost or 0) or 0
+end
+
+-- ------------------------------------------------------------------------------------------------ guard
+-- The core calls Lane / Weights / Stance / FarmRoute outside its own pcall. A role error there must not take the bot
+-- down: it is counted and traced, and a plain answer is used. Knob rc_strict = 1 (tests) lets the error through.
+local FALLBACK = {
+	Lane = function() return { posture = "farm", lastHit = 1, deny = 0.8, harass = 0.2, equilibrium = "hold", standOff = 0 } end,
+	Stance = function() return { line = "mid", first = "follow" } end,
+	Weights = function() return nil end, FarmRoute = function() return nil end, Buyback = function() return false end,
+}
+function M.Guard(R)
+	for name, fb in pairs(FALLBACK) do
+		local f = R[name]
+		if type(f) == "function" then
+			R[name] = function(ctx, ...)
+				local r = { pcall(f, ctx, ...) }
+				if r[1] then return unpack(r, 2) end
+				if U.knob("rc_strict", 0) == 1 then error(r[2], 0) end
+				if ctx.stats then ctx.stats.errors = (ctx.stats.errors or 0) + 1 end
+				ctx.mem.lastError = "role " .. name .. ": " .. tostring(r[2])
+				M.note(ctx, "err" .. name, "role error in " .. name .. ": " .. string.sub(tostring(r[2]), 1, 60), 10)
+				return fb(ctx, ...)
+			end
+		end
+	end
+	return R
 end
 
 return M

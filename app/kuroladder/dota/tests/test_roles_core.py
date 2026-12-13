@@ -2,7 +2,7 @@
 
 Every decision rule named in the role files' headers (P1-*, P2-*, P3-*) has a test in lua/roles_core_tests.lua; each
 Lua test runs here on LuaJIT 2.1 and Lua 5.1. Module lookup: `bots/kl/x` -> engine/bots/kl/x.lua, then the overlay
-(bots/kuro/...), then lua/kl_stubs (test fallbacks for core files not yet on the branch; the real ones win).
+(bots/kuro/...).
 
     python3 -m pytest -q app/kuroladder/dota/tests/test_roles_core.py
 """
@@ -37,7 +37,7 @@ def _lua(name):
     mod = dict(RUNTIMES)[name]
     rt = mod.LuaRuntime(unpack_returned_tuples=True)
     paths = [os.path.join(ENGINE, "?.lua"), os.path.join(DOTA, "overlay", "?.lua"),
-             os.path.join(HERE, "lua", "kl_stubs", "?.lua"), os.path.join(HERE, "lua", "?.lua")]
+             os.path.join(HERE, "lua", "?.lua")]
     rt.execute("package.path = %s" % _quote(";".join(paths)))
     tests = rt.execute("return require('roles_core_tests')")
     run = rt.eval("function(T, name) local ok, err = pcall(T[name]) "
