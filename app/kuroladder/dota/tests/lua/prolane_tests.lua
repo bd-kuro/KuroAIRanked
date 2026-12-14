@@ -494,6 +494,47 @@ T["PL-BLOCK in front of the lead creep toward our high ground; stops when theirs
 	knobOff("block")
 	check(PL.Block(c3) == nil, "knob off")
 end
+T["PL-BLOCK a light block: it ends once our wave lags enough to move the meeting 300 toward us"] = function()
+	local ctx = mid({ time = 2, loc = V(-3300, -3200, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-1500, -1500, 0), tower = true, team = 2 })
+	local it = PL.Block(ctx)
+	local c = E.creep(ctx, "ally", V(-3600, -3600, 0))
+	fakeAct(ctx)
+	check(PL.BlockLagCap(ctx, it.data) == 600, "a 300 shift: 600 of lag, got " .. PL.BlockLagCap(ctx, it.data))
+	-- the blocked creep walks 220/s instead of 325/s: about 105 of lag a second
+	local ended, at = false, nil
+	for i = 0, 100 do
+		local tt = 2 + i * 0.1
+		setTime(ctx, tt)
+		local step = 220 * 0.1 / math.sqrt(2)
+		c._loc = V(c._loc.x + (i > 0 and step or 0), c._loc.y + (i > 0 and step or 0), 0)
+		if it.act(ctx, it) == false then ended, at = true, tt break end
+	end
+	check(ended and at > 6.5 and at < 8.5, "ends after about 6 s of block: " .. tostring(at))
+	check(E.noted("block over: enough"), "noted")
+	-- unblocked creeps (full pace): no lag, the block goes on
+	local c2 = mid({ time = 2, loc = V(-3300, -3200, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-1500, -1500, 0), tower = true, team = 2 })
+	local i2 = PL.Block(c2)
+	local k = E.creep(c2, "ally", V(-3600, -3600, 0))
+	fakeAct(c2)
+	local going = true
+	for i = 0, 40 do
+		setTime(c2, 2 + i * 0.1)
+		local step = 325 * 0.1 / math.sqrt(2)
+		k._loc = V(k._loc.x + (i > 0 and step or 0), k._loc.y + (i > 0 and step or 0), 0)
+		if i2.act(c2, i2) == false then going = false break end
+	end
+	check(going, "no lag: still blocking")
+end
+T["PL-BLOCK no block at all when the middle is within 1200 of our tier 1 (never under our tower)"] = function()
+	local ctx = mid({ time = 2, loc = V(-1500, -1400, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-900, -800, 0), tower = true, team = 2 })
+	local it = PL.Block(ctx)
+	E.creep(ctx, "ally", V(-1800, -1800, 0))
+	fakeAct(ctx)
+	check(PL.BlockLagCap(ctx, it.data) == 0 and it.act(ctx, it) == false, "no lag allowed: no block")
+end
 T["PL-AFTER the wave pushed: pressure with a level edge, else the two camps"] = function()
 	local ctx = mid({ level = 7 })
 	local v = E.enemy(ctx, { loc = V(1200, 1300, 0), level = 6 })
