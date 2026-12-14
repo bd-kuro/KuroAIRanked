@@ -69,10 +69,19 @@ else {
     }
 }
 if ($PyCmd.Count -eq 0) { Fail "No Python with pip found (winget install Python.Python.3.12, or pass -Python)." }
+# a native program writing to stderr (pip notices, Python tracebacks) must not stop the script: exit codes decide
+function Invoke-Native {
+    param([string]$Exe, [string[]]$ArgList, [switch]$Quiet)
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        if ($Quiet) { & $Exe @ArgList *> $null } else { & $Exe @ArgList 2>&1 | ForEach-Object { "$_" } | Write-Host }
+        return $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev }
+}
 function Invoke-Py {
     $rest = @(); if ($PyCmd.Count -gt 1) { $rest = $PyCmd[1..($PyCmd.Count - 1)] }
-    & $PyCmd[0] @rest @args
-    if ($LASTEXITCODE -ne 0) { Fail "python $($args -join ' ') exited with $LASTEXITCODE" }
+    $code = Invoke-Native -Exe $PyCmd[0] -ArgList (@($rest) + @($args))
+    if ($code -ne 0) { Fail "python $($args -join ' ') exited with $code" }
 }
 Write-Host "Python for pip: $($PyCmd -join ' ')"
 
@@ -110,7 +119,7 @@ $Runtime = Join-Path $Stage "runtime"
 $PyRt = Join-Path $Runtime "python.exe"
 $SitePkgs = Join-Path $Runtime "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $SitePkgs | Out-Null
-$RtVer = (& $PyRt -B -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()
+$RtVer = "$(& $PyRt -B -c "import sys; print('%d.%d' % sys.version_info[:2])")".Trim()
 if ($LASTEXITCODE -ne 0 -or -not $RtVer) { Fail "the bundled runtime\python.exe did not run" }
 Write-Host "Bundled runtime: Python $RtVer"
 
@@ -123,8 +132,8 @@ foreach ($old in @("webview", "pywebview*", "pythonnet*", "clr_loader*", "proxy_
 }
 
 Step "Dota replay reader"
-& $PyRt -B -c "import gem" 2>$null
-if ($LASTEXITCODE -eq 0) { Write-Host "already in the runtime" }
+$gemCode = Invoke-Native -Exe $PyRt -ArgList @("-B", "-c", "import gem") -Quiet
+if ($gemCode -eq 0) { Write-Host "already in the runtime" }
 else {
     # installed with its dependencies into a separate folder; only packages the runtime does not already have are
     # copied in, so nothing the StarCraft II bot relies on (numpy, scipy...) changes version
@@ -159,8 +168,10 @@ from kuroladder.qt import theme
 theme.load_fonts()
 print('ok: Qt', PySide6.__version__, 'pages', len(pages.ROUTES), 'fonts', theme.DISPLAY, '/', theme.BODY)
 "@
-& $PyRt -B -c $check
-if ($LASTEXITCODE -ne 0) { Fail "the bundled runtime cannot run the app (see the error above)" }
+$checkFile = Join-Path $Build "check_runtime.py"
+Set-Content -Path $checkFile -Value $check -Encoding UTF8
+$code = Invoke-Native -Exe $PyRt -ArgList @("-B", $checkFile)
+if ($code -ne 0) { Fail "the bundled runtime cannot run the app (see the error above)" }
 Remove-Item Env:\QT_QPA_PLATFORM, Env:\KL_DATA
 
 # ---------------------------------------------------------------- tidy and guard
