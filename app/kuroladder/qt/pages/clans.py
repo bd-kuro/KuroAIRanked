@@ -215,7 +215,7 @@ class ClanPage(ClanBase):
         refused = next((i for i in m.get("refused") or [] if i.get("clan") == cid), None)
 
         self.add(rich(a("Clans", "clans", color="violet2"), self, small=True))
-        title = rich(f'<span style="font-family:\'{W.theme.DISPLAY}\'; font-size:34px;">{tag_html(c.get("tag"))}{esc(c.get("name"))}</span>', wrap=False)
+        title = rich(f'<span style="font-family:\'{W.theme.DISPLAY}\'; font-size:34px;">{tag_html(c.get("tag"))}{esc(c.get("name"))}</span>', wrap=True)
         self.add(W.hbox(title, W.badge("yours", "red") if c.get("mine") else None, None, spacing=10))
         self.add(W.sub(c.get("about") or "No description."))
         created = W.strftime(c["created"], "%b %-d, %Y") if c.get("created") else "–"

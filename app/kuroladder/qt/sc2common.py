@@ -127,7 +127,8 @@ class GridTable(QWidget):
             self.g.setColumnStretch(stretch, 1)
         if header and self.cols and any(c[0] for c in self.cols):
             for i, (t, al) in enumerate(self.cols):
-                l = W.label(t, muted=True, wrap=False, align=self._al(al))
+                l = W.label(t, muted=True, wrap=True, align=self._al(al))      # "Army value" may break in a narrow window
+                l.setMinimumWidth(min(56, l.fontMetrics().horizontalAdvance(t) + 2 * pad[0]))
                 l.setStyleSheet(f"font-size:12px; font-weight:700; color:{C['mute']};")
                 l.setContentsMargins(pad[0], 7, pad[0], 7)
                 self.g.addWidget(l, self.r, i)

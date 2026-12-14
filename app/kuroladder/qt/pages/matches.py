@@ -108,7 +108,7 @@ def score_table(s):
     g.setColumnStretch(1, 1)
     heads = ["Time", "", "Supply", "Workers", "Income", "Unspent", "Army value", "Army lost"]
     for i, h in enumerate(heads):
-        l = W.label(h, wrap=False, align=(Qt.AlignLeft if i < 2 else Qt.AlignRight) | Qt.AlignVCenter)
+        l = W.label(h, wrap=True, align=(Qt.AlignLeft if i < 2 else Qt.AlignRight) | Qt.AlignVCenter)   # may break in a narrow window
         l.setStyleSheet(f"font-size:12px; font-weight:700; color:{C['mute']};")
         l.setContentsMargins(10, 7, 10, 7)
         g.addWidget(l, 0, i)
@@ -152,7 +152,7 @@ def score_table(s):
         g.addWidget(S.Line(), r, 1, 1, 7)
         r += 1
         if ref:
-            rl = W.label(s["ref"].get("label", ""), dim=True, wrap=False)
+            rl = W.label(s["ref"].get("label", ""), dim=True, wrap=True)
             rl.setStyleSheet(f"color:{C['dim']}; font-size:13px;")
             rl.setContentsMargins(10, 7, 10, 7)
             g.addWidget(rl, r, 1)

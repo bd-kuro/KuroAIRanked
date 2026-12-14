@@ -114,23 +114,11 @@ class Table(W.Table):
         self._fit()
 
     def _stretch_or_scroll(self):
-        need = getattr(self, "_need", None)
-        if not need:
-            return
-        hh = self.horizontalHeader()
-        others = sum(self.columnWidth(i) for i in range(self.columnCount()) if i not in need)
-        room = self.viewport().width() - others
-        tight = room < sum(need.values())
-        for i, w in need.items():
-            if tight:
-                hh.setSectionResizeMode(i, QHeaderView.Fixed)
-                self.setColumnWidth(i, w)
-            else:
-                hh.setSectionResizeMode(i, QHeaderView.Stretch)
+        self._fixed_cols = True
+        self._squeeze()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._stretch_or_scroll()
 
 
 class BareTable(Table):

@@ -154,19 +154,19 @@ class MissingPage(Page):
 class Logo(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(118)
+        self.setFixedHeight(100)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(QRectF(0, 20, 6, 82), QColor(C["red"]))
-        f = font(25, display=True)
+        p.fillRect(QRectF(0, 16, 6, 70), QColor(C["red"]))
+        f = font(22, display=True)
         p.setFont(f)
-        y = 44
+        y = 38
         for i, line in enumerate(brand.LOGO):
             p.setPen(QColor(C["red2"] if i == 1 else C["text"]))
             p.drawText(QPointF(22, y), line)
-            y += 26
+            y += 23
 
 
 class Rail(QFrame):
@@ -516,7 +516,13 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         if cls is None:
-            cls, arg = MissingPage, route
+            # like the old app: a route nobody knows opens Play (a page module that failed to load says so instead)
+            from .pages import BROKEN, ROUTES
+            if ROUTES.get("play") is not None and not BROKEN:
+                self.route, name, arg = "play", "play", ""
+                cls = ROUTES["play"]
+            else:
+                cls, arg = MissingPage, route
         self.page = cls(self, arg)
         self.area.show_page(self.page)
         self.rail.draw()

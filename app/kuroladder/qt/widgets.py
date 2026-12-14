@@ -532,6 +532,7 @@ class Columns(QWidget):
         super().__init__()
         self.ratios, self.breakpoint = ratios, breakpoint
         self.grid = QGridLayout(self)
+        self.grid.setSizeConstraint(QLayout.SetNoConstraint)      # minimumSizeHint below decides, not the wide layout
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setHorizontalSpacing(spacing)
         self.grid.setVerticalSpacing(spacing)
@@ -570,8 +571,18 @@ class Columns(QWidget):
         if not wide:
             self.grid.setColumnStretch(0, 1)
 
+    def _col_min(self):
+        return [h.minimumSizeHint().width() if h.layout() is None else h.layout().minimumSize().width() for h in self._holders]
+
+    def minimumSizeHint(self):
+        # stacked, the columns only need the widest one: so the page can always get narrow enough to stack them
+        mins = self._col_min()
+        return QSize(max(mins) if mins else 0, super().minimumSizeHint().height())
+
     def resizeEvent(self, e):
-        self._place(e.size().width() >= self.breakpoint)
+        mins = self._col_min()
+        wide_min = sum(mins) + self.grid.horizontalSpacing() * max(0, len(mins) - 1)
+        self._place(e.size().width() >= max(self.breakpoint, wide_min))
         super().resizeEvent(e)
 
 
@@ -997,7 +1008,7 @@ class Table(QTableWidget):
         self.setSelectionMode(QAbstractItemView.NoSelection)
         self.setFocusPolicy(Qt.NoFocus)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)       # columns squeeze to fit instead (_squeeze)
         self.setMouseTracking(True)
         self.setWordWrap(False)
         hh = self.horizontalHeader()
@@ -1061,7 +1072,18 @@ class Table(QTableWidget):
         if me:
             self._me.add(r)         # painted by _MeRowDelegate (the style sheet's ::item rule hides item backgrounds)
         self._fit()
+        if not getattr(self, "_squeeze_due", False):
+            self._squeeze_due = True
+            QTimer.singleShot(0, self._squeeze_later)
         return r
+
+    def _squeeze_later(self):
+        try:
+            self._squeeze_due = False
+            self._squeeze()
+            self._fit()
+        except RuntimeError:        # the page was closed before the timer fired
+            pass
 
     def _fit(self):
         h = self.horizontalHeader().height() + sum(self.rowHeight(i) for i in range(self.rowCount())) + 4
@@ -1071,7 +1093,53 @@ class Table(QTableWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self._squeeze()
         self._fit()
+
+    # -------------------------------------------------- fitting the width
+    def _natural(self, i):
+        """How wide column i wants to be: its header, its text cells and its widget cells."""
+        hh = self.horizontalHeader()
+        w = 0 if hh.isHidden() else hh.sectionSizeHint(i)
+        w = max(w, self.sizeHintForColumn(i))
+        for r in range(self.rowCount()):
+            cw = self.cellWidget(r, i)
+            if cw is not None:
+                w = max(w, cw.sizeHint().width() + 24)
+        return w
+
+    def _squeeze(self):
+        """Like the old HTML tables: when the columns do not fit, every column gives up width in proportion (text is
+        cut with ...) instead of the table scrolling sideways. When they fit again the columns go back to normal."""
+        if getattr(self, "_squeezing", False) or self.columnCount() == 0:
+            return
+        avail = self.viewport().width()
+        if avail < 80:
+            return
+        self._squeezing = True
+        try:
+            hh = self.horizontalHeader()
+            nat = [self._natural(i) for i in range(self.columnCount())]
+            total = sum(nat)
+            stretch = [len(c) > 2 and c[2] for c in self.cols]
+            if total <= avail:
+                if getattr(self, "_squeezed", False) or getattr(self, "_fixed_cols", False):
+                    for i, w in enumerate(nat):
+                        if stretch[i]:
+                            hh.setSectionResizeMode(i, QHeaderView.Stretch)
+                        else:
+                            hh.setSectionResizeMode(i, QHeaderView.Fixed)
+                            self.setColumnWidth(i, w)
+                self._squeezed = False
+                return
+            self._squeezed = True
+            self.setTextElideMode(Qt.ElideRight)
+            k = avail / total
+            for i, w in enumerate(nat):
+                hh.setSectionResizeMode(i, QHeaderView.Fixed)
+                self.setColumnWidth(i, max(min(w, 44), int(w * k)))
+        finally:
+            self._squeezing = False
 
     def _on_click(self, r, c):
         fn = self._click.get(r)
