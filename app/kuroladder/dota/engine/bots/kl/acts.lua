@@ -481,6 +481,9 @@ end
 function M.heal(ctx, intent)
 	if M.Spells(ctx) then return true end
 	local f = ctx.fountain
+	-- at the fountain by the game's own measure: there
+	local okD, df = pcall(ctx.bot.DistanceFromFountain, ctx.bot)
+	if okD and type(df) == "number" and df < 350 then return false end
 	if f ~= nil and U.dist(ctx.me.loc, f) > 300 then return Move.Retreat(ctx, f) end
 	return false
 end

@@ -94,6 +94,12 @@ function M.Context(bot)
 		if a ~= nil and b ~= nil then
 			ctx.base, ctx.enemyBase = a:GetLocation(), b:GetLocation()
 			ctx.fountain = U.toward(ctx.base, ctx.enemyBase, -1100)
+			-- (L11c/d: heal walks fired the watchdog 31 and 41 times a game. The point above is a guess behind
+			-- the Ancient; the home shop is where the fountain is.)
+			if SHOP_HOME ~= nil and GetShopLocation ~= nil then
+				local okS, sl = pcall(GetShopLocation, ctx.team, SHOP_HOME)
+				if okS and sl ~= nil and type(sl.x) == "number" and (sl.x ~= 0 or sl.y ~= 0) then ctx.fountain = sl end
+			end
 		end
 	end
 	rawset(ctx, "fight", nil) rawset(ctx, "danger", nil) rawset(ctx, "safe", nil) rawset(ctx, "avoidTower", nil)

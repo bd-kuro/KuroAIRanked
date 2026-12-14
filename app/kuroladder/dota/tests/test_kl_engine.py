@@ -956,6 +956,10 @@ function lane2(o)
 	S.W.respawn = 15
 	S.W.front[LANE_BOT] = Vector(0, 0, 0)
 	lane_towers()
+	-- (This arena has one tower a side and nothing behind it. Once it falls, the wave camps the base and the
+	-- fountain and every number after that is the arena's, not the lane's. A real tier-1 rarely falls in a 2v2
+	-- lane before 10:00: the towers here do not.)
+	for _, tw in ipairs({ towerR, towerD }) do tw._hp, tw._maxHp = 9000, 9000 end
 	local kit = {
 		sven = { { name = "sven_storm_bolt", behavior = "target", range = 600, castPoint = 0.3, mana = 110, cd = 18, damage = 80, stun = 1.4, level = o.bolt or 1 },
 			{ name = "sven_great_cleave", behavior = "passive", level = 0 }, { name = "sven_warcry", behavior = "none", castPoint = 0.2, mana = 60, cd = 30, level = 0 } },
