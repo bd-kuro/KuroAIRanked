@@ -239,6 +239,32 @@ function M.LaneSpot(ctx, plan, focus)
 		-- a little to the side so the wave does not body-block (stable per bot)
 		local dx, dy = U.dir(ec, from)
 		local side = ((ctx.pid % 2) * 2 - 1) * (me.melee and 90 or 140)
+		-- Cover (PM, L18: a top carry answers harass by where it stands). With a ranged enemy hero about, the side
+		-- is the one away from him, and the spot is pulled behind our own creeps as he sees them, so that to reach
+		-- the bot he has to step into our creeps' range. Never further from their creeps than the bot can still
+		-- last-hit from. Sideways too when the safety budget is spent (brain: mem.sideways).
+		local har, hd
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc and (not v.melee or (ctx.mem.sideways ~= nil and GameTime() < ctx.mem.sideways)) then
+				local d = U.dist(v.loc, ec)
+				if d < 1300 and (hd == nil or d < hd) then har, hd = v, d end
+			end
+		end
+		if har ~= nil and U.knob("kl_cover", 1) == 1 and not (plan and plan.posture == "zone") then
+			local hx, hy = har.loc.x - ec.x, har.loc.y - ec.y
+			local lat = hx * -dy + hy * dx                -- which side of the lane axis he is on
+			local mag = (me.melee and 90 or 140) + ((ctx.mem.sideways ~= nil and GameTime() < ctx.mem.sideways) and U.knob("kl_side_shift", 160) or 0)
+			side = (lat > 0 and -1 or 1) * mag
+			if ac ~= nil and an >= 2 then
+				local cover = U.away(ac, har.loc, U.knob("kl_cover_behind", 170))
+				local lim = me.melee and U.knob("kl_cover_max_melee", 330) or (me.range + 60)
+				if U.dist(cover, ec) > lim then cover = U.toward(ec, cover, lim) end
+				-- between the plain spot and full cover by nerve: the better the player, the more exactly
+				local k = Rating.ByNerve(bot, 0.3, 1.0)
+				spot = Vector(spot.x + (cover.x - spot.x) * k, spot.y + (cover.y - spot.y) * k, 0)
+				side = side * 0.4
+			end
+		end
 		spot = Vector(spot.x - dy * side, spot.y + dx * side, 0)
 	else
 		-- no enemy creep within 1200. (Review 3: Sniper stood at his own tower with their wave 1270 to 1500 in

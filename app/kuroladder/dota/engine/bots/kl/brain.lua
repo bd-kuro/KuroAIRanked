@@ -255,7 +255,9 @@ local function coreIntents(ctx, out)
 			-- (L11, six games: cores careful 30% of the lane or more averaged 0.47 of their band's last hits,
 			-- those under 20% averaged 0.63.) Careful only on real harm: hit by a hero and under 45%. Not on a
 			-- low read alone. Three seconds at a time.
-			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) * Rating.ByNerve(bot, 1.2, 0.8) and not M.AwayOver(ctx) then
+			local wantCareful = onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) * Rating.ByNerve(bot, 1.2, 0.8)
+			if wantCareful and M.AwayOver(ctx) then m.sideways = GameTime() + 3 end
+			if wantCareful and not M.AwayOver(ctx) then
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
@@ -325,7 +327,12 @@ local function coreIntents(ctx, out)
 			end
 			m.killable = m.exposedOn and B.n > 0 and me.hp < B.burst
 			-- over the budget: exposed only while they can take all that is left
-			if m.exposedOn and not m.killable and M.AwayOver(ctx) then m.exposedOn = false m.guard = nil m.budget = nil end
+			-- (PM, step 4: once spent, the rules shift the bot sideways along the wave instead of switching off:
+			-- Move.LaneSpot reads mem.sideways and stands on the side away from them, behind its creeps)
+			if m.exposedOn and not m.killable and M.AwayOver(ctx) then
+				m.exposedOn = false m.guard = nil m.budget = nil
+				m.sideways = GameTime() + 1.0
+			end
 			if m.exposedOn then
 				m.exposed = GameTime() + 0.5
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 1)

@@ -27,7 +27,7 @@ function M.Line(ctx, minute)
 	local function pct(k) return math.floor(100 * n("t_" .. k) / tot + 0.5) end
 	local err = n("tryErrN") > 0 and math.floor(1000 * n("tryErrSum") / n("tryErrN") + 0.5) or 0
 	return string.format("KLS %d pos=%d lh=%d dn=%d seen=%d tried=%d miss=%d den=%d/%d hit=%d casts=%d fights=%d left=%d sw=%d tp=%d near=%d"
-		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d stuck=%d aw=%d/%d/%d/%d pr=%d/%d/%d un=%d/%d",
+		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d stuck=%d aw=%d/%d/%d/%d/%d pr=%d/%d/%d un=%d/%d",
 		minute, ctx.pos or 0, bot:GetLastHits(), bot:GetDenies(), s.lhSeen, s.lhTried, s.lhMiss, s.denySeen, s.denyTried, s.harass, s.casts,
 		s.fightsJoined, s.left, n("switches"), s.tps, n("creepsNear"),
 		n("lh_got"), n("lh_early"), n("lh_late"), n("lh_lost"), n("lh_dropped"),
@@ -49,8 +49,8 @@ function M.Line(ctx, minute)
 		n("drop_intent"), n("drop_replan"), n("drop_swap"), n("drop_reach"), n("drop_slow"), n("drop_time"), n("drop_other") + n("drop_dead"),
 		-- (L9: Jugg had 22 "other".) ... a spell or item cast replaced the order / a move did / stunned, disarmed or hexed
 		n("drop_cast"), n("drop_move"), n("drop_stun"), n("drop_disarm"), n("drop_hex"), n("stuck"),
-		-- aw = seconds off the wave for safety, by rule: exposed / careful / retreat / walked out of the creeps
-		n("away_exposed"), n("away_careful"), n("away_retreat"), n("away_drag"),
+		-- aw = seconds off the wave for safety, by rule: exposed / careful / retreat / walked out of the creeps / the role's stand-back
+		n("away_exposed"), n("away_careful"), n("away_retreat"), n("away_drag"), n("away_role"),
 		-- pr = priming hits issued / then got / then lost; un = enemy creeps that died within 700 of the living bot /
 		-- of those not taken by it (the number to drive to zero; why: ns= and try=)
 		n("prime"), n("prime_got"), n("prime_lost"), n("died700"), math.max(0, n("died700") - bot:GetLastHits()))
