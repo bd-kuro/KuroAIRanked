@@ -721,6 +721,8 @@ function GetLaneFrontLocation(team, lane, delta)
 	end
 	return Vector(0, 0, 0)
 end
+SHOP_HOME, SHOP_SIDE, SHOP_SECRET = 0, 1, 2
+function GetShopLocation(team, shop) if shop == SHOP_HOME then return W.fountain[team] end return nil end
 function GetTreeLocation(id) return W.treeLoc and W.treeLoc[id] or nil end
 function GetUnitList(kind)
 	local team = W.current._team

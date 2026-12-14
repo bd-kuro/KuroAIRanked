@@ -984,11 +984,6 @@ function lane2(o)
 	local desires = { laning = 0.4, attack = 0.2, retreat = 0.1, farm = 0.9, roam = 0.9, push_bot = 0.9, team_roam = 0.9, roshan = 0.9, rune = 0.9, ward = 0.3 }
 	local calls, modes, thinks = {}, {}, {}
 	local function think(bot)
-		-- the fountain heals (5% of max health a second), as the game's does
-		local f = S.W.fountain[bot._team]
-		if bot._alive and f ~= nil and math.sqrt((bot._loc.x - f.x) ^ 2 + (bot._loc.y - f.y) ^ 2) < 600 then
-			bot._hp = math.min(bot._maxHp, bot._hp + bot._maxHp * 0.05 / 30)
-		end
 		E.Active(bot)
 		local best, bestD
 		for kind, d in pairs(desires) do
@@ -1002,6 +997,13 @@ function lane2(o)
 	local minutes = o.minutes or 5
 	local nextWave, nextLevel = 0, 60
 	while S.W.time < minutes * 60 do
+		-- the fountain heals (5% of max health a second), as the game's does
+		for _, h in ipairs(heroes) do
+			local f = S.W.fountain[h._team]
+			if h._alive and f ~= nil and math.sqrt((h._loc.x - f.x) ^ 2 + (h._loc.y - f.y) ^ 2) < 600 then
+				h._hp = math.min(h._maxHp, h._hp + h._maxHp * 0.05 / 30)
+			end
+		end
 		if S.W.time >= nextWave then spawn_wave() nextWave = nextWave + 30 end
 		if S.W.time >= nextLevel then
 			nextLevel = nextLevel + 60
