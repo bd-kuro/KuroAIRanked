@@ -1,0 +1,2990 @@
+{
+"dota_idle": {
+"social": {
+"unread": 25,
+"party": 2,
+"max_party": 4,
+"party_names": [
+"CrowMain",
+"Koshodax"
+]
+},
+"profile": {
+"onboarded": true,
+"rank": 3020,
+"ranked_players": 5001,
+"name": "Kuro",
+"ranked": true,
+"mmr": 2047,
+"medal": "crusader",
+"medal_name": "Crusader 4",
+"stars": 4,
+"placements_left": 0,
+"placements_total": 5,
+"wins": 5,
+"losses": 2,
+"streak": 1,
+"peak": 2052,
+"role": 2,
+"role_name": "Mid"
+},
+"dota": {
+"found": true,
+"path": "/tmp/klqa_owner_2abzmesw/dota 2 beta",
+"script": "4.0",
+"script_wanted": "4.0",
+"reader": "ok",
+"replays": true
+},
+"current": null,
+"recent": [
+{
+"id": 8,
+"ts": 1797274055.0483725,
+"status": "done",
+"outcome": "loss",
+"delta": 0.0,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 1,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 7,
+"ts": 1797274054.8461607,
+"status": "done",
+"outcome": "win",
+"delta": 25.8,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 6,
+"ts": 1797274054.7761533,
+"status": "done",
+"outcome": "loss",
+"delta": -30.6,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2021.6,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 5,
+"ts": 1797274054.7090962,
+"status": "done",
+"outcome": "win",
+"delta": 89.2,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2052.2,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 4,
+"ts": 1797274054.6343586,
+"status": "done",
+"outcome": "win",
+"delta": 81.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1963.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 3,
+"ts": 1797274054.5630705,
+"status": "done",
+"outcome": "loss",
+"delta": -89.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.3,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 2,
+"ts": 1797274054.4849393,
+"status": "done",
+"outcome": "win",
+"delta": 89.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1971.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 1,
+"ts": 1797274054.4095874,
+"status": "done",
+"outcome": "win",
+"delta": 81.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.5,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+}
+],
+"roles": {
+"1": "Carry",
+"2": "Mid",
+"3": "Offlane",
+"4": "Soft support",
+"5": "Hard support"
+},
+"start_options": [
+[
+"new",
+"Brand new to Dota"
+],
+[
+"some",
+"Played a little"
+],
+[
+"experienced",
+"Played a lot"
+]
+]
+},
+"dota_found": {
+"social": {
+"unread": 25,
+"party": 2,
+"max_party": 4,
+"party_names": [
+"CrowMain",
+"Koshodax"
+]
+},
+"profile": {
+"onboarded": true,
+"rank": 3020,
+"ranked_players": 5001,
+"name": "Kuro",
+"ranked": true,
+"mmr": 2047,
+"medal": "crusader",
+"medal_name": "Crusader 4",
+"stars": 4,
+"placements_left": 0,
+"placements_total": 5,
+"wins": 5,
+"losses": 2,
+"streak": 1,
+"peak": 2052,
+"role": 2,
+"role_name": "Mid"
+},
+"dota": {
+"found": true,
+"path": "/tmp/klqa_owner_2abzmesw/dota 2 beta",
+"script": "4.0",
+"script_wanted": "4.0",
+"reader": "ok",
+"replays": true
+},
+"current": {
+"phase": "found",
+"lineup_id": "KL-1be68671",
+"team": [
+{
+"id": 2230,
+"name": "Koshodax",
+"medal": "Archon 3",
+"medal_key": "archon",
+"role": 1,
+"role_name": "Carry",
+"hero": "npc_dota_hero_crystal_maiden",
+"hero_name": "Crystal Maiden",
+"habit": "pings everything",
+"party": true
+},
+{
+"id": 763,
+"name": "moodytoast",
+"medal": "Legend 1",
+"medal_key": "legend",
+"role": 3,
+"role_name": "Offlane",
+"hero": "npc_dota_hero_magnataur",
+"hero_name": "Magnus",
+"habit": "farms the jungle all game",
+"party": false
+},
+{
+"id": 2494,
+"name": "LostFox",
+"medal": "Archon 5",
+"medal_key": "archon",
+"role": 4,
+"role_name": "Soft support",
+"hero": "npc_dota_hero_shadow_shaman",
+"hero_name": "Shadow Shaman",
+"habit": "never buys a TP scroll",
+"party": false
+},
+{
+"id": 80,
+"name": "CrowMain",
+"medal": "Ancient 4",
+"medal_key": "ancient",
+"role": 5,
+"role_name": "Hard support",
+"hero": "npc_dota_hero_treant",
+"hero_name": "Treant Protector",
+"habit": "goes Roshan at the worst time",
+"party": true
+}
+],
+"enemy": [
+{
+"id": 2376,
+"name": "Kidor",
+"medal": "Legend 1",
+"medal_key": "legend",
+"role": 1,
+"role_name": "Carry",
+"hero": "npc_dota_hero_lycan",
+"hero_name": "Lycan",
+"habit": "spams the chat wheel",
+"party": false
+},
+{
+"id": 1417,
+"name": "DizzyToast",
+"medal": "Archon 5",
+"medal_key": "archon",
+"role": 2,
+"role_name": "Mid",
+"hero": "npc_dota_hero_skywrath_mage",
+"hero_name": "Skywrath Mage",
+"habit": "tilts after two deaths",
+"party": false
+},
+{
+"id": 363,
+"name": "justotter",
+"medal": "Archon 5",
+"medal_key": "archon",
+"role": 3,
+"role_name": "Offlane",
+"hero": "npc_dota_hero_beastmaster",
+"hero_name": "Beastmaster",
+"habit": "always says glhf",
+"party": false
+},
+{
+"id": 954,
+"name": "thowyns",
+"medal": "Archon 5",
+"medal_key": "archon",
+"role": 4,
+"role_name": "Soft support",
+"hero": "npc_dota_hero_lina",
+"hero_name": "Lina",
+"habit": "tilts after two deaths",
+"party": false
+},
+{
+"id": 2015,
+"name": "Modaxia",
+"medal": "Legend 1",
+"medal_key": "legend",
+"role": 5,
+"role_name": "Hard support",
+"hero": "npc_dota_hero_undying",
+"hero_name": "Undying",
+"habit": "plays safe to a fault",
+"party": false
+}
+],
+"my_role": 2,
+"my_role_name": "Mid",
+"difficulty": "Hard",
+"placement": false,
+"cup": null,
+"tmatch": null,
+"avg_enemy": "Archon 5",
+"result_id": null,
+"reason": "",
+"installed": null
+},
+"recent": [
+{
+"id": 8,
+"ts": 1797274055.0483725,
+"status": "done",
+"outcome": "loss",
+"delta": 0.0,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 1,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 7,
+"ts": 1797274054.8461607,
+"status": "done",
+"outcome": "win",
+"delta": 25.8,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 6,
+"ts": 1797274054.7761533,
+"status": "done",
+"outcome": "loss",
+"delta": -30.6,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2021.6,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 5,
+"ts": 1797274054.7090962,
+"status": "done",
+"outcome": "win",
+"delta": 89.2,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2052.2,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 4,
+"ts": 1797274054.6343586,
+"status": "done",
+"outcome": "win",
+"delta": 81.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1963.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 3,
+"ts": 1797274054.5630705,
+"status": "done",
+"outcome": "loss",
+"delta": -89.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.3,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 2,
+"ts": 1797274054.4849393,
+"status": "done",
+"outcome": "win",
+"delta": 89.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1971.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 1,
+"ts": 1797274054.4095874,
+"status": "done",
+"outcome": "win",
+"delta": 81.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.5,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+}
+],
+"roles": {
+"1": "Carry",
+"2": "Mid",
+"3": "Offlane",
+"4": "Soft support",
+"5": "Hard support"
+},
+"start_options": [
+[
+"new",
+"Brand new to Dota"
+],
+[
+"some",
+"Played a little"
+],
+[
+"experienced",
+"Played a lot"
+]
+]
+},
+"dota_ladder": {
+"rows": [
+{
+"id": 1267,
+"name": "Orneus",
+"rank": 1,
+"ranked": true,
+"mmr": 6331,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 2,
+"role_name": "Mid",
+"wins": 16,
+"losses": 8,
+"streak": -2,
+"region": "NA",
+"in_game": false,
+"online": false
+},
+{
+"id": 4465,
+"name": "Salans",
+"rank": 2,
+"ranked": true,
+"mmr": 6252,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 5,
+"role_name": "Hard support",
+"wins": 11,
+"losses": 11,
+"streak": 1,
+"region": "CN",
+"in_game": false,
+"online": false
+},
+{
+"id": 357,
+"name": "yaMango",
+"rank": 3,
+"ranked": true,
+"mmr": 6244,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 2,
+"role_name": "Mid",
+"wins": 18,
+"losses": 8,
+"streak": 3,
+"region": "EU",
+"in_game": true,
+"online": true
+},
+{
+"id": 4862,
+"name": "Molisax",
+"rank": 4,
+"ranked": true,
+"mmr": 6187,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 2,
+"role_name": "Mid",
+"wins": 14,
+"losses": 8,
+"streak": 1,
+"region": "EU",
+"in_game": true,
+"online": true
+},
+{
+"id": 134,
+"name": "Ashlisne",
+"rank": 5,
+"ranked": true,
+"mmr": 5997,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 4,
+"role_name": "Soft support",
+"wins": 10,
+"losses": 8,
+"streak": 3,
+"region": "EU",
+"in_game": true,
+"online": true
+},
+{
+"id": 4863,
+"name": "SneakyDrone",
+"rank": 6,
+"ranked": true,
+"mmr": 5889,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 3,
+"role_name": "Offlane",
+"wins": 12,
+"losses": 10,
+"streak": 2,
+"region": "KR",
+"in_game": false,
+"online": false
+},
+{
+"id": 3991,
+"name": "LostCrow",
+"rank": 7,
+"ranked": true,
+"mmr": 5877,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 1,
+"role_name": "Carry",
+"wins": 14,
+"losses": 15,
+"streak": -2,
+"region": "EU",
+"in_game": false,
+"online": false
+},
+{
+"id": 4633,
+"name": "NYNEEL",
+"rank": 8,
+"ranked": true,
+"mmr": 5855,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 3,
+"role_name": "Offlane",
+"wins": 17,
+"losses": 17,
+"streak": -4,
+"region": "NA",
+"in_game": true,
+"online": true
+},
+{
+"id": 2876,
+"name": "rybelyn",
+"rank": 9,
+"ranked": true,
+"mmr": 5839,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 1,
+"role_name": "Carry",
+"wins": 18,
+"losses": 16,
+"streak": 4,
+"region": "CN",
+"in_game": false,
+"online": false
+},
+{
+"id": 1778,
+"name": "SmugRaven",
+"rank": 10,
+"ranked": true,
+"mmr": 5830,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 3,
+"role_name": "Offlane",
+"wins": 11,
+"losses": 14,
+"streak": 2,
+"region": "KR",
+"in_game": false,
+"online": false
+},
+{
+"id": 2370,
+"name": "LoudMantis",
+"rank": 11,
+"ranked": true,
+"mmr": 5826,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 5,
+"role_name": "Hard support",
+"wins": 12,
+"losses": 11,
+"streak": -1,
+"region": "EU",
+"in_game": true,
+"online": true
+},
+{
+"id": 3133,
+"name": "imReaper",
+"rank": 12,
+"ranked": true,
+"mmr": 5785,
+"medal": "Immortal",
+"medal_key": "immortal",
+"role": 3,
+"role_name": "Offlane",
+"wins": 12,
+"losses": 7,
+"streak": -2,
+"region": "CN",
+"in_game": true,
+"online": true
+}
+],
+"total": 5001,
+"page": 0,
+"per": 50,
+"ranked": 5001,
+"uncalibrated": 0,
+"medals": [
+{
+"key": "herald",
+"name": "Herald",
+"floor": 0,
+"count": 408
+},
+{
+"key": "guardian",
+"name": "Guardian",
+"floor": 770,
+"count": 796
+},
+{
+"key": "crusader",
+"name": "Crusader",
+"floor": 1540,
+"count": 1210
+},
+{
+"key": "archon",
+"name": "Archon",
+"floor": 2310,
+"count": 1211
+},
+{
+"key": "legend",
+"name": "Legend",
+"floor": 3080,
+"count": 861
+},
+{
+"key": "ancient",
+"name": "Ancient",
+"floor": 3850,
+"count": 385
+},
+{
+"key": "divine",
+"name": "Divine",
+"floor": 4620,
+"count": 117
+},
+{
+"key": "immortal",
+"name": "Immortal",
+"floor": 5620,
+"count": 13
+}
+],
+"playing": 2340,
+"online": 2611,
+"opened": 1797101248.757052,
+"season": {
+"key": "2026-12",
+"number": 0,
+"name": "Episode 1, Act 1 (December 2026)",
+"end": 1798761600,
+"days_left": 17,
+"next_hard": false
+}
+},
+"dota_matches": {
+"matches": [
+{
+"id": 8,
+"ts": 1797274055.0483725,
+"status": "done",
+"outcome": "loss",
+"delta": 0.0,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 1,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 7,
+"ts": 1797274054.8461607,
+"status": "done",
+"outcome": "win",
+"delta": 25.8,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2047.3999999999999,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 6,
+"ts": 1797274054.7761533,
+"status": "done",
+"outcome": "loss",
+"delta": -30.6,
+"placement": 0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2021.6,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 5,
+"ts": 1797274054.7090962,
+"status": "done",
+"outcome": "win",
+"delta": 89.2,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 2052.2,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 4,
+"ts": 1797274054.6343586,
+"status": "done",
+"outcome": "win",
+"delta": 81.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1963.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 3,
+"ts": 1797274054.5630705,
+"status": "done",
+"outcome": "loss",
+"delta": -89.7,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.3,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 2,
+"ts": 1797274054.4849393,
+"status": "done",
+"outcome": "win",
+"delta": 89.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1971.0,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+},
+{
+"id": 1,
+"ts": 1797274054.4095874,
+"status": "done",
+"outcome": "win",
+"delta": 81.5,
+"placement": 1,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"role": 2,
+"mmr_after": 1881.5,
+"cup": 0,
+"tmatch": 0,
+"hero_name": "Storm Spirit",
+"role_name": "Mid"
+}
+]
+},
+"dota_match": {
+"id": 2,
+"ts": 1797274054.4849393,
+"status": "done",
+"outcome": "win",
+"delta": 89.5,
+"placement": true,
+"mmr_before": 1881.5,
+"mmr_after": 1971.0,
+"duration": 2100.0,
+"hero": "npc_dota_hero_storm_spirit",
+"hero_name": "Storm Spirit",
+"role_name": "Mid",
+"reason": "",
+"players": [
+{
+"hero": "npc_dota_hero_spectre",
+"team": "radiant",
+"k": 1,
+"d": 2,
+"a": 3,
+"lh": 50,
+"lh10": 20,
+"dn": 3,
+"nw": 9000,
+"gpm": 400,
+"xpm": 500,
+"hero_damage": 8000,
+"wards": 2,
+"name": "",
+"hero_name": "Spectre",
+"player": "Recoria",
+"medal": "Crusader 2",
+"me": false,
+"bot_id": 4091
+},
+{
+"hero": "npc_dota_hero_death_prophet",
+"team": "radiant",
+"k": 1,
+"d": 2,
+"a": 3,
+"lh": 50,
+"lh10": 20,
+"dn": 3,
+"nw": 9000,
+"gpm": 400,
+"xpm": 500,
+"hero_damage": 8000,
+"wards": 2,
+"name": "",
+"hero_name": "Death Prophet",
+"player": "Nineryn",
+"medal": "Crusader 3",
+"me": false,
+"bot_id": 738
+},
+{
+"hero": "npc_dota_hero_jakiro",
+"team": "radiant",
+"k": 1,
+"d": 2,
+"a": 3,
+"lh": 50,
+"lh10": 20,
+"dn": 3,
+"nw": 9000,
+"gpm": 400,
+"xpm": 500,
+"hero_damage": 8000,
+"wards": 2,
+"name": "",
+"hero_name": "Jakiro",
+"player": "elyak",
+"medal": "Crusader 3",
+"me": false,
+"bot_id": 4404
+},
+{
+"hero": "npc_dota_hero_vengefulspirit",
+"team": "radiant",
+"k": 1,
+"d": 2,
+"a": 3,
+"lh": 50,
+"lh10": 20,
+"dn": 3,
+"nw": 9000,
+"gpm": 400,
+"xpm": 500,
+"hero_damage": 8000,
+"wards": 2,
+"name": "",
+"hero_name": "Vengeful Spirit",
+"player": "Xavexor",
+"medal": "Crusader 4",
+"me": false,
+"bot_id": 4460
+},
+{
+"hero": "npc_dota_hero_storm_spirit",
+"team": "radiant",
+"k": 9,
+"d": 1,
+"a": 4,
+"lh": 200,
+"lh10": 48,
+"dn": 12,
+"nw": 20000,
+"gpm": 650,
+"xpm": 700,
+"hero_damage": 30000,
+"wards": 0,
+"name": "Kuro",
+"hero_name": "Storm Spirit",
+"player": "Kuro",
+"medal": null,
+"me": true,
+"bot_id": null
+},
+{
+"hero": "npc_dota_hero_phantom_assassin",
+"team": "dire",
+"k": 2,
+"d": 4,
+"a": 1,
+"lh": 60,
+"lh10": 22,
+"dn": 2,
+"nw": 8000,
+"gpm": 380,
+"xpm": 450,
+"hero_damage": 7000,
+"wards": 3,
+"name": "",
+"hero_name": "Phantom Assassin",
+"player": "yaViking",
+"medal": "Crusader 2",
+"me": false,
+"bot_id": 2716
+},
+{
+"hero": "npc_dota_hero_lina",
+"team": "dire",
+"k": 2,
+"d": 4,
+"a": 1,
+"lh": 60,
+"lh10": 22,
+"dn": 2,
+"nw": 8000,
+"gpm": 380,
+"xpm": 450,
+"hero_damage": 7000,
+"wards": 3,
+"name": "",
+"hero_name": "Lina",
+"player": "MadHeron",
+"medal": "Crusader 4",
+"me": false,
+"bot_id": 1277
+},
+{
+"hero": "npc_dota_hero_sand_king",
+"team": "dire",
+"k": 2,
+"d": 4,
+"a": 1,
+"lh": 60,
+"lh10": 22,
+"dn": 2,
+"nw": 8000,
+"gpm": 380,
+"xpm": 450,
+"hero_damage": 7000,
+"wards": 3,
+"name": "",
+"hero_name": "Sand King",
+"player": "drTaco",
+"medal": "Crusader 2",
+"me": false,
+"bot_id": 3558
+},
+{
+"hero": "npc_dota_hero_warlock",
+"team": "dire",
+"k": 2,
+"d": 4,
+"a": 1,
+"lh": 60,
+"lh10": 22,
+"dn": 2,
+"nw": 8000,
+"gpm": 380,
+"xpm": 450,
+"hero_damage": 7000,
+"wards": 3,
+"name": "",
+"hero_name": "Warlock",
+"player": "Iosaiyn",
+"medal": "Crusader 3",
+"me": false,
+"bot_id": 1404
+},
+{
+"hero": "npc_dota_hero_abaddon",
+"team": "dire",
+"k": 2,
+"d": 4,
+"a": 1,
+"lh": 60,
+"lh10": 22,
+"dn": 2,
+"nw": 8000,
+"gpm": 380,
+"xpm": 450,
+"hero_damage": 7000,
+"wards": 3,
+"name": "",
+"hero_name": "Abaddon",
+"player": "justOverlord",
+"medal": "Crusader 3",
+"me": false,
+"bot_id": 1945
+}
+],
+"difficulty": "Hard",
+"replay": "/tmp/klqa_owner_2abzmesw/dota 2 beta/game/dota/replays/auto-6394-2.dem",
+"medal_after": "Crusader 3",
+"cup": null,
+"tmatch": null
+},
+"dota_stats": {
+"games": 8,
+"wins": 5,
+"losses": 3,
+"avg": {
+"k": 9.0,
+"d": 1.0,
+"a": 4.0,
+"gpm": 650,
+"lh10": 48.0,
+"dur": 2100
+},
+"heroes": [
+{
+"name": "Storm Spirit",
+"games": 8,
+"wins": 5,
+"k": 72,
+"d": 8,
+"a": 32
+}
+],
+"roles": [
+{
+"name": "Mid",
+"games": 8,
+"wins": 5,
+"k": 72,
+"d": 8,
+"a": 32
+}
+],
+"curve": [
+[
+1797274054.7761533,
+2022
+],
+[
+1797274054.8461607,
+2047
+],
+[
+1797274055.0483725,
+2047
+]
+],
+"profile": {
+"onboarded": true,
+"rank": 3020,
+"ranked_players": 5001,
+"name": "Kuro",
+"ranked": true,
+"mmr": 2047,
+"medal": "crusader",
+"medal_name": "Crusader 4",
+"stars": 4,
+"placements_left": 0,
+"placements_total": 5,
+"wins": 5,
+"losses": 2,
+"streak": 1,
+"peak": 2052,
+"role": 2,
+"role_name": "Mid"
+}
+},
+"dota_learn": {
+"lessons": [
+{
+"id": "goal",
+"title": "What you are trying to do",
+"text": [
+"Destroy the enemy Ancient, the big building in their base. Everything else is a way to get there: gold and experience make your hero stronger, towers and barracks are the doors you have to break.",
+"A game has three rough stages. Laning (0 to about 10 minutes): stay in your lane and collect gold. Mid game: your team starts taking towers and fighting over the map. Late game: one good fight decides who takes barracks and the Ancient.",
+"If you come from League: there is no jungler and no recall. You walk or carry a Town Portal Scroll, you can deny your own creeps, and dying costs you gold. Buyback (paying gold to respawn at once) is the late-game ace."
+]
+},
+{
+"id": "roles",
+"title": "The five positions",
+"text": [
+"Position 1, Carry: weak early, takes the safe lane and the most farm, wins the late game. Position 2, Mid: alone in the middle lane, levels fastest, makes plays from 6 to 20 minutes. Position 3, Offlane: the hard lane; durable, starts fights.",
+"Position 4, Soft support: roams, sets up kills, buys utility. Position 5, Hard support: stays with the carry early, buys wards, has the least gold on the team by design.",
+"You like mechanical heroes who can win the game alone: that is position 1 or 2. Position 2 is the closest thing to a League solo lane with kill pressure; position 1 is closer to a farming jungler who takes over late."
+]
+},
+{
+"id": "lasthit",
+"title": "Last hits are the whole early game",
+"metric": "lh10",
+"text": [
+"You only get gold for a creep if your hit is the one that kills it. In the first ten minutes this is most of your income, and it is the clearest difference between medals.",
+"Do not auto-attack the wave. Stand near the creeps, watch their health bars, and attack once when a creep is low enough to die to your hit. Hitting your own creeps when they are under half health (denying) takes gold and experience away from your lane opponent.",
+"Practice: Demo Hero (Heroes, pick a hero, Demo Hero) has a last-hit trainer. Ten minutes of that before playing is worth more than a game."
+]
+},
+{
+"id": "deaths",
+"title": "Dying is the most expensive thing you do",
+"metric": "d_per10",
+"text": [
+"A death gives the enemy gold and experience, costs you gold, and takes you off the map while your lane's creeps die without you. Players at every medal die about as often; the better ones make their deaths buy something.",
+"Three habits cut deaths fast. Carry a Town Portal Scroll at all times. Look at the minimap every few seconds: if you cannot see the enemy heroes, assume they are walking toward you. Do not chase a low-health hero into fog or past a tower."
+]
+},
+{
+"id": "farm",
+"title": "Farming after the lanes break up",
+"metric": "gpm",
+"text": [
+"After about ten minutes, good cores never stand still: clear the creep wave, walk into the nearest jungle camp, come back for the next wave. Waves arrive every 30 seconds, so there is always something to hit.",
+"Higher medals do not fight more than lower ones. They farm more between the fights. If nothing is happening on the map, you should be hitting creeps."
+]
+},
+{
+"id": "objectives",
+"title": "Turn fights into buildings",
+"text": [
+"Winning a fight is not the goal; what you take while the enemy is dead is. Two or more enemies dead: push the nearest tower. Four or five dead after 20 minutes: take Roshan or barracks.",
+"When your team is behind, do not fight five against five in the open. Defend under your towers, farm what is safe, and wait for a mistake."
+]
+},
+{
+"id": "vision",
+"title": "Wards and the minimap",
+"text": [
+"Observer Wards show an area for six minutes; Sentry Wards reveal invisible things and enemy wards. Supports buy them, but everyone should use the vision: a ward is only as good as the people looking at the minimap.",
+"As a core, the cheapest vision is counting. Five enemies exist. If you can see three and you are alone in a side lane, the other two are coming for you."
+]
+},
+{
+"id": "items",
+"title": "Items without memorizing the shop",
+"text": [
+"Use the in-game guide on the left of the shop: it lists what to buy in order and is fine for your first fifty games. Always finish boots early and always carry a Town Portal Scroll.",
+"Black King Bar (magic immunity for a few seconds) is the answer to most 'I got stunned and died' games on a core. If the enemy has three or more stuns or silences, it is your next big item."
+]
+}
+],
+"compare": [
+{
+"key": "lh10",
+"label": "Last hits at 10:00",
+"you": 48.0,
+"medals": [
+{
+"name": "Herald",
+"v": 36.0
+},
+{
+"name": "Guardian",
+"v": 40.0
+},
+{
+"name": "Crusader",
+"v": 42.0
+},
+{
+"name": "Archon",
+"v": 44.0
+},
+{
+"name": "Legend",
+"v": 47.0
+},
+{
+"name": "Ancient",
+"v": 48.5
+},
+{
+"name": "Divine",
+"v": 52.0
+},
+{
+"name": "Immortal",
+"v": 54.0
+}
+],
+"higher_is_better": true,
+"like": "Ancient"
+},
+{
+"key": "gpm",
+"label": "Gold per minute",
+"you": 650,
+"medals": [
+{
+"name": "Herald",
+"v": 472.0
+},
+{
+"name": "Guardian",
+"v": 500.0
+},
+{
+"name": "Crusader",
+"v": 538.0
+},
+{
+"name": "Archon",
+"v": 517.0
+},
+{
+"name": "Legend",
+"v": 544.0
+},
+{
+"name": "Ancient",
+"v": 550.0
+},
+{
+"name": "Divine",
+"v": 555.0
+},
+{
+"name": "Immortal",
+"v": 538.0
+}
+],
+"higher_is_better": true,
+"like": "Divine"
+},
+{
+"key": "d_per10",
+"label": "Deaths per 10 minutes",
+"you": 0.29,
+"medals": [
+{
+"name": "Herald",
+"v": 1.99
+},
+{
+"name": "Guardian",
+"v": 1.94
+},
+{
+"name": "Crusader",
+"v": 1.85
+},
+{
+"name": "Archon",
+"v": 1.88
+},
+{
+"name": "Legend",
+"v": 1.8
+},
+{
+"name": "Ancient",
+"v": 1.83
+},
+{
+"name": "Divine",
+"v": 1.67
+},
+{
+"name": "Immortal",
+"v": 1.72
+}
+],
+"higher_is_better": false,
+"like": "Divine"
+},
+{
+"key": "k",
+"label": "Kills",
+"you": 9.0,
+"medals": [
+{
+"name": "Herald",
+"v": 11.5
+},
+{
+"name": "Guardian",
+"v": 11.5
+},
+{
+"name": "Crusader",
+"v": 11.0
+},
+{
+"name": "Archon",
+"v": 10.0
+},
+{
+"name": "Legend",
+"v": 10.0
+},
+{
+"name": "Ancient",
+"v": 11.0
+},
+{
+"name": "Divine",
+"v": 10.0
+},
+{
+"name": "Immortal",
+"v": 9.0
+}
+],
+"higher_is_better": true,
+"like": "Immortal"
+},
+{
+"key": "a",
+"label": "Assists",
+"you": 4.0,
+"medals": [
+{
+"name": "Herald",
+"v": 11.5
+},
+{
+"name": "Guardian",
+"v": 13.0
+},
+{
+"name": "Crusader",
+"v": 14.0
+},
+{
+"name": "Archon",
+"v": 13.0
+},
+{
+"name": "Legend",
+"v": 12.5
+},
+{
+"name": "Ancient",
+"v": 14.0
+},
+{
+"name": "Divine",
+"v": 13.0
+},
+{
+"name": "Immortal",
+"v": 13.0
+}
+],
+"higher_is_better": true,
+"like": "Herald"
+}
+],
+"focus": null,
+"games": 8,
+"role": 2,
+"source": "ranked All Pick games on patch 7.42 read from replays, 12 Dec 2026 (OpenDota match list, Valve replays; medal = median of the ten players' own ranks; only games that started 185+ minutes before the query; positions from lanes, not net-worth rank)",
+"sample": {
+"herald": 61,
+"guardian": 60,
+"crusader": 61,
+"archon": 61,
+"legend": 61,
+"ancient": 61,
+"divine": 61,
+"immortal": 61
+},
+"links": []
+},
+"dota_tuning": {
+"bands": [
+{
+"band": 0,
+"name": "Herald",
+"samples": 0,
+"lh_shift": 0.0,
+"farm_mult": 1.0,
+"lh_ratio": null,
+"farm_ratio": null
+},
+{
+"band": 1,
+"name": "Guardian",
+"samples": 2,
+"lh_shift": 0.0411,
+"farm_mult": 1.0983,
+"lh_ratio": 0.787,
+"farm_ratio": 0.662
+},
+{
+"band": 2,
+"name": "Crusader",
+"samples": 38,
+"lh_shift": 0.15,
+"farm_mult": 1.6,
+"lh_ratio": 0.56,
+"farm_ratio": 0.331
+},
+{
+"band": 3,
+"name": "Archon",
+"samples": 0,
+"lh_shift": 0.0,
+"farm_mult": 1.0,
+"lh_ratio": null,
+"farm_ratio": null
+},
+{
+"band": 4,
+"name": "Legend / Ancient",
+"samples": 0,
+"lh_shift": 0.0,
+"farm_mult": 1.0,
+"lh_ratio": null,
+"farm_ratio": null
+},
+{
+"band": 5,
+"name": "Ancient / Divine",
+"samples": 0,
+"lh_shift": 0.0,
+"farm_mult": 1.0,
+"lh_ratio": null,
+"farm_ratio": null
+},
+{
+"band": 6,
+"name": "Immortal",
+"samples": 0,
+"lh_shift": 0.0,
+"farm_mult": 1.0,
+"lh_ratio": null,
+"farm_ratio": null
+}
+],
+"script": "4.0"
+},
+"dota_bot": {
+"id": 7,
+"name": "JollyOwl",
+"rank": 1367,
+"ranked": true,
+"mmr": 3087,
+"medal": "Legend 1",
+"medal_key": "legend",
+"role": 2,
+"role_name": "Mid",
+"wins": 18,
+"losses": 20,
+"streak": 2,
+"region": "KR",
+"in_game": false,
+"online": false,
+"friend": null,
+"state": "offline",
+"habit": "pings everything",
+"heroes": [
+{
+"hero": "npc_dota_hero_mars",
+"hero_name": "Mars"
+},
+{
+"hero": "npc_dota_hero_chaos_knight",
+"hero_name": "Chaos Knight"
+},
+{
+"hero": "npc_dota_hero_venomancer",
+"hero_name": "Venomancer"
+}
+],
+"peak": 3207,
+"peak_medal": "Legend 1",
+"recent": [
+{
+"ts": 1797261503,
+"won": true,
+"delta": 50.8,
+"hero": "npc_dota_hero_venomancer",
+"hero_name": "Venomancer",
+"dur": 1555
+},
+{
+"ts": 1797259447,
+"won": true,
+"delta": 45.7,
+"hero": "npc_dota_hero_chaos_knight",
+"hero_name": "Chaos Knight",
+"dur": 1179
+},
+{
+"ts": 1797257565,
+"won": false,
+"delta": -41.8,
+"hero": "npc_dota_hero_mars",
+"hero_name": "Mars",
+"dur": 2537
+},
+{
+"ts": 1797254269,
+"won": false,
+"delta": -45.8,
+"hero": "npc_dota_hero_mars",
+"hero_name": "Mars",
+"dur": 2181
+},
+{
+"ts": 1797251289,
+"won": true,
+"delta": 43.9,
+"hero": "npc_dota_hero_mars",
+"hero_name": "Mars",
+"dur": 2621
+},
+{
+"ts": 1797247117,
+"won": false,
+"delta": -46.0,
+"hero": "npc_dota_hero_chaos_knight",
+"hero_name": "Chaos Knight",
+"dur": 2589
+},
+{
+"ts": 1797225955,
+"won": false,
+"delta": -47.6,
+"hero": "npc_dota_hero_mars",
+"hero_name": "Mars",
+"dur": 2847
+},
+{
+"ts": 1797222389,
+"won": true,
+"delta": 45.0,
+"hero": "npc_dota_hero_venomancer",
+"hero_name": "Venomancer",
+"dur": 2041
+},
+{
+"ts": 1797185795,
+"won": false,
+"delta": -48.2,
+"hero": "npc_dota_hero_chaos_knight",
+"hero_name": "Chaos Knight",
+"dur": 2167
+},
+{
+"ts": 1797183063,
+"won": true,
+"delta": 45.7,
+"hero": "npc_dota_hero_venomancer",
+"hero_name": "Venomancer",
+"dur": 2195
+}
+],
+"with_you": []
+},
+"dota_cup_none": {
+"cup": null,
+"waiting": false,
+"history": [
+{
+"id": 1,
+"ts": 1797274055.0474706,
+"place": "Top 8"
+}
+],
+"trophies": 0,
+"party": 2,
+"onboarded": true
+},
+"dota_cup": {
+"cup": {
+"ts": 1797274256.7441137,
+"done": false,
+"place": null,
+"round": 0,
+"champion": null,
+"teams": [
+{
+"i": 0,
+"name": "Kuro's team",
+"mine": true,
+"players": [
+{
+"id": 80,
+"name": "CrowMain",
+"medal": "Ancient 4"
+},
+{
+"id": 2230,
+"name": "Koshodax",
+"medal": "Archon 3"
+},
+{
+"id": 454,
+"name": "xnoodle",
+"medal": "Archon 4"
+},
+{
+"id": 3200,
+"name": "yaarchon",
+"medal": "Legend 1"
+}
+]
+},
+{
+"i": 1,
+"name": "Wild Lotus",
+"mine": false,
+"players": [
+{
+"id": 416,
+"name": "ogReaper",
+"medal": "Legend 1"
+},
+{
+"id": 4907,
+"name": "Nylisax",
+"medal": "Archon 5"
+},
+{
+"id": 1068,
+"name": "Juriaxa",
+"medal": "Archon 4"
+},
+{
+"id": 2404,
+"name": "Fecor",
+"medal": "Archon 3"
+},
+{
+"id": 60,
+"name": "mrmedivac",
+"medal": "Archon 5"
+}
+]
+},
+{
+"i": 2,
+"name": "Gilded Fountain",
+"mine": false,
+"players": [
+{
+"id": 4306,
+"name": "justdepot",
+"medal": "Archon 4"
+},
+{
+"id": 3837,
+"name": "LarvaGod",
+"medal": "Archon 5"
+},
+{
+"id": 3263,
+"name": "mrZealot",
+"medal": "Archon 5"
+},
+{
+"id": 369,
+"name": "Supplyblock",
+"medal": "Legend 2"
+},
+{
+"id": 2515,
+"name": "mrBunker",
+"medal": "Archon 5"
+}
+]
+},
+{
+"i": 3,
+"name": "Hollow Lanterns",
+"mine": false,
+"players": [
+{
+"id": 4381,
+"name": "Thoriaa",
+"medal": "Legend 1"
+},
+{
+"id": 4597,
+"name": "samoss",
+"medal": "Legend 1"
+},
+{
+"id": 1028,
+"name": "imDepot",
+"medal": "Legend 2"
+},
+{
+"id": 1814,
+"name": "TiltedPotato",
+"medal": "Archon 4"
+},
+{
+"id": 3820,
+"name": "Ixsai",
+"medal": "Archon 5"
+}
+]
+},
+{
+"i": 4,
+"name": "Ashen Creep Wave",
+"mine": false,
+"players": [
+{
+"id": 4416,
+"name": "FeralToast",
+"medal": "Legend 2"
+},
+{
+"id": 1662,
+"name": "Veikayn",
+"medal": "Archon 4"
+},
+{
+"id": 4008,
+"name": "Zudras",
+"medal": "Legend 1"
+},
+{
+"id": 1499,
+"name": "Moikao",
+"medal": "Archon 4"
+},
+{
+"id": 4865,
+"name": "RYBELN",
+"medal": "Archon 4"
+}
+]
+},
+{
+"i": 5,
+"name": "Hollow Ancients",
+"mine": false,
+"players": [
+{
+"id": 901,
+"name": "JollySentry",
+"medal": "Archon 4"
+},
+{
+"id": 787,
+"name": "Xakiis",
+"medal": "Legend 1"
+},
+{
+"id": 2953,
+"name": "vewyno",
+"medal": "Archon 5"
+},
+{
+"id": 534,
+"name": "CrowAbuser",
+"medal": "Archon 4"
+},
+{
+"id": 3745,
+"name": "Xanea",
+"medal": "Legend 1"
+}
+]
+},
+{
+"i": 6,
+"name": "Silent Tormentors",
+"mine": false,
+"players": [
+{
+"id": 2226,
+"name": "archonmain",
+"medal": "Archon 5"
+},
+{
+"id": 1582,
+"name": "Elraika",
+"medal": "Legend 2"
+},
+{
+"id": 2978,
+"name": "NYVENIA",
+"medal": "Legend 1"
+},
+{
+"id": 3554,
+"name": "emnixia",
+"medal": "Legend 1"
+},
+{
+"id": 2495,
+"name": "Emraor",
+"medal": "Legend 1"
+}
+]
+},
+{
+"i": 7,
+"name": "Wild Fountain",
+"mine": false,
+"players": [
+{
+"id": 766,
+"name": "SpicyReaper",
+"medal": "Archon 5"
+},
+{
+"id": 4727,
+"name": "Rewyna",
+"medal": "Legend 1"
+},
+{
+"id": 1768,
+"name": "Quikior",
+"medal": "Archon 3"
+},
+{
+"id": 2179,
+"name": "Kabelume",
+"medal": "Legend 1"
+},
+{
+"id": 300,
+"name": "bigWolf",
+"medal": "Legend 1"
+}
+]
+}
+],
+"rounds": [
+{
+"name": "Quarterfinal",
+"matches": [
+{
+"a": 6,
+"b": 4,
+"winner": null
+},
+{
+"a": 2,
+"b": 3,
+"winner": null
+},
+{
+"a": 0,
+"b": 7,
+"winner": null
+},
+{
+"a": 1,
+"b": 5,
+"winner": null
+}
+]
+}
+]
+},
+"waiting": true,
+"history": [
+{
+"id": 1,
+"ts": 1797274055.0474706,
+"place": "Top 8"
+}
+],
+"trophies": 0,
+"party": 2,
+"onboarded": true
+},
+"dota_cup_done": {
+"cup": null,
+"waiting": false,
+"history": [
+{
+"id": 2,
+"ts": 1797274256.7525365,
+"place": "Top 8"
+},
+{
+"id": 1,
+"ts": 1797274055.0474706,
+"place": "Top 8"
+}
+],
+"trophies": 0,
+"party": 2,
+"onboarded": true
+},
+"dota_teams": {
+"onboarded": true,
+"act": {
+"name": "Episode 1, Act 1 (December 2026)",
+"end": 1798761600.0,
+"days_left": 17
+},
+"formed": {
+"chal": false,
+"pro": false
+},
+"chal_note": "Not formed yet. It forms at the end of this act from the top 32 of Team Ranked.",
+"pro_note": "Not formed yet. It forms after one full act of Challengers, from Challengers' top 16.",
+"sizes": {
+"chal": 32,
+"pro": 16
+},
+"movers": 4,
+"placements": 5,
+"qualify_games": 5,
+"week_end": 1797811200.0,
+"champions": [],
+"moves": null,
+"news": [
+{
+"ts": 1797274055.124181,
+"text": "You joined Lazy Gankers.",
+"mine": true,
+"kind": "news"
+},
+{
+"ts": 1797206400.0,
+"text": "Quiet Ravens went 2\u20136 this week and bench RustyBunker (mid, 1,352 MMR); HumbleFox (1,449 MMR) takes the seat.",
+"mine": false,
+"kind": "roster"
+},
+{
+"ts": 1797206400.0,
+"text": "Bitter Tormentors went 2\u20136 this week and bench BitterGoose (carry, 658 MMR); saltyghost (725 MMR) takes the seat.",
+"mine": false,
+"kind": "roster"
+},
+{
+"ts": 1797206400.0,
+"text": "Hollow Bounty went 1\u20137 this week and bench thocorn (carry, 203 MMR); LoudCarrier (635 MMR) takes the seat.",
+"mine": false,
+"kind": "roster"
+},
+{
+"ts": 1797206400.0,
+"text": "Frozen Fountain went 1\u20137 this week and bench Syvexlo (soft support, 42 MMR); Syshoel (83 MMR) takes the seat.",
+"mine": false,
+"kind": "roster"
+}
+],
+"offer": null,
+"signals": [],
+"tryout": {
+"days": 5,
+"games": 3,
+"rise": 300
+},
+"ranked": {
+"rows": [
+{
+"id": 205,
+"rank": 1,
+"name": "Crimson Lanterns",
+"tag": "CLA",
+"org": "",
+"mmr": 3316,
+"medal": "Legend 2",
+"wins": 12,
+"losses": 1,
+"act_games": 13,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 96,
+"rank": 2,
+"name": "Tilted Stack",
+"tag": "TST",
+"org": "",
+"mmr": 3213,
+"medal": "Legend 1",
+"wins": 11,
+"losses": 1,
+"act_games": 12,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 202,
+"rank": 3,
+"name": "Angry Midlane",
+"tag": "AMI",
+"org": "",
+"mmr": 3100,
+"medal": "Legend 1",
+"wins": 8,
+"losses": 1,
+"act_games": 9,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 79,
+"rank": 4,
+"name": "Rusty Jungle",
+"tag": "RJU",
+"org": "",
+"mmr": 3076,
+"medal": "Archon 5",
+"wins": 7,
+"losses": 0,
+"act_games": 7,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 279,
+"rank": 5,
+"name": "Silent Lanterns",
+"tag": "SLA",
+"org": "",
+"mmr": 3038,
+"medal": "Archon 5",
+"wins": 7,
+"losses": 1,
+"act_games": 8,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 276,
+"rank": 6,
+"name": "Quiet Bounty",
+"tag": "QBO",
+"org": "",
+"mmr": 3036,
+"medal": "Archon 5",
+"wins": 8,
+"losses": 2,
+"act_games": 10,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 200,
+"rank": 7,
+"name": "Shadow Tormentors",
+"tag": "STO",
+"org": "",
+"mmr": 3035,
+"medal": "Archon 5",
+"wins": 7,
+"losses": 1,
+"act_games": 8,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 198,
+"rank": 8,
+"name": "Broken Runes",
+"tag": "BRU",
+"org": "",
+"mmr": 3035,
+"medal": "Archon 5",
+"wins": 9,
+"losses": 3,
+"act_games": 12,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 318,
+"rank": 9,
+"name": "Iron Stack",
+"tag": "IST",
+"org": "",
+"mmr": 3023,
+"medal": "Archon 5",
+"wins": 9,
+"losses": 2,
+"act_games": 11,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+},
+{
+"id": 83,
+"rank": 10,
+"name": "Quiet Creep Wave",
+"tag": "QCW",
+"org": "",
+"mmr": 3003,
+"medal": "Archon 5",
+"wins": 6,
+"losses": 0,
+"act_games": 6,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"mine": false
+}
+],
+"teams": 321,
+"placed": 321
+},
+"chal": [],
+"pro": [],
+"open": [
+{
+"id": 232,
+"name": "Lazy Gankers",
+"tag": "LGA",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2678,
+"medal": "Archon 3",
+"placed": true,
+"wins": 6,
+"losses": 4,
+"act_games": 10,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "CN",
+"players": [
+{
+"id": 2026,
+"name": "TinyZealot",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 1217,
+"name": "Moikacor",
+"role": "Mid",
+"medal": "Crusader 4"
+},
+{
+"id": 1933,
+"name": "Thoxayn",
+"role": "Offlane",
+"medal": "Crusader 2"
+},
+{
+"id": 939,
+"name": "Braren",
+"role": "Soft support",
+"medal": "Crusader 4"
+},
+{
+"id": 3855,
+"name": "Xaki",
+"role": "Hard support",
+"medal": "Crusader 5"
+}
+],
+"avg": 2066
+},
+{
+"id": 38,
+"name": "Rusty Lotus",
+"tag": "RLO",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2541,
+"medal": "Archon 2",
+"placed": true,
+"wins": 5,
+"losses": 5,
+"act_games": 10,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "NA",
+"players": [
+{
+"id": 4741,
+"name": "Koganxa",
+"role": "Carry",
+"medal": "Crusader 5"
+},
+{
+"id": 1752,
+"name": "ixlo",
+"role": "Mid",
+"medal": "Crusader 4"
+},
+{
+"id": 2298,
+"name": "Nira",
+"role": "Offlane",
+"medal": "Crusader 2"
+},
+{
+"id": 1844,
+"name": "Ashgania",
+"role": "Soft support",
+"medal": "Crusader 4"
+},
+{
+"id": 4060,
+"name": "Emlanmir",
+"role": "Hard support",
+"medal": "Crusader 3"
+}
+],
+"avg": 2024
+},
+{
+"id": 239,
+"name": "Burning Pull Camp",
+"tag": "BPC",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2280,
+"medal": "Crusader 5",
+"placed": true,
+"wins": 3,
+"losses": 6,
+"act_games": 9,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "CN",
+"players": [
+{
+"id": 4816,
+"name": "Moxaia",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 1157,
+"name": "Rewynx",
+"role": "Mid",
+"medal": "Crusader 5"
+},
+{
+"id": 1578,
+"name": "Kobelus",
+"role": "Offlane",
+"medal": "Crusader 4"
+},
+{
+"id": 4489,
+"name": "TiltedGhost",
+"role": "Soft support",
+"medal": "Crusader 3"
+},
+{
+"id": 3170,
+"name": "Salanis",
+"role": "Hard support",
+"medal": "Crusader 4"
+}
+],
+"avg": 2071
+},
+{
+"id": 297,
+"name": "Cursed Midlane",
+"tag": "CMI",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2301,
+"medal": "Crusader 5",
+"placed": true,
+"wins": 4,
+"losses": 6,
+"act_games": 10,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "KR",
+"players": [
+{
+"id": 2161,
+"name": "Taganki",
+"role": "Carry",
+"medal": "Crusader 5"
+},
+{
+"id": 72,
+"name": "Ashtoryn",
+"role": "Mid",
+"medal": "Crusader 1"
+},
+{
+"id": 4443,
+"name": "xcrow",
+"role": "Offlane",
+"medal": "Archon 2"
+},
+{
+"id": 4504,
+"name": "cozyoracle",
+"role": "Soft support",
+"medal": "Crusader 2"
+},
+{
+"id": 65,
+"name": "imraccoon",
+"role": "Hard support",
+"medal": "Crusader 3"
+}
+],
+"avg": 2017
+},
+{
+"id": 39,
+"name": "Bitter Smoke",
+"tag": "BSM",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2287,
+"medal": "Crusader 5",
+"placed": true,
+"wins": 2,
+"losses": 5,
+"act_games": 7,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "NA",
+"players": [
+{
+"id": 4011,
+"name": "Morax",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 1987,
+"name": "StalkerAndy",
+"role": "Mid",
+"medal": "Crusader 5"
+},
+{
+"id": 4193,
+"name": "Quishoor",
+"role": "Offlane",
+"medal": "Crusader 4"
+},
+{
+"id": 349,
+"name": "SneakyCrow",
+"role": "Soft support",
+"medal": "Crusader 4"
+},
+{
+"id": 3355,
+"name": "bigtoad",
+"role": "Hard support",
+"medal": "Crusader 3"
+}
+],
+"avg": 2079
+},
+{
+"id": 236,
+"name": "Crimson Stack",
+"tag": "CST",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2431,
+"medal": "Archon 1",
+"placed": true,
+"wins": 3,
+"losses": 4,
+"act_games": 7,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "CN",
+"players": [
+{
+"id": 1696,
+"name": "Moneax",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 2397,
+"name": "WobblyReaper",
+"role": "Mid",
+"medal": "Archon 1"
+},
+{
+"id": 698,
+"name": "loudmango",
+"role": "Offlane",
+"medal": "Crusader 4"
+},
+{
+"id": 3684,
+"name": "Arikaor",
+"role": "Soft support",
+"medal": "Crusader 3"
+},
+{
+"id": 2845,
+"name": "Syrynor",
+"role": "Hard support",
+"medal": "Crusader 4"
+}
+],
+"avg": 2093
+},
+{
+"id": 144,
+"name": "Cursed Roshan Club",
+"tag": "CRC",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2501,
+"medal": "Archon 2",
+"placed": true,
+"wins": 6,
+"losses": 7,
+"act_games": 13,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "EU",
+"players": [
+{
+"id": 886,
+"name": "Idlescv",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 2002,
+"name": "ognydus",
+"role": "Mid",
+"medal": "Crusader 2"
+},
+{
+"id": 2213,
+"name": "CrispyHeron",
+"role": "Offlane",
+"medal": "Crusader 5"
+},
+{
+"id": 3374,
+"name": "Hacoria",
+"role": "Soft support",
+"medal": "Crusader 5"
+},
+{
+"id": 4415,
+"name": "cyzuor",
+"role": "Hard support",
+"medal": "Crusader 1"
+}
+],
+"avg": 1997
+},
+{
+"id": 135,
+"name": "Quiet Rapier",
+"tag": "QRA",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2410,
+"medal": "Archon 1",
+"placed": true,
+"wins": 3,
+"losses": 4,
+"act_games": 7,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "EU",
+"players": [
+{
+"id": 4576,
+"name": "Ixnix",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 4632,
+"name": "GeckoKing",
+"role": "Mid",
+"medal": "Crusader 4"
+},
+{
+"id": 248,
+"name": "Zecoris",
+"role": "Offlane",
+"medal": "Crusader 3"
+},
+{
+"id": 3029,
+"name": "Ixostis",
+"role": "Soft support",
+"medal": "Crusader 3"
+},
+{
+"id": 1130,
+"name": "Apmspam",
+"role": "Hard support",
+"medal": "Crusader 3"
+}
+],
+"avg": 1992
+},
+{
+"id": 36,
+"name": "Feral Jungle",
+"tag": "FJU",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2382,
+"medal": "Archon 1",
+"placed": true,
+"wins": 10,
+"losses": 9,
+"act_games": 19,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "NA",
+"players": [
+{
+"id": 2236,
+"name": "Zerenbel",
+"role": "Carry",
+"medal": "Crusader 3"
+},
+{
+"id": 4547,
+"name": "mikaisai",
+"role": "Mid",
+"medal": "Crusader 1"
+},
+{
+"id": 2838,
+"name": "xLing",
+"role": "Offlane",
+"medal": "Crusader 3"
+},
+{
+"id": 1099,
+"name": "Emkiki",
+"role": "Soft support",
+"medal": "Crusader 5"
+},
+{
+"id": 4120,
+"name": "SASHOAX",
+"role": "Hard support",
+"medal": "Crusader 5"
+}
+],
+"avg": 1988
+},
+{
+"id": 145,
+"name": "Bitter Wards",
+"tag": "BWA",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2343,
+"medal": "Archon 1",
+"placed": true,
+"wins": 2,
+"losses": 4,
+"act_games": 6,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "EU",
+"players": [
+{
+"id": 1916,
+"name": "Vedrazu",
+"role": "Carry",
+"medal": "Crusader 4"
+},
+{
+"id": 1137,
+"name": "Fekaicor",
+"role": "Mid",
+"medal": "Crusader 5"
+},
+{
+"id": 718,
+"name": "CrispyCrow",
+"role": "Offlane",
+"medal": "Crusader 4"
+},
+{
+"id": 2859,
+"name": "MoodyGecko",
+"role": "Soft support",
+"medal": "Crusader 2"
+},
+{
+"id": 1265,
+"name": "Ludaxax",
+"role": "Hard support",
+"medal": "Archon 1"
+}
+],
+"avg": 2110
+},
+{
+"id": 235,
+"name": "Pale Lotus",
+"tag": "PLO",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2542,
+"medal": "Archon 2",
+"placed": true,
+"wins": 3,
+"losses": 2,
+"act_games": 5,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "CN",
+"players": [
+{
+"id": 2086,
+"name": "theDumpling",
+"role": "Carry",
+"medal": "Crusader 5"
+},
+{
+"id": 2497,
+"name": "AngryGecko",
+"role": "Mid",
+"medal": "Archon 1"
+},
+{
+"id": 173,
+"name": "Rydaxyn",
+"role": "Offlane",
+"medal": "Crusader 2"
+},
+{
+"id": 609,
+"name": "OtterGamer",
+"role": "Soft support",
+"medal": "Crusader 4"
+},
+{
+"id": 4460,
+"name": "Xavexor",
+"role": "Hard support",
+"medal": "Crusader 4"
+}
+],
+"avg": 2113
+},
+{
+"id": 238,
+"name": "Lucky Pull Camp",
+"tag": "LPC",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2294,
+"medal": "Crusader 5",
+"placed": true,
+"wins": 5,
+"losses": 7,
+"act_games": 12,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "CN",
+"players": [
+{
+"id": 3766,
+"name": "Syostel",
+"role": "Carry",
+"medal": "Crusader 3"
+},
+{
+"id": 4007,
+"name": "WobblyPotato",
+"role": "Mid",
+"medal": "Archon 2"
+},
+{
+"id": 3278,
+"name": "BadgerGamer",
+"role": "Offlane",
+"medal": "Crusader 5"
+},
+{
+"id": 2294,
+"name": "Nixawyn",
+"role": "Soft support",
+"medal": "Crusader 3"
+},
+{
+"id": 2405,
+"name": "haxan",
+"role": "Hard support",
+"medal": "Crusader 4"
+}
+],
+"avg": 2126
+}
+]
+},
+"dota_team": {
+"team": {
+"id": 1,
+"name": "Bitter Ravens",
+"tag": "BRA",
+"tier": "ranked",
+"tier_name": "Team Ranked",
+"org": "",
+"mmr": 2253,
+"medal": "Crusader 5",
+"placed": true,
+"wins": 1,
+"losses": 4,
+"act_games": 5,
+"pts": 0,
+"played": 0,
+"lw": 0,
+"ll": 0,
+"region": "NA",
+"players": [
+{
+"id": 2711,
+"name": "Drabelel",
+"role": "Carry",
+"medal": "Herald 1"
+},
+{
+"id": 602,
+"name": "MadNoodle",
+"role": "Mid",
+"medal": "Herald 2"
+},
+{
+"id": 2353,
+"name": "Kovenx",
+"role": "Offlane",
+"medal": "Herald 1"
+},
+{
+"id": 1554,
+"name": "FrozenQueen",
+"role": "Soft support",
+"medal": "Herald 1"
+},
+{
+"id": 3845,
+"name": "RoyalSentry",
+"role": "Hard support",
+"medal": "Herald 1"
+}
+],
+"recent": [
+{
+"ts": 1797160203.2363918,
+"opp": "Crimson Wards",
+"won": true,
+"league": null,
+"delta": 89.4,
+"mine": false
+},
+{
+"ts": 1797156140.8983727,
+"opp": "Ashen Runes",
+"won": false,
+"league": null,
+"delta": -92.8,
+"mine": false
+},
+{
+"ts": 1797155122.9083345,
+"opp": "Northern Creep Wave",
+"won": false,
+"league": null,
+"delta": -72.5,
+"mine": false
+},
+{
+"ts": 1797150470.132832,
+"opp": "Electric Outpost",
+"won": false,
+"league": null,
+"delta": -80.7,
+"mine": false
+},
+{
+"ts": 1797147691.4560575,
+"opp": "Silent Treants",
+"won": false,
+"league": null,
+"delta": -90.0,
+"mine": false
+}
+],
+"rank": 260
+}
+}
+}
