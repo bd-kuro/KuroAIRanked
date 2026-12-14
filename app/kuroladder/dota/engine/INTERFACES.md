@@ -16,6 +16,9 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
   aggro on a hero that attacks a hero under it, `S.W.creepDeaths` by killer type. `tools/creep_deaths.py` (real-game
   gate). Knobs: `kl_away_budget` 0.08 (x3.1 at the bottom rating), `kl_away_grace` 8, `kl_tower_farm` 0.15,
   `kl_sup_take_far` 600.
+  (L17) `KLS` gains `pr=issued/got/lost` (priming hits) and `un=died/untaken` (enemy creeps that died within 700 of
+  the bot / of those not taken by it). The timeline counts a tower's next target. A plan's `standOff` is inside
+  the `lastHit < 1` allowance. `kl_heal_top` 0.35, `kl_tp_home` 0 (off), `kl_tp_home_min` 5000.
 - **14 Dec, rev 15 (L14: hit prediction).** `Predict.Window(bot, target, dmg, delay, cooldown, horizon, margin)`: a hit
   counts as landed before the bot's own only if it lands `margin` earlier; `res.near` = waiting out a hit that lands
   with its own; timeline events may carry a third field `true` (a swing seen exactly at its attack point: unsure

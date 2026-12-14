@@ -970,3 +970,29 @@ At 6000: 49% -> 49% (45 + 4), creeps 42%, towers 8%: no change.
 
 ## Open from the earlier queue (dropped on the PM's word)
 Outworld Destroyer's late hits, the 4500 / 6000 order in the rating gate, the carry's damage taken.
+
+
+# Addendum 16: L17 (review 13)
+
+1. **Priming for the tower's next target.** The timeline now counts a tower's shots on the creep it will turn to
+   (the nearest of that side in its range) from the moment its present target dies under its shots alone. An
+   estimate: other damage on the present target brings the switch forward. `pr=issued/got/lost` in KLS shows what
+   priming does; in the arena a perfect core primes 1 to 7 times in ten minutes and gets about half.
+2. **`un=died/untaken`**: enemy creeps that died within 700 of the living bot, and how many of those it did not
+   take. Arena, perfect cores: about 47 died within 700, 15 to 20 untaken. The reasons are `ns=` (never judged
+   takeable) and `try=` (tried and missed).
+3. **Pos 3 soak:** the plan's own stand-off (450) is now inside its last-hit allowance, so the "lane lost" spot is
+   in reach of what it is allowed to take.
+4. **Heal.** With nothing to heal with a bot now leaves at 25% (bottom rating) to 35% (top), not 17 to 27%.
+   **A teleport home is written but OFF** (`kl_tp_home`): the scroll has an 80 s cooldown, so teleporting home means
+   walking back, the same trip as walking home and teleporting back (what the bot does now). The test that covers
+   the trip showed it. The saving is in fewer trips, not a faster one.
+   Why a perfect core got to 5%: (a) the L16 safety budget, once spent (8% at the top), switched careful and
+   exposed off, so it stood in harass; (b) the home threshold was 17 to 27%. (b) is changed; (a) is how the budget
+   was specified and is unchanged: a perfect core that has spent its budget still only leaves for a named death or
+   the heal line.
+5. **Not done:** Outworld Destroyer's late swings (16 late; nothing found in the code beyond the one-second
+   forecast his attack needs; it wants a per-try log from a real game), the "shift sideways" form of the budget.
+
+## Arena gate (perfect hands, 8000, 2v2 with towers): still NOT met
+Heroes 70% (49 + 21), creeps 24%, towers 6%. Gate: 85% and 5%.
