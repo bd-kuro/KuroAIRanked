@@ -214,7 +214,11 @@ local function coreIntents(ctx, out)
 		-- last five seconds can do at once (Fight.BurstNear) against the health that is left:
 		--   under 1.1x: exposed. Out of the longest disable's range + 150 (Move.LaneSpot), no walking in.
 		--   under 0.8x and they are coming: back to the tower; home if under half health, regen or not.
-		if inLane and not F.shouldFight then
+		-- (a fight the read likes does not excuse standing there with a third of its health)
+		-- (the read saying "fight" while the bot is not fighting does not excuse it either: Viper stood in lane
+		-- losing 100 a second because its read liked the fight it was not in)
+		local fighting = m.intent ~= nil and m.intent.kind == "fight"
+		if inLane and (not fighting or me.hpPct < U.knob("kl_fight_min_hp", 0.35)) then
 			local B = Fight.BurstNear(ctx)
 			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) then
 				m.exposed = GameTime() + U.knob("kl_exposed_s", 2.5)
@@ -265,7 +269,7 @@ local function coreIntents(ctx, out)
 			m.healing = false
 			m.laneCareful = GameTime() + 6
 		end
-	elseif me.hpPct < healFrom and not F.shouldFight then
+	elseif me.hpPct < healFrom and (not F.shouldFight or me.hpPct < U.knob("kl_heal_hard", 0.15)) then
 		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
 		-- (and not with regen either when what is left is less than they can take at once)
@@ -274,6 +278,16 @@ local function coreIntents(ctx, out)
 	end
 	if m.healing then
 		out[#out + 1] = { kind = "heal", score = (F.seen or 0) > 0 and 0.8 or 0.72, src = "core", ttl = 2, why = string.format("hp %.0f%%", me.hpPct * 100) }
+	end
+	-- Hurt and being hit by creeps or a tower with no hero in sight (arena: Wraith King went from 424 to 14 in seven
+	-- seconds under their wave, intent "lane"): out of it.
+	if inLane and me.hpPct < U.knob("kl_creep_run_hp", 0.3) and (ctx.fountain == nil or U.dist(me.loc, ctx.fountain) > 2500) then
+		local okC, byC = pcall(bot.WasRecentlyDamagedByCreep, bot, 1.0)
+		local okT, byT = pcall(bot.WasRecentlyDamagedByTower, bot, 1.0)
+		if (okC and byC == true) or (okT and byT == true) then
+			out[#out + 1] = { kind = "retreat", score = 0.76, src = "core", ttl = 2, urgent = true, why = "creeps" }
+			m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 5)
+		end
 	end
 	-- (L8: Jugg left his creeps 19 times for a danger nobody was there to deal; each time cost a planned last hit.)
 	-- In lane only a danger that has held for two seconds.
