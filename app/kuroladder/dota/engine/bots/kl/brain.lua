@@ -96,7 +96,7 @@ function M.Context(bot)
 			ctx.fountain = U.toward(ctx.base, ctx.enemyBase, -1100)
 			-- (L11c/d: heal walks fired the watchdog 31 and 41 times a game. The point above is a guess behind
 			-- the Ancient; the home shop is where the fountain is.)
-			if SHOP_HOME ~= nil and GetShopLocation ~= nil then
+			if rawget(_G, "SHOP_HOME") ~= nil and rawget(_G, "GetShopLocation") ~= nil then
 				local okS, sl = pcall(GetShopLocation, ctx.team, SHOP_HOME)
 				if okS and sl ~= nil and type(sl.x) == "number" and (sl.x ~= 0 or sl.y ~= 0) then ctx.fountain = sl end
 			end
@@ -211,7 +211,10 @@ local function coreIntents(ctx, out)
 			-- (Arena, four seeds: at 25% health the cores died 1.5 to 2 times in five minutes; at 40% 1.2 to 1.5.)
 			dying = F.threatToMe * 3 > me.hp * U.knob("kl_lane_dying", 0.8) and onMe and not F.shouldFight
 				and me.hpPct < U.knob("kl_lane_dying_hp", 0.4)
-			if (onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45)) or (F.odds < 0.3 and me.hpPct < 0.6) then
+			-- (L11, six games: cores careful 30% of the lane or more averaged 0.47 of their band's last hits,
+			-- those under 20% averaged 0.63.) Careful only on real harm: hit by a hero and under 45%. Not on a
+			-- low read alone. Three seconds at a time.
+			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) then
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
@@ -264,8 +267,8 @@ local function coreIntents(ctx, out)
 				w.hp = me.hp
 				local dealt = ((ctx.stats.harass or 0) - w.dealt) * (me.dmg or 55)
 				local budget = U.knob("kl_budget", 0.18) + 0.14 * (P.aggr or 0.5)
-				if w.taken > budget * me.maxHp and dealt < w.taken / 3 then
-					m.budget = t + U.knob("kl_budget_s", 8)
+				if w.taken > budget * me.maxHp and dealt < w.taken / 3 and me.hpPct < U.knob("kl_budget_hp", 0.6) then
+					m.budget = t + U.knob("kl_budget_s", 5)
 					m.dmgW = nil
 				end
 				if m.budget ~= nil and t < m.budget then
@@ -277,6 +280,7 @@ local function coreIntents(ctx, out)
 					if near then m.laneCareful = math.max(m.laneCareful or 0, t + 1) else m.budget = nil end
 				end
 			end
+			m.killable = m.exposedOn and B.n > 0 and me.hp < B.burst
 			if m.exposedOn then
 				m.exposed = GameTime() + 0.5
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 1)
@@ -295,14 +299,14 @@ local function coreIntents(ctx, out)
 		end
 		-- focused in lane = stand well back for a while (the lane executor's careful spot), not a walk to the tower
 		if inLane and focused then
-			m.laneCareful = GameTime() + U.knob("kl_lane_focus_s", 6)
+			m.laneCareful = GameTime() + U.knob("kl_lane_focus_s", 3)
 			focused = false
 		end
 		if dying and inLane then
 			-- (heroes_fix: lane, 3 s retreat, lane, every few seconds.) After running for its life the bot stays
 			-- careful for a while instead of walking straight back in.
 			m.ranAt = GameTime()
-			m.laneCareful = GameTime() + U.knob("kl_lane_after_run_s", 8)
+			m.laneCareful = GameTime() + U.knob("kl_lane_after_run_s", 3)
 		end
 		if dying and inLane then m.guard = { at = GameTime(), burst = math.max(Fight.BurstNear(ctx).burst or 0, F.threatToMe * 3) } end
 		if dying or (not inLane and F.shouldLeave) then
@@ -350,7 +354,7 @@ local function coreIntents(ctx, out)
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
 		-- (and not with regen either when what is left is less than they can take at once)
 		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) or me.hp < 0.8 * Fight.BurstNear(ctx).burst then m.healing = true m.guard = nil
-		else m.laneCareful = GameTime() + 6 end
+		else m.laneCareful = GameTime() + 3 end
 	end
 	if m.healing then
 		out[#out + 1] = { kind = "heal", score = (F.seen or 0) > 0 and 0.8 or 0.72, src = "core", ttl = 2, why = string.format("hp %.0f%%", me.hpPct * 100) }
@@ -380,7 +384,18 @@ local function coreIntents(ctx, out)
 			-- in lane a fight is an all-in: only for a kill that is there, or when they come at the bot and it wins
 			local tg = F.target
 			local hurt = tg.hp ~= nil and tg.maxHp ~= nil and tg.maxHp > 0 and tg.hp / tg.maxHp < U.knob("kl_lane_kill_hp", 0.55)
-			if kc >= U.knob("kl_lane_kill", 0.7) and F.odds > 0.5 and hurt then
+			-- (L10i: Crystal Maiden called seven kills at 0.72 to 0.99 on Underlord and Skywrath, got none and died
+			-- four times.) A support goes for a lane kill only at 0.85 and with a core of its own within 900 of him.
+			local okKill = true
+			if (ctx.pos or 1) >= 4 then
+				okKill = kc >= U.knob("kl_lane_kill_sup", 0.85)
+				local with = false
+				for _, a in pairs(ctx.W.allies) do
+					if a.alive and a.unit ~= bot and (a.pos or 9) <= 3 and a.loc ~= nil and tg.loc ~= nil and U.dist(a.loc, tg.loc) < 900 then with = true end
+				end
+				okKill = okKill and with
+			end
+			if kc >= U.knob("kl_lane_kill", 0.7) and F.odds > 0.5 and hurt and okKill then
 				out[#out + 1] = { kind = "fight", score = 0.58 + 0.3 * kc, src = "core", ttl = 1.5, target = F.target, why = string.format("kill %.2f", kc) }
 			-- (not while a planned last hit is on its way: the answer waits for it)
 			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.65 and U.dist(me.loc, tg.loc) < me.range + 250 and m.try == nil then

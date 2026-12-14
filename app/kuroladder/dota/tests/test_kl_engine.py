@@ -984,6 +984,11 @@ function lane2(o)
 	local desires = { laning = 0.4, attack = 0.2, retreat = 0.1, farm = 0.9, roam = 0.9, push_bot = 0.9, team_roam = 0.9, roshan = 0.9, rune = 0.9, ward = 0.3 }
 	local calls, modes, thinks = {}, {}, {}
 	local function think(bot)
+		-- the fountain heals (5% of max health a second), as the game's does
+		local f = S.W.fountain[bot._team]
+		if bot._alive and f ~= nil and math.sqrt((bot._loc.x - f.x) ^ 2 + (bot._loc.y - f.y) ^ 2) < 600 then
+			bot._hp = math.min(bot._maxHp, bot._hp + bot._maxHp * 0.05 / 30)
+		end
 		E.Active(bot)
 		local best, bestD
 		for kind, d in pairs(desires) do

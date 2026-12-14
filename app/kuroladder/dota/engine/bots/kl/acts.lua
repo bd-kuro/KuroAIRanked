@@ -242,11 +242,18 @@ function M.lane(ctx, intent)
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc and U.dist(v.loc, me.loc) < max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + 150 then safe = false end
 		end
-		if not safe and not Attack.Busy(ctx) and not tryOn then
+		local due = false
+		if not ctx.mem.killable then
+			local r0, c0, w0 = Attack.LastHit(ctx, plan)
+			if r0 == "swing" then return true end
+			due = r0 == "prep" and w0 ~= nil and w0 < (me.melee and 1.5 or me.aps + 0.25)
+		end
+		if not safe and not due and not Attack.Busy(ctx) and not tryOn then
 			local spot = Move.LaneSpot(ctx, plan, nil)
 			if spot ~= nil and U.dist(me.loc, spot) > U.knob("kl_lane_dead", 70) then return Move.To(ctx, spot) end
 		end
-		if me.melee then plan.noWalk = true end
+		-- (L11: a careful core still walks in for a last hit that is due; only one they can take outright stays out)
+		if me.melee and ctx.mem.killable then plan.noWalk = true end
 	end
 	local res, creep, wait = Attack.LastHit(ctx, plan)
 	if res == "swing" then return true end
