@@ -1,7 +1,7 @@
 {
- "version": "1.9.18",
- "notes": "Ladder: the \"(GM) Diamond 1\" label is gone. Grandmaster is the top 50 players at or above the Masters line (4,680), and nobody under that line shows as a Grandmaster.\nWhat was wrong: Grandmaster members were only redrawn once a day, so a member who lost games and fell under the Masters line stayed a member until the next day and showed as \"(GM) Diamond 1\", sometimes below plain Diamond 1 players with more MMR.\nNow a member who falls under the line leaves Grandmaster straight away and is shown in the league their MMR says. Climb back over the line and you take a free Grandmaster seat again.",
+ "version": "1.9.19",
+ "notes": "Dota 2: new bot engine. Bots now play all 10 minutes of lane and the rest of the game with our own code, at the level of their rating (each bot plays within 600 of its MMR).\nOrders: type rosh, push top/mid/bot, def, back or group in chat and your bots answer \"ok\" and go. Pings on Roshan, buildings or your base call nearby bots; a caution ping backs them off. A bot that can't go says \"fighting\" or \"can't, low hp\".\nLate game: bots take high ground when clearly ahead, stop chasing into tier 4s and the fountain, group for sieges and Roshan, and no longer waste buybacks.\nDark Willow, Io, Lone Druid and Muerta can now be picked by bots.\nKnown rough edge: stunner supports still leave lane a little too often.",
  "file": "update/KuroLadder_update.zip",
- "size": 802252,
- "sha256": "d9bd0fe974ef55d0c5dd82dfcaf410760671d665b21a400509aedda8a9dba18f"
+ "size": 2290007,
+ "sha256": "5381ee52358fdf753f53a985ba6a78eff060942d0a4b075026eee069585dfdc1"
 }
