@@ -206,7 +206,8 @@ function M.lane(ctx, intent)
 		ctx.mem.dragAt = GameTime()
 		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
 	end
-	if ctx.mem.dragAt ~= nil and GameTime() - ctx.mem.dragAt < 1.2 and onMe >= 1 and not Attack.Busy(ctx) then
+	local reaggroed = ctx.mem.reaggroAt ~= nil and GameTime() - ctx.mem.reaggroAt > 0.15 and GameTime() - ctx.mem.reaggroAt < 1.6
+	if ctx.mem.dragAt ~= nil and GameTime() - ctx.mem.dragAt < (reaggroed and 1.8 or 1.2) and (onMe >= 1 or reaggroed) and not Attack.Busy(ctx) then
 		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))
 	end
 	-- for the trace: how far the bot stands from their creeps while it lanes, and how much of that time it is
@@ -271,6 +272,37 @@ function M.lane(ctx, intent)
 	end
 
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
+	-- (pro carry notes, lane.) Re-aggro: in an even or losing lane with the wave on their half, the carry orders an
+	-- attack on an enemy hero from outside that hero's spell range, their creeps turn on it, and it walks back
+	-- toward its own tower with them (the step back is the "wave has turned on the bot" rule above). The wave
+	-- then meets nearer our tower. Not while exposed, hurt, or with a last hit coming.
+	if not soon and ctx.mem.try == nil and (ctx.pos or 1) <= 3 and not exposed and me.hpPct > U.knob("kl_reaggro_hp", 0.6)
+		and U.knob("kl_reaggro", 1) == 1 and not Attack.Busy(ctx) and onMe == 0 and nE >= 2 then
+		local m = ctx.mem
+		local ta, te = ctx.towers.ally, ctx.towers.enemy
+		local ecR = Move.Centroid(ctx.creeps.enemy)
+		local pushed = ecR ~= nil and ta ~= nil and te ~= nil and U.valid(ta) and U.valid(te)
+			and U.dist(ecR, te:GetLocation()) + 300 < U.dist(ecR, ta:GetLocation())
+		if pushed and ctx.fight ~= nil and ctx.fight.odds < U.knob("kl_reaggro_odds", 0.58) and (m.reaggroAt == nil or GameTime() - m.reaggroAt > U.knob("kl_reaggro_cd", 9))
+			and Rating.Roll(bot, "reaggro", Rating.ByNerve(bot, 0.15, 0.9), 3.0) then
+			local best, bd
+			for _, v in ipairs(ctx.foes) do
+				if v.live and v.loc and v.unit ~= nil and U.seen(v.unit) then
+					local d = U.dist(v.loc, me.loc)
+					local keep = max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + 100
+					if d > keep and d < 1400 and (bd == nil or d < bd) then best, bd = v, d end
+				end
+			end
+			if best ~= nil then
+				m.reaggroAt = GameTime()
+				m.dragAt = GameTime()                           -- the walk back starts next frame
+				bot:Action_AttackUnit(best.unit, true)
+				ctx.acted = "reaggro"
+				ctx.stats.reaggro = (ctx.stats.reaggro or 0) + 1
+				return true
+			end
+		end
+	end
 	-- peel (review 8: the carries were punching bags while their own supports dealt plenty, to somebody else). A
 	-- support whose core has been hit by a hero in the last three seconds hits the hero that is on him.
 	if not soon and ctx.pos ~= nil and ctx.pos >= 4 and not exposed and Attack.Cooldown(ctx) <= 0.1 and U.knob("kl_peel", 1) == 1 then
@@ -336,6 +368,27 @@ function M.lane(ctx, intent)
 					return true
 				end
 			end
+		end
+	end
+	-- (pro carry notes, lane.) Level-up windows: just after reaching level 2, 3 or 6 with their laners still a level
+	-- behind, the carry trades; and with the lane ahead it hits whoever steps up. Both raise the plan's rate; how
+	-- surely the window is used is the rating's (Rating.ByNerve below).
+	do
+		local lvl = bot:GetLevel()
+		local m = ctx.mem
+		if m.lvlSeen ~= lvl then
+			if m.lvlSeen ~= nil and (lvl == 2 or lvl == 3 or lvl == 6) then m.lvlUpAt = GameTime() end
+			m.lvlSeen = lvl
+		end
+		local top = 0
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc and U.dist(v.loc, me.loc) < 1400 then top = max(top, v.level or 1) end
+		end
+		local window = m.lvlUpAt ~= nil and GameTime() - m.lvlUpAt < U.knob("kl_lvl_window", 25) and top > 0 and lvl > top
+		local ahead = ctx.fight ~= nil and ctx.fight.odds > U.knob("kl_punish_odds", 0.62)
+		if (window or ahead) and not exposed and me.hpPct > 0.5 and (ctx.pos or 1) <= 3 then
+			plan.harass = max(plan.harass or 0, U.knob("kl_window_harass", 0.45))
+			plan.window = window and "level" or "ahead"
 		end
 	end
 	if not soon and ctx.mem.try == nil and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then

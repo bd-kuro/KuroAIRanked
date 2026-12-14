@@ -1511,6 +1511,7 @@ def test_watchdog_frees_a_bot_that_stands_still_on_its_way_home(kind):
 
 @pytest.mark.xfail(strict=False, reason="L13 gate, not met: Sven's last hits in the mirror over 4 seeds were 20.8 / 18.0 / 21.2 / "
                    "26.5 at 3000 / 4500 / 6000 / 7500 (both cores together 18.8 / 19.9 / 19.5 / 28.8)")
+@pytest.mark.skipif(not os.environ.get("KL_SLOW"), reason="sixteen ten-minute arena games (about five minutes): KL_SLOW=1 to run")
 def test_gate_last_hits_rise_with_rating_in_the_mirror():
     """The PM's gate: in the 2v2 mirror (both sides at the same rating), ten minutes, four seeds, the carry's last
     hits rise with the rating: 3000 < 4500 < 6000 < 7500."""
