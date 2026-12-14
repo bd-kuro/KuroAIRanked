@@ -318,12 +318,14 @@ async function pagePlay() {
   const st = await refreshState(); const p = st.player; const c = st.current;
   if (c && ["found", "launching", "playing"].includes(c.phase)) startFlow(c);
   let banners = updateBanner();
+  // copies that took the 2.0 update in place still have no native window: point them at the installer
+  if (st.native === false) banners += `<div class="banner violet"><span><b>KuroLadder is now Kuro's AI Ranked System</b>, a real Windows app with its own window. Install it once to switch: your ladder, friends and settings come with you.</span><button class="btn red" onclick="window.open('https://github.com/bd-kuro/KuroLadder/releases/tag/v2.0.0', '_blank')">Get the installer</button></div>`;
   const sh = st.shared || {};
   const nf = null;
   if (sh.on && !sh.ok) banners += `<div class="banner">The shared ladder can't be reached right now${sh.error ? ": " + esc(sh.error) : "."} Ranked games can't start until it is back. <button class="btn" onclick="location.reload()">Try again</button></div>`;
   if (sh.on && sh.pending) banners += `<div class="banner violet">Your last result has not reached the shared ladder yet. It is being sent again automatically.</div>`;
   if (!st.sc2.found) banners += `<div class="banner">StarCraft II was not found on this PC. <button class="btn" onclick="go('settings')">Open settings</button></div>`;
-  if (st.sc2.maps < 3) banners += `<div class="banner">Map files are missing from the app's maps folder (${st.sc2.maps} of 3 found). Unzip KuroLadder again.</div>`;
+  if (st.sc2.maps < 3) banners += `<div class="banner">Map files are missing from the app's maps folder (${st.sc2.maps} of 3 found). Install Kuro's AI Ranked System again.</div>`;
   if (c && c.phase === "review") banners += `<div class="banner violet"><span>Your StarCraft II window from the last game is still open, so you can look around. It closes when you start the next game.</span><button class="btn" id="closesc2">Close it now</button>${c.result_id ? `<button class="btn" onclick="go('match/${c.result_id}')">Score screen</button>` : ""}</div>`;
   if (c && c.phase === "done" && c.error) banners += `<div class="banner">${esc(c.error)} <button class="btn" id="dismiss">OK</button></div>`;
   if (st.event && st.event.waiting) banners += `<div class="banner violet"><span><b>${esc(st.event.name)}</b>, ${esc(st.event.round)}: you play <b>${esc(st.event.opponent)}</b>${st.event.bo > 1 ? ` (best of ${st.event.bo}, ${st.event.score[0]}–${st.event.score[1]})` : ""}.</span><button class="btn red" id="playevent">Play this match</button><button class="btn" onclick="go('event/${st.event.id}')">Bracket</button></div>`;

@@ -1,7 +1,7 @@
 {
- "version": "1.9.19",
- "notes": "Dota 2: new bot engine. Bots now play all 10 minutes of lane and the rest of the game with our own code, at the level of their rating (each bot plays within 600 of its MMR).\nOrders: type rosh, push top/mid/bot, def, back or group in chat and your bots answer \"ok\" and go. Pings on Roshan, buildings or your base call nearby bots; a caution ping backs them off. A bot that can't go says \"fighting\" or \"can't, low hp\".\nLate game: bots take high ground when clearly ahead, stop chasing into tier 4s and the fountain, group for sieges and Roshan, and no longer waste buybacks.\nDark Willow, Io, Lone Druid and Muerta can now be picked by bots.\nKnown rough edge: stunner supports still leave lane a little too often.",
+ "version": "2.0.0",
+ "notes": "KuroLadder is now Kuro's AI Ranked System, a real Windows app with its own window instead of a browser page.\nTo switch, install it once: Play shows a \"Get the installer\" button (or open github.com/bd-kuro/KuroLadder/releases). Your ladder, friends and settings move over by themselves.\nUntil you install it, this update keeps your current window working as before.\nAlso in this version: every screen rebuilt natively, tables fit small windows, and the new name everywhere.",
  "file": "update/KuroLadder_update.zip",
- "size": 2290007,
- "sha256": "5381ee52358fdf753f53a985ba6a78eff060942d0a4b075026eee069585dfdc1"
+ "size": 2515311,
+ "sha256": "46576678c33a775a01b000044f65a241476e539e4151cc0feeee6222370910a6"
 }

@@ -12,6 +12,20 @@ import urllib.error
 import urllib.parse
 
 from . import brand as _brand
+
+_NATIVE = None
+
+
+def _native_ok():
+    """True when this copy's runtime can show the native window (it was installed with the installer)."""
+    global _NATIVE
+    if _NATIVE is None:
+        try:
+            from .qt.main import qt_missing
+            _NATIVE = qt_missing() is None
+        except Exception:
+            _NATIVE = False
+    return _NATIVE
 from .brand import NAME as APP_NAME
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -303,6 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             out = L.state()
             c = dev_cfg()
             out["dev"], out["dota"] = bool(c.get("admin_key")), bool(c.get("dota"))
+            out["native"] = _native_ok()
             return out
         if name == "dev_games":
             return dev_call("/admin/games", dict(name=q.get("name") or ""))
