@@ -1510,8 +1510,8 @@ def test_watchdog_frees_a_bot_that_stands_still_on_its_way_home(kind):
     assert r["stuck"] >= 1 and r["moved"] > 300, dict(r)
 
 
-@pytest.mark.xfail(strict=False, reason="L13 gate, not met: Sven's last hits in the mirror over 4 seeds were 20.8 / 18.0 / 21.2 / "
-                   "26.5 at 3000 / 4500 / 6000 / 7500 (both cores together 18.8 / 19.9 / 19.5 / 28.8)")
+@pytest.mark.xfail(strict=False, reason="rating gate, not strictly met: Sven's last hits in the mirror over 4 seeds were 21.5 / 27.5 / "
+                   "25.0 / 41.5 at 3000 / 4500 / 6000 / 7500 at L14 (20.8 / 18.0 / 21.2 / 26.5 at L13); 4 seeds move a mean by 3 to 5")
 @pytest.mark.skipif(not os.environ.get("KL_SLOW"), reason="sixteen ten-minute arena games (about five minutes): KL_SLOW=1 to run")
 def test_gate_last_hits_rise_with_rating_in_the_mirror():
     """The PM's gate: in the 2v2 mirror (both sides at the same rating), ten minutes, four seeds, the carry's last
@@ -1538,3 +1538,38 @@ def test_posture_thresholds_follow_the_rating(kind):
     # (a bot's form on the day moves its skill a little, so 3000 is "near 0", not 0)
     assert out[0][0] == 0 and out[1][0] < 0.15 and 0.25 < out[2][0] < 0.7 and out[3][0] == 1, out
     assert out[0][1] > out[2][1] > out[3][1] and abs(out[3][1] - 0.86) < 1e-6, out
+
+
+def test_last_hit_waits_out_a_hit_that_lands_with_its_own(kind):
+    """L14: with perfect hands the 2v2 cores landed 63 to 73% of their tries, because the plan was to land two
+    hundredths after the creeps' volley and hits in the same frame resolve in an order the bot does not control.
+    Predict.Window with a margin: a hit landing within the margin of the bot's own is not leaned on; the bot waits
+    for it (near), goes once it is past, and still goes at once when that hit would kill the creep anyway (a race)."""
+    a = lane(kind)
+    r = a.run(r"""
+        local P = require("bots/kl/predict")
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 100, still = true })
+        S.step(0.05)
+        local t = GameTime()
+        local real = P.Timeline
+        local function with(ev, f) P.Timeline = function() return ev end local ok, v = pcall(f) P.Timeline = real assert(ok, v) return v end
+        return S.as(hero, function()
+            local out = {}
+            -- a 54 volley 0.02 s before the bot's 0.40 landing: its 49 would take the creep only if the volley is in
+            local ev = { { t + 0.38, 54 } }
+            out.old = with(ev, function() return P.Window(hero, c, 49, 0.40, 1.0, 3, 0).go end)
+            local w = with(ev, function() return P.Window(hero, c, 49, 0.40, 1.0, 3, 0.07) end)
+            out.new, out.wait = w.go, w.wait
+            -- the volley well before the landing: go
+            out.clear = with({ { t + 0.20, 54 } }, function() return P.Window(hero, c, 49, 0.40, 1.0, 3, 0.07).go end)
+            -- in hand already (46 left) and a hit that would kill it lands with the bot's own: a race, go
+            c._hp = 46
+            out.race = with({ { t + 0.41, 54 } }, function() return P.Window(hero, c, 49, 0.40, 1.0, 3, 0.07).go end)
+            -- in hand and a small hit lands with the bot's own: wait for it, the creep will still be there
+            local w2 = with({ { t + 0.41, 18 } }, function() return P.Window(hero, c, 49, 0.40, 1.0, 3, 0.07) end)
+            out.near, out.nearGo = w2.near == true, w2.go
+            return out
+        end)
+    """)
+    assert r["old"] is True and r["new"] is False and r["wait"] is not None and r["clear"] is True, dict(r)
+    assert r["race"] is True and r["near"] is True and r["nearGo"] is False, dict(r)
