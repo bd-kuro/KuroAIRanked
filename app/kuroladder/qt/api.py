@@ -136,4 +136,16 @@ class Api(QObject):
                 self.error.emit(err)
             return
         if ok:
-            ok(res)
+            try:
+                ok(res)
+            except Exception as e:       # a bug drawing the answer: say so on the page instead of leaving it half drawn
+                import traceback
+                traceback.print_exc()
+                show = getattr(owner, "fail", None)
+                if callable(show) and shiboken6.isValid(owner):
+                    try:
+                        show(f"Something went wrong: {e}")
+                        return
+                    except Exception:
+                        pass
+                self.error.emit(f"Something went wrong: {e}")
