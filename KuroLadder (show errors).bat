@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
-echo Starting KuroLadder with errors shown. Close this window to quit the app.
-"runtime\python.exe" -m kuroladder
+echo Starting Kuro's AI Ranked System with errors shown. Close this window to quit the app.
+"runtime\python.exe" -m kuroladder.qt
 echo.
-echo KuroLadder stopped.
+echo The app stopped.
 pause
