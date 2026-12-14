@@ -983,8 +983,10 @@ end
 local PIT_DAY, PIT_NIGHT = nil, nil
 local function pitLoc(r)
 	if r ~= nil and r.loc ~= nil and r.hitAt ~= nil and DotaTime() - r.hitAt < 30 then return r.loc end
-	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(2980, -2816, 1107), Vector(-2984, 2349, 1092) end
-	if DotaTime() % 600 < 300 then return PIT_DAY end
+	-- (review 15, F19a replay: the day pit is the top-left one, and he stays there until 15:00; this had them swapped)
+	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(-2984, 2349, 1092), Vector(2980, -2816, 1107) end
+	local t = DotaTime()
+	if t < 900 or t % 600 < 300 then return PIT_DAY end
 	return PIT_NIGHT
 end
 local function isSupport(m)
@@ -1245,7 +1247,7 @@ function M.PlanMember(bot, goal)
 			if p.goal == "defend" then
 				local anc = GetAncient(bot:GetTeam())
 				local base = where ~= nil and anc ~= nil and GetUnitToLocationDistance(anc, where) < knob("smurf_def_base", 4500)
-				if not (near or base) and d > knob("smurf_def_far", 5000) then chance = chance * (1 - knob("smurf_def_skip", 0.7) * f) end
+				if not (near or base or M.Behind(bot)) and d > knob("smurf_def_far", 5000) then chance = chance * (1 - knob("smurf_def_skip", 0.7) * f) end
 			elseif not near then
 				chance = chance * (1 - knob("smurf_skip", 0.85) * f)
 			end
@@ -2156,6 +2158,11 @@ function M.Desire(kind, bot, d)
 				local okF, fS = pcall(M.Smurf, bot)
 				if okF and type(fS) == "number" and fS > 0 then mult = mult * (1 - (base == "push" and knob("smurf_push_cut", 0.35) or knob("smurf_roam_cut", 0.5)) * fS) end
 			end
+			if base == "fight" and DotaTime() > 60 * knob("smurf_fight_from", 16) then
+				-- and once he has items, a fight his team is in is his to win (SM3: his team lost 4-on-5 all game)
+				local okF, fS = pcall(M.Smurf, bot)
+				if okF and type(fS) == "number" and fS > 0 then mult = mult * (1 + knob("smurf_fight_gain", 0.3) * fS) end
+			end
 			if base == "fight" or base == "roam" then
 				local okM, mis = pcall(M.Misread, bot, s)
 				if okM and mis == "over" then mult = mult * knob("over_fight", 1.35) end
@@ -2218,6 +2225,8 @@ function M.SmurfDefend(bot, lane, d)
 	end
 	if tier == nil or tier >= 3 then return d end
 	if GetUnitToUnitDistance(bot, at) < knob("smurf_def_far", 5000) then return d end
+	-- a team that is behind needs him at its tier-2s
+	if tier == 2 and M.Behind(bot) then return d end
 	local cut = tier == 1 and knob("smurf_def_t1", 0.8) or knob("smurf_def_t2", 0.5)
 	return d * (1 - cut * f)
 end

@@ -332,15 +332,19 @@ end
 -- Is this a skill order the game allows? order = the fifteen ability points in the order taken (names), ult = the
 -- ultimate. Point k is spent at hero level LV[k]; level j of a basic ability needs hero level 2j-1, of the ultimate 6j.
 local LV = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18 }
-local function validOrder(order, ult)
+-- (A few ultimates open earlier: Meepo's Divided We Stand at 3 / 10 / 17. A row may also carry its own `ultLv`.)
+local ULT_LV = { meepo_divided_we_stand = { 3, 10, 17 } }
+M.ULT_LV = ULT_LV
+local function validOrder(order, ult, ultLv)
 	if #order ~= 15 then return false end
+	ultLv = (type(ultLv) == 'table' and ultLv) or ULT_LV[ult] or { 6, 12, 18 }
 	local have = {}
 	for k = 1, 15 do
 		local n = order[k]
 		local j = (have[n] or 0) + 1
 		have[n] = j
 		if n == ult then
-			if j > 3 or LV[k] < 6 * j then return false end
+			if j > 3 or LV[k] < (ultLv[j] or 6 * j) then return false end
 		else
 			if j > 4 or LV[k] < 2 * j - 1 then return false end
 		end
@@ -361,7 +365,7 @@ function M.Order(E)
 		if type(n) ~= 'string' then return nil end
 		out[k] = n
 	end
-	if not validOrder(out, E.ult) then return nil end
+	if not validOrder(out, E.ult, E.ultLv) then return nil end
 	return out
 end
 

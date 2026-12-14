@@ -195,8 +195,10 @@ local function visibleEmpty(i, c, minute)
 	cleared[i] = minute
 	return true
 end
+local campCap = nil          -- set for one pick: no camp further than this (a smurf still in his lane)
 local function nearestCamp(bot, range)
 	pcall(seeCamps, bot)
+	if campCap ~= nil then range = math.min(range, campCap) end
 	local minute, best, bestD = math.floor(DotaTime() / 60), nil, range
 	for i, c in ipairs(ownCamps(bot)) do
 		local gaveUp = bot.kuroCampSkip ~= nil and bot.kuroCampSkip.idx == i and DotaTime() - bot.kuroCampSkip.at < 60
@@ -319,6 +321,22 @@ local function onNow(bot, s)
 	return roll < share
 end
 
+-- Two or more of his team (or one right beside him) with enemy heroes on them, within smurf_fight_range.
+local function teamFighting(bot)
+	local n, close = 0, false
+	for i = 1, 5 do                  -- (GetNearbyHeroes reaches 1600 at most)
+		local a = GetTeamMember(i)
+		if a ~= nil and a ~= bot and not a:IsNull() and a:IsAlive() and GetUnitToUnitDistance(bot, a) < knob("smurf_fight_range", 3000) then
+			local foes = a:GetNearbyHeroes(1000, true, BOT_MODE_NONE)
+			if foes ~= nil and #foes > 0 then
+				n = n + 1
+				if GetUnitToUnitDistance(bot, a) < 1500 then close = true end
+			end
+		end
+	end
+	return n >= knob("smurf_fight_allies", 2) or close
+end
+
 -- The desire to farm this way right now, or nil to leave it to Open Hyper AI.
 function F.Desire(bot, base)
 	if okS and S and S.Closing then                 -- the team is closing out: nobody farms through it
@@ -401,12 +419,20 @@ function F.Desire(bot, base)
 	local f = smurf(bot)
 	local stop = knob("kfarm_end", 32)
 	if f > 0 then
-		start = math.min(start, start + (knob("smurf_start", 8.5) - start) * f)
+		-- (SM3, 3.0: from 8.5 the 6200 Ember spent 1.5 of his first 10 minutes in this loop, 76% of it walking to
+		-- camps, while the wave he left died to the 935 Kunkka's; real Immortal mids take a first camp at 10.7)
+		start = math.min(start, start + (knob("smurf_start", 10.5) - start) * f)
 		stop = stop + knob("smurf_end_add", 45) * f
 	end
 	if t < 60 * start or t > 60 * stop then return nil end
 	if not safe(bot) then return nil end
+	-- His team fighting near him: he leaves the camp for the fight (SM3: Ember 163 neutral kills, his team lost
+	-- 4-on-5 fights all game). From smurf_fight_from minutes; the fight itself is Open Hyper AI's.
+	if f > 0 and t > 60 * knob("smurf_fight_from", 16) and teamFighting(bot) then return nil end
+	campCap = nil
+	if f > 0 and t < 60 * knob("smurf_lane_until", 12) then campCap = knob("smurf_early_camp", 1800) end   -- only the camp beside his lane
 	local target = pick(bot)
+	campCap = nil
 	if target == nil then return nil end
 	bot.kuroFarm = target
 	-- committed: on its way to a camp it set off for, a bot keeps going unless something more pressing comes up

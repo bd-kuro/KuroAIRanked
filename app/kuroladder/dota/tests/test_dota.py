@@ -43,7 +43,7 @@ def test_install_and_lineup():
         c = lua.execute(src)
         assert c.KuroLineupId == "L-42" and c.Radiant_Names[1] == "Vex'ra" and c.Dire_Names[1] == "Grim\\wald"
         assert c.Allow_AI_GPT_Response is False and c.Radiant_Heros[1] == "npc_dota_hero_sven" and c.Dire_Heros[1] == "Random"
-        assert c.Ban[1] == "npc_dota_hero_dark_willow"
+        assert c.Ban[1] is None                # (the engine plays the heroes the old base could not: setup.BLOCKED_HEROES is empty)
 
 
 def test_lineup_seats():

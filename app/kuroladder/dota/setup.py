@@ -1,5 +1,6 @@
 """Finding Dota 2, installing the pinned bot script, the live-stats config, the console log line, and the lineup file."""
 
+import hashlib
 import os
 import re
 import secrets
@@ -11,13 +12,35 @@ from . import SCRIPT_VERSION
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPSTREAM_BOTS = os.path.join(HERE, "upstream", "bots")      # Open Hyper AI bots/ at the pinned commit (MIT)
 OVERLAY = os.path.join(HERE, "overlay")
+ENGINE = os.path.join(HERE, "engine")                       # the new engine: engine/bots/kl -> bots/kl (plus its own mode files)
 TEMPLATE = os.path.join(HERE, "customize_template.lua")
 MARKER = os.path.join("kuro", "KUROLADDER_PIN.txt")
 GSI_NAME = "gamestate_integration_kuroladder.cfg"
 LOG_NAME = "kuroladder_console.log"
 AUTOEXEC_LINE = "con_logfile " + LOG_NAME
-# Heroes Open Hyper AI lists as bugged. Bots never pick them.
-BLOCKED_HEROES = ["npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_lone_druid", "npc_dota_hero_muerta"]
+# Heroes Open Hyper AI lists as bugged. The engine (bots/kl) plays them with modules of their own (tested in
+# test_kl_heroes_all.py and test_kl_hero_<name>.py), so a hero stays blocked (never drafted, banned for the old base)
+# only while it has no engine module.
+OLD_BASE_BUGGED = ["npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_lone_druid", "npc_dota_hero_muerta"]
+BLOCKED_HEROES = [h for h in OLD_BASE_BUGGED
+                  if not os.path.isfile(os.path.join(ENGINE, "bots", "kl", "heroes", h[len("npc_dota_hero_"):] + ".lua"))]
+# What every game the app starts runs with (Customize.KuroKnobs). Every bot is played by our engine (bots/kl) under
+# full takeover (bot_generic.lua's Think; the fail-safe is kl/own/safe.lua, never the old base), illusions and summons
+# by its minion layer, and the person's chat and pings are read by the engine's team brain (kl/team/orders.lua).
+APP_ENGINE = "kl"
+APP_KNOBS = {"engine": 2, "kl_takeover": 1, "kl_minion": 1, "kl_lane_only": 0, "kl_orders_own": 1, "orders": 1, "order_pings": 1}
+# Test-game knobs that never go into an app game: trace lines in chat, trace pings, perfect hands, lane-only games.
+DEBUG_KNOB = re.compile(r"^(trace|trace_ping|trace_.*|kl_trace.*|kl_perfect|kl_lane_only)$")
+
+
+def app_knobs(extra=None):
+    """The knobs for an app game: APP_KNOBS, plus what the ladder learned (tune.knobs), never a debug knob."""
+    out = dict(APP_KNOBS)
+    for k, v in (extra or {}).items():
+        if k in APP_KNOBS or DEBUG_KNOB.match(str(k)):
+            continue
+        out[k] = v
+    return out
 
 
 # --------------------------------------------------------------------------- finding Dota
@@ -319,6 +342,23 @@ end
 _BUY_HOOK = ("local okKuroBuy, KuroBuyB = pcall(require, GetScriptDirectory()..'/kuro/builds')\n"
              "local function KuroBuy(kind) if okKuroBuy and type(KuroBuyB) == 'table' and KuroBuyB.Allow then return KuroBuyB.Allow(GetBot(), kind) end return true end"
              " -- KuroLadder: Town Portal Scrolls, wards and dust by skill\n")
+_CHAT_HOOK = """
+-- KuroLadder: the base script's own chat is replaced (13 Dec 2026, Will: the "support me / buy me a coffee" welcome
+-- lines are cringe in every game). No welcome or workshop lines, no robotic "we estimate the probability" lines, and
+-- the trash talk is kept human but without slurs. Every language falls back to these.
+local KuroChat = {
+	welcome_msgs = {}, fretbots_wel_msgs = {}, newer_version = "",
+	say_will_lose = "gg", say_will_lose_2 = "gg wp", say_will_win = "we win this", say_will_win_2 = "we got this",
+	got_first_blood = { "fb", "first blood", "ez", "nice", "lets go" },
+	got_a_kill = { "?", "ez", "too slow", "nice try", "sit", "next", "gg", "unlucky" },
+	got_big_kill = { "where's your team?", "who's next", "?", "free" },
+	got_big_kill_2 = { "rampage lets go", "?", "unreal" },
+	got_big_kill_3 = { "?", "gg", "too easy" },
+	kill_streak_ended = { "...", "unlucky", "wp", "my bad" },
+	say_end = { "gg", "gg wp", "ggwp end it" },
+	no_more_talking = { "busy, later", "focus game", "after the game" },
+}
+"""
 _DEFEND_HOOK = """
 -- KuroLadder: a smurf core leaves an outer tower far from him to his team (kuro/skill.lua SmurfDefend)
 do
@@ -329,6 +369,108 @@ do
 	end
 end
 """
+# The new engine (engine/bots/kl, installed as bots/kl). Every mode file is wrapped last, outside all other hooks:
+# for a bot that runs the engine (kl/entry.lua Active: lineup switch, default = heroes with a kl/heroes module) the
+# one mode that matches what the engine is doing reports a high desire and the others 0, and that mode's Think runs
+# the engine. For every other bot nothing is wrapped at all.
+_ENGINE_HOOK = """
+-- KuroLadder engine (bots/kl): for a bot that runs it, this mode mirrors what the engine is doing
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Active(GetBot()) then
+		local klD, klT = GetDesire, Think
+		function GetDesire() return KLE.ModeDesire('%(kind)s', GetBot(), klD, klT) end
+		if klT ~= nil or %(owned)s then
+			function Think() return KLE.ModeThink('%(kind)s', GetBot(), klT) end
+		end
+	end
+end
+"""
+_ENGINE_ABILITY_HOOK = """
+-- KuroLadder engine (bots/kl): an engine bot casts from its own loop; the old base keeps the items the engine has no rule for
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Active(GetBot()) then
+		local klA, klI = AbilityUsageThink, ItemUsageThink
+		function AbilityUsageThink() if KLE.AbilityThink(GetBot()) then return end return klA() end
+		function ItemUsageThink() if not KLE.ItemsFree(GetBot()) then return end return klI() end
+		-- full takeover (kl/entry.lua OwnsAll): the engine levels up and runs the courier itself
+		if KLE.OwnsAll then
+			local klL, klC = AbilityLevelUpThink, CourierUsageThink
+			if type(klL) == 'function' then function AbilityLevelUpThink() if KLE.OwnsAll(GetBot()) then return end return klL() end end
+			if type(klC) == 'function' then function CourierUsageThink() if KLE.OwnsAll(GetBot()) then return end return klC() end end
+		end
+		if type(BuybackUsageThink) == 'function' and KLE.Buyback then
+			local klB = BuybackUsageThink
+			function BuybackUsageThink() if KLE.Buyback(GetBot()) then return end return klB() end
+		end
+		if X and type(X.ConsiderItemDesire) == "table" then
+			local klNames = {}
+			for klName in pairs(X.ConsiderItemDesire) do klNames[#klNames + 1] = klName end
+			for _, klName in ipairs(klNames) do
+				local klFn = X.ConsiderItemDesire[klName]
+				X.ConsiderItemDesire[klName] = function(hItem)
+					if KLE.OwnsItem(GetBot(), klName) then return BOT_ACTION_DESIRE_NONE end
+					return klFn(hItem)
+				end
+			end
+		end
+	end
+end
+
+"""
+# (mode file, the engine's name for the mode, anchor as in HOOKS, does the engine own the mode's Think)
+ENGINE_MODES = [
+    ("mode_laning_generic.lua", "laning", None, True),
+    ("mode_attack_generic.lua", "attack", None, True),
+    ("mode_retreat_generic.lua", "retreat", "\nreturn X", True),
+    ("mode_farm_generic.lua", "farm", None, False),
+    ("mode_push_tower_top_generic.lua", "push_top", None, False),
+    ("mode_push_tower_mid_generic.lua", "push_mid", None, False),
+    ("mode_push_tower_bot_generic.lua", "push_bot", None, False),
+    ("mode_defend_tower_top_generic.lua", "defend_top", None, False),
+    ("mode_defend_tower_mid_generic.lua", "defend_mid", None, False),
+    ("mode_defend_tower_bot_generic.lua", "defend_bot", None, False),
+    ("mode_roam_generic.lua", "roam", None, True),
+    ("mode_team_roam_generic.lua", "team_roam", "X.GetDesire = GetDesire", False),
+    ("mode_roshan_generic.lua", "roshan", None, False),
+    ("mode_rune_generic.lua", "rune", None, False),
+    ("mode_ward_generic.lua", "ward", None, False),
+    ("mode_secret_shop_generic.lua", "secret_shop", None, False),
+    ("mode_side_shop_generic.lua", "side_shop", None, False),
+    ("mode_assemble_generic.lua", "assemble", None, True),
+    ("mode_outpost_generic.lua", "outpost", None, False),
+]
+ENGINE_HOOKS = [(f, anchor, _ENGINE_HOOK % dict(kind=kind, owned="true" if owned else "false")) for f, kind, anchor, owned in ENGINE_MODES]
+ENGINE_HOOKS.append(("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _ENGINE_ABILITY_HOOK))
+# Full takeover: bot_generic.lua's Think runs an engine bot alone (kl/entry.lua TakeoverThink); the old base's
+# purchases are switched off for it. Every other bot gets the old base's own bot_generic.lua unchanged below.
+_ENGINE_TAKEOVER_HOOK = """-- KuroLadder engine (bots/kl): full takeover. For a bot that runs the engine, Think here is the whole bot.
+local klTakeover = false
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.Takeover and GetBot() ~= nil and KLE.Takeover(GetBot()) then
+		function Think() return KLE.TakeoverThink(GetBot()) end
+		function MinionThink(hMinionUnit) return KLE.MinionThink(GetBot(), hMinionUnit) end
+		klTakeover = true
+	end
+end
+if klTakeover then return end
+"""
+_ENGINE_PURCHASE_HOOK = """
+-- KuroLadder engine (bots/kl): under full takeover the engine buys for its bots (kl/own/shop.lua)
+do
+	local okKL, KLE = pcall(require, GetScriptDirectory()..'/kl/entry')
+	if okKL and type(KLE) == 'table' and KLE.OwnsAll and type(ItemPurchaseThink) == 'function' then
+		local klP = ItemPurchaseThink
+		function ItemPurchaseThink() if KLE.OwnsAll(GetBot()) then return end return klP() end
+	end
+end
+
+"""
+ENGINE_HOOKS.append(("bot_generic.lua", "", _ENGINE_TAKEOVER_HOOK, "prepend"))
+ENGINE_HOOKS.append(("item_purchase_generic.lua", "X.ItemPurchaseThink = ItemPurchaseThink", _ENGINE_PURCHASE_HOOK))
+
 HOOKS = [  # (file, text to put the addition in front of, or None for the end of the file, addition)
     ("mode_farm_generic.lua", None, _DESIRE_HOOK % "farm"),
     ("mode_push_tower_top_generic.lua", None, _DESIRE_HOOK % "push_top"),
@@ -369,7 +511,15 @@ HOOKS = [  # (file, text to put the addition in front of, or None for the end of
     ("ability_item_usage_generic.lua", "X.AbilityLevelUpThink = AbilityLevelUpThink", _SMOKE_HOOK),
     ("item_purchase_generic.lua", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0", "and Item.GetItemCharges(bot, 'item_smoke_of_deceit') == 0 and KuroSmokeBuy()", "replace"),
     ("item_purchase_generic.lua", "\t-- Smoke of Deceit\n", "\tKuroSupBuy()\n\t-- Smoke of Deceit\n", "replace"),
+    # the base script's chat (KuroChat above): no welcome/workshop lines, no position announcements, no slurs
+    (os.path.join("FunLib", "localization.lua"), "function X.Get(key)", _CHAT_HOOK),
+    (os.path.join("FunLib", "localization.lua"), "    local res = localeSet[key] or Localization['en'][key]", "    local res = KuroChat[key]\n    if res == nil then res = localeSet[key] or Localization['en'][key] end", "replace"),
+    ("mode_laning_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('say_play_pos') .. J.GetPosition(bot), false)", "-- (KuroLadder: no \"I will play position\" line)", "replace"),
+    ("mode_laning_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('pos_select_closed'), true)", "-- (KuroLadder: no \"position selection closed\" line)", "replace"),
+    ("mode_farm_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('say_play_pos')..J.GetPosition(bot), false)", "-- (KuroLadder: no \"I will play position\" line)", "replace"),
+    ("mode_farm_generic.lua", "bot:ActionImmediate_Chat(Localization.Get('pos_select_closed'), true)", "-- (KuroLadder: no \"position selection closed\" line)", "replace"),
 ]
+HOOKS += ENGINE_HOOKS          # last: the engine's wrappers sit outside every other hook
 
 
 def apply_hooks(bots_dir):
@@ -402,11 +552,43 @@ def _copy_script(dest):
         os.makedirs(os.path.join(dest, rel), exist_ok=True)
         for f in files:
             shutil.copy2(os.path.join(base, f), os.path.join(dest, rel, f))
+    src = os.path.join(ENGINE, "bots")
+    for base, _, files in os.walk(src):
+        rel = os.path.relpath(base, src)
+        os.makedirs(os.path.join(dest, rel), exist_ok=True)
+        for f in files:
+            if f.endswith(".lua"):
+                shutil.copy2(os.path.join(base, f), os.path.join(dest, rel, f))
     apply_hooks(dest)
     pin = open(os.path.join(os.path.dirname(UPSTREAM_BOTS), "PINNED.txt"), encoding="utf-8").read().strip()
     with open(os.path.join(dest, MARKER), "w", encoding="utf-8") as f:
-        f.write("KuroLadder bot script %s\n%s\n" % (SCRIPT_VERSION, pin))
+        f.write("KuroLadder bot script %s\n%s\nbuild %s\n" % (SCRIPT_VERSION, pin, build_id()))
     return dest
+
+
+_BUILD_ID = None
+
+
+def build_id():
+    """A fingerprint of what _copy_script installs: the pinned script, our overlay, the engine (bots/kl) and the hooks.
+    Written into the marker, so a copy of the same version but other files (a test build, an older engine) is
+    replaced too, not only one of another version."""
+    global _BUILD_ID
+    if _BUILD_ID is None:
+        h = hashlib.sha1()
+        for root, only_lua in ((UPSTREAM_BOTS, False), (os.path.join(OVERLAY, "bots"), False), (os.path.join(ENGINE, "bots"), True)):
+            for base, dirs, files in os.walk(root):
+                dirs.sort()
+                for f in sorted(files):
+                    if only_lua and not f.endswith(".lua"):
+                        continue
+                    path = os.path.join(base, f)
+                    h.update(os.path.relpath(path, HERE).replace("\\", "/").encode("utf-8"))
+                    with open(path, "rb") as fh:
+                        h.update(fh.read())
+        h.update(repr(HOOKS).encode("utf-8"))
+        _BUILD_ID = h.hexdigest()[:12]
+    return _BUILD_ID
 
 
 def build_pinned(dest):
@@ -415,29 +597,56 @@ def build_pinned(dest):
     return _copy_script(dest)
 
 
-def installed_version(p):
+def _marker(p):
     try:
-        first = open(os.path.join(p["bots"], MARKER), encoding="utf-8").readline()
-        m = re.search(r"script (\S+)", first)
-        return m.group(1) if m else "unknown"
+        with open(os.path.join(p["bots"], MARKER), encoding="utf-8") as f:
+            return f.read()
     except OSError:
         return None
 
 
+def installed_version(p):
+    text = _marker(p)
+    if text is None:
+        return None
+    m = re.search(r"script (\S+)", text.split("\n", 1)[0])
+    return m.group(1) if m else "unknown"
+
+
+def installed_build(p):
+    m = re.search(r"^build (\S+)", _marker(p) or "", flags=re.M)
+    return m.group(1) if m else None
+
+
 def install_script(p):
-    """Put our pinned script in vscripts/bots. A bots folder that isn't ours is moved aside, never deleted."""
+    """Put our script (the pinned Open Hyper AI base, our overlay and the engine in bots/kl) in vscripts/bots. A copy
+    of ours of another version or build is replaced; a bots folder that isn't ours is moved aside, never deleted.
+    The new copy is built beside the old one and swapped in, so a failed install leaves the old folder as it was."""
     have = installed_version(p)
-    if have == SCRIPT_VERSION:
+    if have == SCRIPT_VERSION and installed_build(p) == build_id():
         return dict(changed=False, version=have)
-    backup = None
-    if os.path.isdir(p["bots"]):
-        if have is None:
-            backup = p["bots"] + "_backup_" + time.strftime("%Y%m%d_%H%M%S")
-            os.rename(p["bots"], backup)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    new = p["bots"] + ".kl_new"
+    if os.path.isdir(new) and not os.path.islink(new):
+        shutil.rmtree(new, ignore_errors=True)
+    _copy_script(new)
+    backup = old = None
+    if os.path.lexists(p["bots"]):
+        if have is None or os.path.islink(p["bots"]):
+            backup = p["bots"] + "_backup_" + stamp      # not ours (or a link someone made): kept as it is
+            dest = backup
         else:
-            shutil.rmtree(p["bots"])                # an older copy of our own script
-    _copy_script(p["bots"])
-    return dict(changed=True, version=SCRIPT_VERSION, backup=backup)
+            old = p["bots"] + ".kl_old_" + stamp           # an older copy of our own script
+            dest = old
+        try:
+            os.rename(p["bots"], dest)
+        except OSError as e:
+            shutil.rmtree(new, ignore_errors=True)
+            raise ValueError("Could not replace the bot script in %s (is Dota 2 running? Close it and try again): %s" % (p["bots"], e))
+    os.rename(new, p["bots"])
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+    return dict(changed=True, version=SCRIPT_VERSION, build=build_id(), backup=backup, was=have)
 
 
 # --------------------------------------------------------------------------- live stats (Game State Integration)
@@ -490,7 +699,7 @@ def _lua_list(items):
 
 
 def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dire_heroes=None, template=TEMPLATE,
-                  skill=None, knobs=None, human_role=None, traits=None, seats=None):
+                  skill=None, knobs=None, human_role=None, traits=None, seats=None, engine=None):
     """Open Hyper AI's Customize file with our names, picks and id. Heroes: internal names or 'Random'."""
     s = open(template, encoding="utf-8").read()
 
@@ -524,6 +733,11 @@ def render_lineup(lineup_id, radiant_names, dire_names, radiant_heroes=None, dir
             rows = seats.get(side) or {}
             extra += "    %s = {\n" % side + "".join("        [%d] = %s,\n" % (int(r), seat(rows[r])) for r in sorted(rows, key=int) if 1 <= int(r) <= 5) + "    },\n"
         extra += "}\n"
+    if engine:          # which bots run the new engine (bots/kl): "kl" / "base" for everyone, or by hero / team / default.
+        # Absent: a bot runs it when its hero has a kl/heroes module (kl/entry.lua).
+        if isinstance(engine, str):
+            engine = {"default": engine}
+        extra += "Customize.KuroEngine = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), _lua_str(v)) for k, v in engine.items() if v in ("kl", "base")) + "}\n"
     if knobs:
         extra += "Customize.KuroKnobs = {\n" + "".join("    [%s] = %s,\n" % (_lua_str(k), float(v)) for k, v in knobs.items()) + "}\n"
     sub(r"\nreturn Customize", "\n" + extra + "\nreturn Customize")

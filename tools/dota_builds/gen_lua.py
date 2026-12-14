@@ -70,6 +70,10 @@ for k, v in sorted(C["curves"].items()):
     if v: head.append("\t%s = { %s }," % (k, ", ".join(str(x) for x in v)))
 head += ["},", "-- what players of the lower medals buy on heroes the best players do not buy it on, and how often",
          "pub = {"] + ["\t%s = { %s }," % (c, ", ".join("{ %s, %d }" % (q(n), k) for n, k in v)) for c, v in sorted(C["pub"].items())] + ["},", "heroes = {"]
-text = "\n".join(head + lines + ["},", "}", ""])
+# the heroes the main pipeline leaves out (extra_heroes.py, from its cached downloads in $KL_BUILDS_DATA/raw), first
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import extra_heroes
+extra = extra_heroes.lua_lines(VALID | {"item_double_branches", "item_double_tango", "item_double_circlet", "item_double_gauntlets"})
+text = "\n".join(head + extra + lines + ["},", "}", ""])
 open(OUT, "w", encoding="utf-8", newline="\n").write(text)
 print(OUT, len(text), "bytes;", nroles, "hero-roles (%d own, %d borrowed)" % (own, borrowed), len(partsmap), "part entries")

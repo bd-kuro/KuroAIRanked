@@ -16,7 +16,7 @@ import time
 
 from ..core import SOFT_PULL, data_dir, hard_act, season_name
 from ..roster import make_name
-from . import SCRIPT_VERSION, setup, sim as dsim, tune, watch
+from . import SCRIPT_VERSION, draft, setup, sim as dsim, tune, watch
 from ..social import DB as _DB
 from .social import Social
 from .cup import Cups
@@ -26,6 +26,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEROES = json.load(open(os.path.join(HERE, "heroes.json"), encoding="utf-8"))
 GSI_PORT = 47816
 PLACEMENTS = 5
+# The level a bot plays at in your game (its hidden playing level, sim.play_skill) is held near its rating, as real
+# matchmaking keeps a player's actual level close to his MMR: inside LOBBY_SKILL_BAND of its MMR it is its own level;
+# a level further out (a bot far off its rating on the world's clock) becomes a gaussian draw (sd LOBBY_SKILL_SD) on
+# its own side of its MMR, inside the band. A bot's habit and leanings are untouched.
+LOBBY_SKILL_BAND = 600.0
+LOBBY_SKILL_SD = 300.0
 ROSTER_SIZE = 5000
 
 # Dota's medals. The first seven have 5 stars each; Immortal has none.
@@ -65,6 +71,21 @@ def bot_traits(bot_id, habit, skill=None):
     t = dict((k, round(max(0.0, min(1.0, v)), 2)) for k, v in t.items())
     t.update(HABIT_TRAITS.get(habit, {}))       # a habit is who the bot is, at any level
     return t
+
+
+def lobby_skill(mmr, play, rng, band=None, sd=None):
+    """A bot's playing level in a found game: its hidden level held within `band` of its MMR (LOBBY_SKILL_BAND)."""
+    band = LOBBY_SKILL_BAND if band is None else band
+    sd = LOBBY_SKILL_SD if sd is None else sd
+    dev = float(play) - float(mmr)
+    if band <= 0:
+        dev = 0.0
+    elif abs(dev) > band:
+        x = band + 1
+        while x > band:                                 # a half-gaussian on the side it was off to, inside the band
+            x = abs(rng.gauss(0.0, sd))
+        dev = x if dev > 0 else -x
+    return max(dsim.SKILL_MIN, min(dsim.SKILL_MAX, float(mmr) + dev))
 
 
 def lineup_seats(c):
@@ -463,20 +484,25 @@ class DotaLadder:
                 b = seats.get(role) if side is team else eseats.get(role)
                 b = b or self._bots_near(mmr + rng.gauss(0, 120), role, 1, used, rng)[0]
                 used.add(b["id"])
-                pool = [h for h in b["pool"] if h not in heroes] or \
-                       [h for h, d in HEROES.items() if d["pos"][role - 1] >= 30 and not d["weak"] and h not in heroes and h not in setup.BLOCKED_HEROES]
-                # a small pool with a main: the first hero of a bot's pool is its signature pick about half the time,
-                # the second a quarter, and so on (only among the ones still free)
-                own = [h for h in b["pool"] if h in pool]
-                hero = rng.choices(own, weights=[POOL_WEIGHTS[min(b["pool"].index(h), len(POOL_WEIGHTS) - 1)] for h in own])[0] if own else rng.choice(pool)
-                heroes.add(hero)
-                side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=hero,
-                                 habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party))
+                side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=None,
+                                 habit=b["habit"], skill=round(lobby_skill(b["mmr"], self.sim.play_skill(b), rng)), party=side is team and b["id"] in in_party,
+                                 _pool=list(b["pool"])))
             for role in sorted(ROLES):
                 if role != p.get("role", 2):
                     pick(role, team)
             for role in sorted(ROLES):
                 pick(role, enemy)
+            # the draft (draft.py): each bot picks from its own pool (its signature about half the time), and the better
+            # it is the more it picks for its team's line-up and against theirs; supports first, cores last
+            picks = draft.draft([dict(role=x["role"], mmr=x["skill"], pool=x["_pool"]) for x in team],
+                                [dict(role=x["role"], mmr=x["skill"], pool=x["_pool"]) for x in enemy],
+                                rng, taken=heroes, blocked=setup.BLOCKED_HEROES)
+            for side, key in ((team, "ours"), (enemy, "theirs")):
+                for x in side:
+                    pool = x.pop("_pool")
+                    x["hero"] = picks.get((key, x["role"])) or next((h for h in pool if h not in heroes), None) or \
+                        rng.choice([h for h, d in HEROES.items() if d["pos"][x["role"] - 1] >= 30 and not d["weak"] and h not in heroes and h not in setup.BLOCKED_HEROES])
+                    heroes.add(x["hero"])
             avg_enemy = sum(b["mmr"] for b in enemy) / 5
             enemy_skill = sum(b["skill"] for b in enemy) / 5
             self.current = dict(phase="found", lineup_id="KL-" + secrets.token_hex(4), ts=time.time(), team=team, enemy=enemy,
@@ -565,7 +591,7 @@ class DotaLadder:
                                skill=dict([(b["hero"], b.get("skill", b["mmr"])) for b in c["team"] + c["enemy"]],
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
-                               knobs=tune.knobs(self.kv("learned", {})) or None,
+                               knobs=setup.app_knobs(tune.knobs(self.kv("learned", {}))), engine=setup.APP_ENGINE,
                                traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"), b.get("skill", b["mmr"]))) for b in c["team"] + c["enemy"]),
                                seats=lineup_seats(c))
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,
