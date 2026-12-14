@@ -1045,3 +1045,32 @@ change that moves it within the spread of four seeds.
 The 25 to 35% line of L17 sent a 6000 Sven home often enough to fail the death gate's away bound (23% away, 4700
 hero damage taken); at 22 to 30% he is away 12% with 0.5 deaths. The last row of the table is with that and prolane
 9dd153f merged (no conflicts).
+
+
+# Addendum 18: L19 (step 4 and the cover spot)
+
+1. **Budget, sideways.** Once the safety budget is spent and nobody can take the bot outright, careful and exposed no
+   longer just switch off: `mem.sideways` is set and the lane spot moves to the side of the wave away from the
+   nearest enemy hero (160 further out).
+2. **Role stand-back booked.** A "safe" posture or a stand-off over 100 from the role layer (spike skip, soak,
+   weak-lane spot) and the overrun no-walk are booked as `role` (the fifth number of `aw=`). Turning them into the
+   sideways spot once the budget is spent is written but OFF (`kl_away_role`): with it on, four seeds at 6000 gave the
+   offlaner 2.2 deaths against 1.5.
+3. **Cover.** The lane spot did not use the creep line: its side was fixed by the player's seat. Now, with a ranged
+   enemy hero within 1300 of the wave, the bot stands on the side away from him and behind its own creeps as he
+   sees them (170 past their centre), never further from their creeps than it can last-hit from (330 for melee,
+   range + 60 for ranged). How exactly follows the rating (30% of the way at the bottom, all of it at the top).
+
+## Arena (4 seeds, 10 min): no gain I can show
+| | 13024c1 | now |
+|---|---|---|
+| 8000 perfect: heroes / creeps / towers | 78% / 16% / 5% | 77% (36 + 41) / 18% / 6% |
+| 6000 Sven: last hits / away / deaths / hero damage taken | 28 / 12% / 0.5 / 3980 | 32 / 20% / 0.5 / 4720 |
+| 6000 Wraith King: last hits / deaths | 28 / 1.5 | 29 / 1.2 |
+
+- With cover off (`kl_cover 0`) one run gave Sven 5100 taken and 17% away; with it on 4400 to 4800 and 19 to 21%.
+  Four seeds do not separate these.
+- The arena's supports hit a carry from 575 to 600 with creeps in between at 100 to 250 from him: a spot 170 behind
+  the creep centre is still inside their range, so in this arena cover costs them nothing. Whether real supports
+  (who draw creep aggro when they shoot from inside 500 of our creeps) are deterred is a question for a real game.
+- The ceiling gate is still not met (77 to 78% against 85%).
