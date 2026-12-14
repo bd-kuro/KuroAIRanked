@@ -1,0 +1,4 @@
+# Added to the bundled runtime (runtime\Lib\site-packages) by build_installer.ps1, for Python 3.12 on Windows x64.
+# The native window (Qt). Pinned: a new Qt is tried on a Windows PC before it goes into an installer.
+PySide6-Essentials==6.8.3
+shiboken6==6.8.3

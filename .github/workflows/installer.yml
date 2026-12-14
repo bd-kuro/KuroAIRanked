@@ -1,0 +1,40 @@
+# Builds the Windows installer on a Windows runner. Run it by hand (Actions -> Build installer -> Run workflow) or by
+# pushing a branch named native* / main. The installer is attached to the run as an artifact; nothing is released.
+name: Build installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [native, main]
+    paths: [app/**, installer/**, .github/workflows/installer.yml]
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --version=6.6.1 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { choco install innosetup -y --no-progress }
+      - name: Base release (runtime and maps)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.1 --repo ${{ github.repository }} --pattern "KuroLadder_*.zip" --dir base_zip
+          $zip = Get-ChildItem base_zip -Filter *.zip | Select-Object -First 1
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath base
+          $rt = Get-ChildItem base -Recurse -Filter pythonw.exe | Select-Object -First 1
+          "BASE=$(Split-Path -Parent (Split-Path -Parent $rt.FullName))" | Out-File -Append $env:GITHUB_ENV
+      - name: Build
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 -BaseDir "$env:BASE" -Python (Get-Command python).Source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KuroAIRanked-Setup
+          path: installer/Output/*
+          retention-days: 30

@@ -1,30 +1,28 @@
 <#
-Builds the KuroLadder Windows installer (KuroLadder-Setup-<version>.exe).
+Builds the Windows installer for Kuro's AI Ranked System (KuroAIRanked-Setup-<version>.exe).
 
-What you need on the Windows PC that builds it (once):
+Usually run by GitHub Actions (.github/workflows/installer.yml) on a Windows runner. To run it on a PC you need:
   1. Inno Setup 6.6 or newer:        winget install JRSoftware.InnoSetup
-  2. Any Python 3.9+ with pip:       winget install Python.Python.3.12
-     (only used to download the desktop-window packages; the installer ships the app's own runtime)
-  3. git (only for -AppFromRepo).
-  4. An unzipped KuroLadder release folder: the one with runtime\pythonw.exe and maps\ in it. This is where
-     the Python runtime and the maps come from (they are not in the repository).
+  2. Any Python 3.12 with pip:       winget install Python.Python.3.12
+     (only used to download packages; the installer ships the app's own runtime)
+  3. git.
+  4. A release folder: an unzipped full release (the one with runtime\pythonw.exe and maps\ in it). The Python
+     runtime and the maps come from there (they are not in the repository).
 
-Build:
   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 -BaseDir "C:\Games\KuroLadder"
-    -> takes the app code from update\KuroLadder_update.zip (what in-app updates install), so the installer
-       matches the released version. That zip must already contain app\kuroladder\desktop.py.
-  ... -BaseDir "C:\Games\KuroLadder" -AppFromRepo
-    -> takes the app code from this repository's committed files instead (to try a build before a release).
 
-Options: -UpdateZip <zip>  -OutDir <folder>  -Iscc <path to ISCC.exe>  -Python <python.exe>
-Output:  installer\Output\KuroLadder-Setup-<version>.exe (and its SHA-256).
+The app code is this repository's committed files (no tests, no developer tools). The runtime gets the native
+window (Qt, requirements-window.txt) and, if it is not there yet, the Dota replay reader (requirements-dota.txt).
+Before compiling, the bundled runtime must import the window, the engine, the StarCraft II bot library and the
+replay reader, and open every page module without a screen; otherwise the build stops.
+
+Options: -OutDir <folder>  -Iscc <path to ISCC.exe>  -Python <python.exe>
+Output:  installer\Output\KuroAIRanked-Setup-<version>.exe (and its SHA-256 in a .sha256 file next to it).
 The staged files are left in installer\build\stage so you can look at exactly what went in.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$BaseDir,
-    [string]$UpdateZip = "",
-    [switch]$AppFromRepo,
     [string]$OutDir = "",
     [string]$Iscc = "",
     [string]$Python = ""
@@ -35,12 +33,10 @@ Set-StrictMode -Version 2.0
 
 $Here = $PSScriptRoot
 $Repo = Split-Path -Parent $Here
-if (-not $UpdateZip) { $UpdateZip = Join-Path $Repo "update\KuroLadder_update.zip" }
 if (-not $OutDir) { $OutDir = Join-Path $Here "Output" }
 $Build = Join-Path $Here "build"
 $Stage = Join-Path $Build "stage"
-$Wheels = Join-Path $Build "wheels"
-$Req = Join-Path $Here "requirements-desktop.txt"
+$Extra = Join-Path $Build "extra"
 
 function Step($msg) { Write-Host ""; Write-Host "== $msg" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host ""; Write-Host "FAILED: $msg" -ForegroundColor Red; exit 1 }
@@ -48,31 +44,23 @@ function Fail($msg) { Write-Host ""; Write-Host "FAILED: $msg" -ForegroundColor 
 # ---------------------------------------------------------------- tools
 Step "Checking tools"
 $BaseDir = (Resolve-Path $BaseDir).Path
-if (-not (Test-Path (Join-Path $BaseDir "runtime\pythonw.exe"))) {
-    Fail "$BaseDir has no runtime\pythonw.exe. Point -BaseDir at an unzipped KuroLadder release folder."
-}
+if (-not (Test-Path (Join-Path $BaseDir "runtime\pythonw.exe"))) { Fail "$BaseDir has no runtime\pythonw.exe. Point -BaseDir at an unzipped full release." }
 if (-not (Test-Path (Join-Path $BaseDir "maps"))) { Write-Host "warning: $BaseDir has no maps folder" -ForegroundColor Yellow }
 
 if (-not $Iscc) {
-    $cands = @(
-        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
-    )
-    foreach ($c in $cands) { if ($c -and (Test-Path $c)) { $Iscc = $c; break } }
-    if (-not $Iscc) {
-        $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
-        if ($cmd) { $Iscc = $cmd.Source }
+    foreach ($c in @((Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"), (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+                     (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"))) {
+        if ($c -and (Test-Path $c)) { $Iscc = $c; break }
     }
+    if (-not $Iscc) { $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue; if ($cmd) { $Iscc = $cmd.Source } }
 }
-if (-not $Iscc -or -not (Test-Path $Iscc)) { Fail "Inno Setup's ISCC.exe was not found. Install Inno Setup 6.6+ (winget install JRSoftware.InnoSetup) or pass -Iscc." }
+if (-not $Iscc -or -not (Test-Path $Iscc)) { Fail "Inno Setup's ISCC.exe was not found (winget install JRSoftware.InnoSetup, or pass -Iscc)." }
 Write-Host "Inno Setup: $Iscc"
 
-# a Python with pip, to fetch the desktop-window packages (not the runtime that gets installed)
 $PyCmd = @()
 if ($Python) { $PyCmd = @($Python) }
 else {
-    foreach ($try in @(@("py", "-3"), @("python"))) {
+    foreach ($try in @(@("py", "-3.12"), @("python"))) {
         try {
             $rest = @(); if ($try.Count -gt 1) { $rest = $try[1..($try.Count - 1)] }
             & $try[0] @rest -m pip --version *> $null
@@ -80,7 +68,7 @@ else {
         } catch { }
     }
 }
-if ($PyCmd.Count -eq 0) { Fail "No Python with pip found. Install Python 3.9+ (winget install Python.Python.3.12) or pass -Python." }
+if ($PyCmd.Count -eq 0) { Fail "No Python with pip found (winget install Python.Python.3.12, or pass -Python)." }
 function Invoke-Py {
     $rest = @(); if ($PyCmd.Count -gt 1) { $rest = $PyCmd[1..($PyCmd.Count - 1)] }
     & $PyCmd[0] @rest @args
@@ -88,69 +76,92 @@ function Invoke-Py {
 }
 Write-Host "Python for pip: $($PyCmd -join ' ')"
 
-# ---------------------------------------------------------------- stage the app
+# ---------------------------------------------------------------- stage
 Step "Staging files in $Stage"
 if (Test-Path $Build) { Remove-Item -Recurse -Force $Build }
-New-Item -ItemType Directory -Force -Path $Stage, $Wheels | Out-Null
-
-# the release folder: runtime, maps, launchers. Not its save data or anything local.
-robocopy $BaseDir $Stage /E /XD __pycache__ (Join-Path $BaseDir "data") (Join-Path $BaseDir "update") (Join-Path $BaseDir "installer") (Join-Path $BaseDir ".git") `
-    /XF dev.json my_links.json *.kl_new *.pyc app.port app.starting /NFL /NDL /NJH /NJS /NP | Out-Null
+New-Item -ItemType Directory -Force -Path $Stage, $Extra | Out-Null
+# the release folder: runtime and maps. Not its app code (the repository's is newer), save data or anything local.
+robocopy $BaseDir $Stage /E /XD __pycache__ (Join-Path $BaseDir "app") (Join-Path $BaseDir "data") (Join-Path $BaseDir "update") `
+    (Join-Path $BaseDir "installer") (Join-Path $BaseDir ".git") /XF dev.json my_links.json *.kl_new *.pyc app.port app.starting *.bat `
+    /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "robocopy failed ($LASTEXITCODE)" }
 
-if ($AppFromRepo) {
-    Write-Host "App code: committed files of $Repo"
-    $files = (& git -C $Repo ls-files -z app KuroLadder.bat "KuroLadder (show errors).bat" README.txt) -split "`0"
-    if ($LASTEXITCODE -ne 0) { Fail "git ls-files failed" }
-    $n = 0
-    foreach ($f in $files) {
-        if (-not $f) { continue }
-        # same choice as the update file: no tests, no developer tools
-        if ($f -match '/tests/' -or $f -like 'app/kuroladder/dota/tools/*') { continue }
-        $src = Join-Path $Repo ($f -replace '/', '\')
-        $dst = Join-Path $Stage ($f -replace '/', '\')
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Copy-Item -LiteralPath $src -Destination $dst -Force
-        $n++
-    }
-    Write-Host "$n files"
-} else {
-    if (-not (Test-Path $UpdateZip)) { Fail "$UpdateZip not found (or use -AppFromRepo)" }
-    Write-Host "App code: $UpdateZip"
-    Expand-Archive -LiteralPath $UpdateZip -DestinationPath $Stage -Force
+$files = (& git -C $Repo ls-files -z app README.txt "KuroLadder.bat" "KuroLadder (show errors).bat") -split "`0"
+if ($LASTEXITCODE -ne 0) { Fail "git ls-files failed" }
+$n = 0
+foreach ($f in $files) {
+    if (-not $f) { continue }
+    if ($f -match '/tests/' -or $f -like 'app/kuroladder/dota/tools/*' -or $f -like 'app/kuroladder/qt/QT_GUIDE.md') { continue }
+    $src = Join-Path $Repo ($f -replace '/', '\')
+    $dst = Join-Path $Stage ($f -replace '/', '\')
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    $n++
 }
-if (-not (Test-Path (Join-Path $Stage "app\kuroladder\desktop.py"))) {
-    Fail "The app code has no app\kuroladder\desktop.py (the update file predates the desktop app). Build a new update file first, or use -AppFromRepo."
-}
+Write-Host "$n app files from the repository"
 
 $coreLine = Select-String -Path (Join-Path $Stage "app\kuroladder\core.py") -Pattern '^VERSION = "([^"]+)"' | Select-Object -First 1
 if (-not $coreLine) { Fail "VERSION not found in app\kuroladder\core.py" }
 $Version = $coreLine.Matches[0].Groups[1].Value
 Write-Host "Version: $Version"
 
-# ---------------------------------------------------------------- desktop window packages into the runtime
-Step "Adding pywebview to the bundled runtime"
+# ---------------------------------------------------------------- packages into the runtime
 $Runtime = Join-Path $Stage "runtime"
+$PyRt = Join-Path $Runtime "python.exe"
 $SitePkgs = Join-Path $Runtime "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $SitePkgs | Out-Null
-$RtVer = (& (Join-Path $Runtime "python.exe") -B -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()
+$RtVer = (& $PyRt -B -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()
 if ($LASTEXITCODE -ne 0 -or -not $RtVer) { Fail "the bundled runtime\python.exe did not run" }
 Write-Host "Bundled runtime: Python $RtVer"
 
-# proxy_tools (a pywebview dependency) is only published as source: build its wheel here (pure Python)
-$pt = (Select-String -Path $Req -Pattern '^proxy_tools==' | Select-Object -First 1).Line
-Invoke-Py -m pip wheel --no-deps --no-cache-dir -w $Wheels $pt
-# everything else as Windows wheels for the bundled runtime's Python version, exactly the pinned set
-Invoke-Py -m pip install --target $SitePkgs --platform win_amd64 --python-version $RtVer --implementation cp `
-    --only-binary=:all: --find-links $Wheels --no-deps --no-compile --upgrade --no-warn-script-location -r $Req
+Step "Adding the native window (Qt) to the bundled runtime"
+Invoke-Py -m pip install --target $SitePkgs --platform win_amd64 --python-version $RtVer --implementation cp --only-binary=:all: `
+    --no-deps --no-compile --upgrade --no-warn-script-location -r (Join-Path $Here "requirements-window.txt")
+# the old desktop window's packages are not needed any more
+foreach ($old in @("webview", "pywebview*", "pythonnet*", "clr_loader*", "proxy_tools*", "bottle*")) {
+    Get-ChildItem -Path $SitePkgs -Filter $old -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+}
+
+Step "Dota replay reader"
+& $PyRt -B -c "import gem" 2>$null
+if ($LASTEXITCODE -eq 0) { Write-Host "already in the runtime" }
+else {
+    # installed with its dependencies into a separate folder; only packages the runtime does not already have are
+    # copied in, so nothing the StarCraft II bot relies on (numpy, scipy...) changes version
+    Invoke-Py -m pip install --target $Extra --platform win_amd64 --python-version $RtVer --implementation cp --only-binary=:all: `
+        --no-compile --no-warn-script-location -r (Join-Path $Here "requirements-dota.txt")
+    $added = 0
+    foreach ($it in Get-ChildItem -Path $Extra) {
+        if ($it.Name -eq "bin") { continue }
+        $dst = Join-Path $SitePkgs $it.Name
+        if (-not (Test-Path $dst)) { Copy-Item -Recurse -LiteralPath $it.FullName -Destination $dst; $added++ }
+    }
+    Write-Host "$added new packages"
+}
 $bin = Join-Path $SitePkgs "bin"
 if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
 
-Step "Checking the window parts load in the bundled runtime"
-$check = "import webview, clr; from webview.platforms import winforms; import kuroladder.desktop as d; print('renderer:', winforms.renderer); print('probe:', d.probe_webview())"
-& (Join-Path $Runtime "python.exe") -B -c $check
-if ($LASTEXITCODE -ne 0) { Fail "pywebview/pythonnet do not load in the bundled runtime (see the error above)" }
-Write-Host "(renderer should be edgechromium; anything else means this PC has no WebView2, which only matters for running it here)"
+Step "Checking the bundled runtime"
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:KL_DATA = (Join-Path $Build "check_data")
+$check = @"
+import sys
+sys.path.insert(0, r'$Stage\app')
+import PySide6.QtWidgets, PySide6.QtSvg, PySide6.QtNetwork
+import kuroladder.server, kuroladder.qt.main, kuroladder.qt.shell
+from kuroladder.qt import pages
+pages.import_all()
+assert not pages.BROKEN, pages.BROKEN
+import sc2, gem
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from kuroladder.qt import theme
+theme.load_fonts()
+print('ok: Qt', PySide6.__version__, 'pages', len(pages.ROUTES), 'fonts', theme.DISPLAY, '/', theme.BODY)
+"@
+& $PyRt -B -c $check
+if ($LASTEXITCODE -ne 0) { Fail "the bundled runtime cannot run the app (see the error above)" }
+Remove-Item Env:\QT_QPA_PLATFORM, Env:\KL_DATA
 
 # ---------------------------------------------------------------- tidy and guard
 Get-ChildItem -Path $Stage -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
@@ -160,11 +171,12 @@ if ($secrets) { Fail "secret files in the stage, refusing to build: $($secrets.F
 # ---------------------------------------------------------------- compile
 Step "Compiling the installer"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-& $Iscc "/DAppVersion=$Version" "/DStageDir=$Stage" "/O$OutDir" (Join-Path $Here "KuroLadder.iss")
+& $Iscc "/DAppVersion=$Version" "/DStageDir=$Stage" "/O$OutDir" (Join-Path $Here "KuroAIRanked.iss")
 if ($LASTEXITCODE -ne 0) { Fail "ISCC exited with $LASTEXITCODE" }
-$exe = Join-Path $OutDir "KuroLadder-Setup-$Version.exe"
+$exe = Join-Path $OutDir "KuroAIRanked-Setup-$Version.exe"
 if (-not (Test-Path $exe)) { Fail "ISCC finished but $exe is missing" }
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLower()
+Set-Content -Path "$exe.sha256" -Value "$hash  KuroAIRanked-Setup-$Version.exe"
 $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
 Step "Done"
 Write-Host "$exe  ($size MB)"
