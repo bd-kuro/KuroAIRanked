@@ -666,6 +666,12 @@ function M.Act(bot)
 				if U.seen(c) and U.dist(c:GetLocation(), ctx.me.loc) < 150 then free = false break end
 			end
 		end
+		-- (L13a: ten "stuck lane" lines were bots held at the edge of their tower's range with the wave under it,
+		-- as the lane rule means them to be. Not stuck.)
+		if want ~= nil and free and kind == "lane" then
+			local et = ctx.towers.enemy
+			if et ~= nil and U.valid(et) and U.dist(et:GetLocation(), ctx.me.loc) < et:GetAttackRange() + U.hull(et) + ctx.me.hull + 450 then free = false end
+		end
 		if want == nil or not free then
 			m.wdAt, m.wdLoc = nil, nil
 		elseif m.wdLoc == nil or m.wdAt == nil or U.dist(m.wdLoc, ctx.me.loc) > 60 or t < m.wdAt then

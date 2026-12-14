@@ -212,7 +212,9 @@ function M.lane(ctx, intent)
 		if d > 1500 then
 			local tw = ctx.towers.ally
 			-- (review 5: Jugg teleported to the front at 15% health and Sven at 31%; both died within ten seconds)
-			if d > U.knob("kl_tp_min", 3500) and DotaTime() > 0 and me.hpPct > U.knob("kl_safe_hp", 0.5) then
+			-- (review 12: Sven waited at their tower for the next wave, the lane front jumped back when it met, and
+			-- he teleported 3600 home at 2:57. A scroll is for a long way: from 4500.)
+			if d > U.knob("kl_tp_lane_min", 4500) and DotaTime() > 0 and me.hpPct > U.knob("kl_safe_hp", 0.5) then
 				local res = Tp.Use(ctx, Move.OutOfTower(ctx, U.toward(front, ctx.base or front, 600)), "lane")
 				if res == "cast" then return true end
 			end
@@ -450,10 +452,11 @@ function M.lane(ctx, intent)
 		if me.hpPct < U.knob("kl_trade_min_hp", 0.5) then tradeOk = false end
 		local nFoe, nFriend = 0, 1
 		for _, v in ipairs(ctx.foes) do
-			if v.live and v.loc and U.dist(v.loc, me.loc) < me.range + me.hull + 324 + (v.range or 150) * 0.5 then nFoe = nFoe + 1 end
+			if v.live and v.loc and U.dist(v.loc, me.loc) < me.range + me.hull + 324 then nFoe = nFoe + 1 end
 		end
 		for _, a in pairs(ctx.W.allies) do
-			if a.alive and a.unit ~= bot and a.loc ~= nil and U.dist(a.loc, me.loc) < 700 then nFriend = nFriend + 1 end
+			-- (a friend within 1000 is in the trade a second later: at 700 the 2v2 arena's carry almost never had one)
+			if a.alive and a.unit ~= bot and a.loc ~= nil and U.dist(a.loc, me.loc) < U.knob("kl_trade_friend", 1000) then nFriend = nFriend + 1 end
 		end
 		if nFoe > nFriend and not (ctx.fight ~= nil and ctx.fight.odds > 0.62) then tradeOk = false end
 	end

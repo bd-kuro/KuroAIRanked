@@ -255,6 +255,15 @@ function M.LaneSpot(ctx, plan, focus)
 			spot = U.toward(ac, base or me.loc, 150)
 		else
 			spot = GetLaneFrontLocation(ctx.team, ctx.lane, -250)
+			-- (review 12: with his wave dead at their tower Sven stood 1200 from it for 35 s, 1200 to 1500 from any
+			-- creep.) No creep of either side in sight: walk back to where the next waves meet, about half way
+			-- between the two towers, rather than wait at the old front.
+			local at, et2 = ctx.towers.ally, ctx.towers.enemy
+			if at ~= nil and et2 ~= nil and U.valid(at) and U.valid(et2) and spot ~= nil then
+				local al, el = at:GetLocation(), et2:GetLocation()
+				local mid = Vector((al.x + el.x) / 2, (al.y + el.y) / 2, 0)
+				if U.dist(al, el) < 7000 and U.dist(spot, el) < U.dist(mid, el) - 300 then spot = mid end
+			end
 		end
 	end
 	if spot == nil then return nil end
