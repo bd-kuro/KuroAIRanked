@@ -169,7 +169,24 @@ def main(argv=None):
     return code
 
 
+def qt_missing():
+    """Why this copy cannot show the native window, or None. Copies unzipped from an old release have no Qt in
+    their runtime until they install the new version: they keep the old browser window instead of failing."""
+    try:
+        import PySide6.QtWidgets  # noqa: F401
+        import PySide6.QtSvg  # noqa: F401
+        import PySide6.QtNetwork  # noqa: F401
+        return None
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+
+
 def run():
+    why = qt_missing()
+    if why:
+        log("no native window in this copy (" + why + "); opening the browser window")
+        from ..__main__ import run as engine_run
+        engine_run()
     try:
         sys.exit(main())
     except SystemExit:

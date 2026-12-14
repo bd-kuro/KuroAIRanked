@@ -37,12 +37,22 @@ def load_fonts():
         if f.endswith(".ttf"):
             i = QFontDatabase.addApplicationFont(os.path.join(d, f))
             fams.update(QFontDatabase.applicationFontFamilies(i) if i >= 0 else [])
-    DISPLAY = next((f for f in fams if f.startswith("Dela")), "Segoe UI")
-    BODY = next((f for f in fams if f.startswith("Zen")), "Segoe UI")
+    DISPLAY = next((f for f in sorted(fams) if f.startswith("Dela")), "Segoe UI")
+    zen = sorted(f for f in fams if f.startswith("Zen"))
+    BODY = "Zen Kaku Gothic New" if "Zen Kaku Gothic New" in zen else (zen[0] if zen else "Segoe UI")
+    # Windows lists each weight of a static font as its own family ("... Medium", "... Black"); elsewhere it is one
+    # family with weights. Remember which family to ask for each weight.
+    for w, suffix in ((500, " Medium"), (900, " Black"), (300, " Light")):
+        if BODY + suffix in zen:
+            _WEIGHT_FAMILY[w] = BODY + suffix
+
+
+_WEIGHT_FAMILY = {}
 
 
 def font(size=15, weight=500, display=False):
-    f = QFont(DISPLAY if display else BODY)
+    fam = DISPLAY if display else _WEIGHT_FAMILY.get(weight, BODY)
+    f = QFont(fam)
     f.setPixelSize(int(size))
     if not display:
         f.setWeight(QFont.Weight(weight))

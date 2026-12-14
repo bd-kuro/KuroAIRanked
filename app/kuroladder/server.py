@@ -10,6 +10,9 @@ import time
 import traceback
 import urllib.error
 import urllib.parse
+
+from . import brand as _brand
+from .brand import NAME as APP_NAME
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import discord as discord_mod
@@ -201,7 +204,7 @@ def update_presence():
         elif c and c["phase"] in ("review", "done") and c.get("result_id") and time.time() - c.get("launched", 0) < 7200 and not c.get("presence_done"):
             m = L.match(c["result_id"])
             word = {"win": "Won", "loss": "Lost"}.get(m["outcome"], "Played") if m else "Played"
-            PRESENCE.set(f"{word} vs {c['card']['name']}", rank or "KuroLadder", small, small_text)
+            PRESENCE.set(f"{word} vs {c['card']['name']}", rank or APP_NAME, small, small_text)
             if c.get("presence_t") is None:
                 c["presence_t"] = time.time()
             elif time.time() - c["presence_t"] > 75:
@@ -497,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
             url = L.settings().get("discord_webhook", "")
             if not url:
                 raise ValueError("Paste a webhook link and save it first.")
-            post_webhook(url, f"KuroLadder is linked to this channel. **{L.player()['name']}**'s ranked results will show up here.")
+            post_webhook(url, f"{APP_NAME} is linked to this channel. **{L.player()['name']}**'s ranked results will show up here.")
             return dict(ok=True)
         if name == "title":
             if not L.online:
@@ -794,10 +797,10 @@ def main(open_window=True, port=None):
     try:
         if sys.platform == "win32":
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Kuro.KuroLadder")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_brand.APP_ID)
     except Exception:
         pass
-    log(f"starting KuroLadder {VERSION} python {sys.version.split()[0]} root {app_root()}")
+    log(f"starting {APP_NAME} {VERSION} python {sys.version.split()[0]} root {app_root()}")
     LADDER = make_ladder()
     if os.environ.get("KL_NO_DISCORD") != "1":
         PRESENCE = discord_mod.Presence()

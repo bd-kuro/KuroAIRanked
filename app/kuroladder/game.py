@@ -1,5 +1,6 @@
 """The ladder itself: your profile, matchmaking, launching games, results, score screens, stats."""
 
+from .brand import NAME as BRAND_NAME
 import json
 import os
 import random
@@ -39,7 +40,7 @@ def post_webhook(url, text):
     def send():
         try:
             import urllib.request
-            req = urllib.request.Request(url, data=json.dumps({"content": text[:1800], "username": "KuroLadder",
+            req = urllib.request.Request(url, data=json.dumps({"content": text[:1800], "username": BRAND_NAME,
                                                                "allowed_mentions": {"parse": []}}).encode("utf-8"),
                                          headers={"Content-Type": "application/json", "User-Agent": "KuroLadder/1.0"})
             urllib.request.urlopen(req, timeout=8).read()

@@ -5,4 +5,4 @@ if not exist "runtime\pythonw.exe" (
   pause
   exit /b 1
 )
-start "" "runtime\pythonw.exe" -m kuroladder
+start "" "runtime\pythonw.exe" -m kuroladder.qt

@@ -88,7 +88,7 @@ COMMON_BASICS = [
         "After a game, rewind instead of looking at the score screen, and write down a few numbers: when you hit your "
         "worker target, when your attack left home, and what it had. The goal is not a perfect number. The goal is a "
         "slightly better number than last time.\n\n"
-        "KuroLadder does part of this for you: pick a build on the **Builds** tab and every game you play with it is "
+        "Kuro's AI Ranked System does part of this for you: pick a build on the **Builds** tab and every game you play with it is "
         "graded against it on the match screen.")),
     dict(title="Watching your own replays", text=(
         "The most important skill in StarCraft is teaching yourself.\n\n"

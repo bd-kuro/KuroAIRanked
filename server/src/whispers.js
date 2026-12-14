@@ -113,7 +113,7 @@ function thread(body) {
   return t.slice(-THREAD_MAX).map((l) => ({ me: !!(l && l.me), text: cleanLine(String((l && l.text) || "").slice(0, 240)) })).filter((l) => l.text);
 }
 
-const SYSTEM = (game) => `You are one regular of KuroLadder, a ${game === "dota" ? "Dota 2 ranked ladder" : "StarCraft II 1v1 ladder"}, answering a private whisper from another player. You know the game well and only say things that are true in it. Answer with one JSON object: {"text":"your reply"}.
+const SYSTEM = (game) => `You are one regular of Kuro's AI Ranked System, a ${game === "dota" ? "Dota 2 ranked ladder" : "StarCraft II 1v1 ladder"}, answering a private whisper from another player. You know the game well and only say things that are true in it. Answer with one JSON object: {"text":"your reply"}.
 
 GAME FACTS
 ${GLOSSARY[game]}
