@@ -372,7 +372,10 @@ function M.LastHit(ctx, plan)
 	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
 	-- supports deny one or two creeps in ten minutes in real games at every rank (benchmarks dn10, pos 4 and 5)
-	if ctx.pos ~= nil and ctx.pos >= 4 then denyShare = denyShare * U.knob("kl_sup_deny", 0.2) end
+	-- (ceiling first: with perfect hands every deny that is there is played, by every position; what holds the
+	-- real ranks back is their deny rate (rating.lua denyRate), and for supports the share below)
+	if P.perfect then denyShare = 1
+	elseif ctx.pos ~= nil and ctx.pos >= 4 then denyShare = denyShare * U.knob("kl_sup_deny", 0.2) end
 	local noLastHits = plan ~= nil and plan.lastHit ~= nil and plan.lastHit <= 0      -- a support leaves them to its core
 	-- ... except the creeps its core cannot get: the core is dead or away, or the creep is out of the core's reach
 	local core = nil
