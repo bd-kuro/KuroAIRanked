@@ -826,7 +826,24 @@ from the combat log).
   also takes more. Raising it means work in the prediction (which incoming hits are counted before the bot's own
   lands) and is not in this build.
 
-## Not done (from the two pro note files)
+## Added after L12a (same L13 build)
+- **The heal loop's real cause, from the L12a replay.** Player 6 was Disruptor, not Witch Doctor. On his heal trips he
+  (and Shadow Fiend before him) walked to (5344, 6816) and stood there, 1800 short of the Dire fountain entity at
+  (7152, 6592), for 80 s on his own regeneration (about 3 health a second) while the watchdog fired every 2 s; then
+  he teleported back to lane. The Radiant fountain entity is at (-7456, -6938). So neither the L11 guess (1100 behind
+  the Ancient) nor L12's home-shop place is the fountain; L12's was worse. Now the engine takes, among the map's
+  fountain place, the old guess and the shop's place, the one whose distance from the bot agrees with the game's own
+  `DistanceFromFountain()` (within 700), once per team. The trip ends at `DistanceFromFountain() < 350`.
+- **A cast cut by a move** (5v5 arena, surfaced by the new thresholds, older than them): `Cast.Busy` trusted the
+  game's "is casting" for only one second past its own estimate. Three seconds now.
+- **Offlane ahead** (coach notes): deny everything, zone posture, no re-aggro.
+- **Coach benchmarks** added to `bench/benchmarks.json` under a new key `coach` (mid net worth at 20:00, farming
+  carry at 10:00); the generated rows are untouched.
+
+## Not done (from the three pro note files)
+- Mid: creep block, the after-push choice (pressure / rune / rotate / camps), nuke stacking at x:55, siege-wave
+  pushes, Quelling Blade for melee mids. Offlane: the losing-lane recovery plan. All roles: itemizing by matchup,
+  skipping a wave before their spike, supports ganking the winning lane.
 - Carry: camps (keep small / block big, carry pulls when the support is away), the level-6 last hit on purpose and
   the rune, starting items check against the builds data, farming under the tower in a weak lane (the role's
   freeze rule is the nearest thing).
