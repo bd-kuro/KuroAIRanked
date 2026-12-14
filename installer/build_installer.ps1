@@ -139,9 +139,22 @@ else {
     # copied in, so nothing the StarCraft II bot relies on (numpy, scipy...) changes version
     Invoke-Py -m pip install --target $Extra --platform win_amd64 --python-version $RtVer --implementation cp --only-binary=:all: `
         --no-compile --no-warn-script-location -r (Join-Path $Here "requirements-dota.txt")
+    # a project the runtime already has (any version, e.g. numpy) is skipped whole: its .dist-info too
+    $have = @{}
+    foreach ($d in Get-ChildItem -Path $SitePkgs -Directory -Filter *.dist-info) { $have[($d.Name -replace '-[^-]+\.dist-info$', '').ToLower().Replace('-', '_')] = 1 }
+    $skipTop = @{}
+    foreach ($d in Get-ChildItem -Path $Extra -Directory -Filter *.dist-info) {
+        $proj = ($d.Name -replace '-[^-]+\.dist-info$', '').ToLower().Replace('-', '_')
+        if ($have.ContainsKey($proj)) {
+            $skipTop[$d.Name] = 1
+            $tl = Join-Path $d.FullName "top_level.txt"
+            if (Test-Path $tl) { foreach ($t in Get-Content $tl) { if ($t) { $skipTop[$t.Trim()] = 1 } } }
+            Write-Host "kept the runtime's own $proj"
+        }
+    }
     $added = 0
     foreach ($it in Get-ChildItem -Path $Extra) {
-        if ($it.Name -eq "bin") { continue }
+        if ($it.Name -eq "bin" -or $skipTop.ContainsKey($it.Name) -or $skipTop.ContainsKey($it.BaseName)) { continue }
         $dst = Join-Path $SitePkgs $it.Name
         if (-not (Test-Path $dst)) { Copy-Item -Recurse -LiteralPath $it.FullName -Destination $dst; $added++ }
     }
