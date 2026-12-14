@@ -549,25 +549,25 @@ T["PL-AFTER rotation: level 6, mobile or a sure TP kill, at most 40 s away"] = f
 end
 T["PL-NUKESTACK a long-range nuke on the small camp at x:55"] = function()
 	local ctx = mid({ time = 170 })
-	E.camp(2, "small", V(-800, -1600, 0), 1)
+	E.camp(2, "small", V(-300, -1100, 0), 1)
 	abilities(ctx, { { "lina_dragon_slave", 2, true } })
 	local it = PL.NukeStack(ctx)
 	check(it ~= nil and it.data.ability == "lina_dragon_slave" and it.lanePlay, "planned")
 	local log = fakeAct(ctx)
 	check(it.act(ctx, it) == true and log[1][1] == "move", "walks to cast range")
 	local stand = log[1][2]
-	check(E.dist(stand, V(-800, -1600, 0)) <= 1075, "within range")
+	check(E.dist(stand, V(-300, -1100, 0)) <= 1075, "within range")
 	setTime(ctx, 175.1)
-	local n = E.creep(ctx, "neutral", V(-820, -1600, 0))
+	local n = E.creep(ctx, "neutral", V(-320, -1100, 0))
 	check(it.act(ctx, it) == false and log[2][1] == "cast" and log[2][2].target == n, "nukes it at x:55")
 	check(PL.NukeStack(ctx) == nil, "once a minute")
 	-- no nuke: nothing
 	local c2 = mid({ time = 170 })
-	E.camp(2, "small", V(-800, -1600, 0), 1)
+	E.camp(2, "small", V(-300, -1100, 0), 1)
 	abilities(c2, { { "antimage_blink", 2, true } })
 	check(PL.NukeStack(c2) == nil, "no nuke")
 	local c3 = mid({ time = 170 })
-	E.camp(2, "small", V(-800, -1600, 0), 1)
+	E.camp(2, "small", V(-300, -1100, 0), 1)
 	abilities(c3, { { "lina_dragon_slave", 2, true } })
 	knobOff("nukestack")
 	check(PL.NukeStack(c3) == nil, "knob off")
@@ -606,7 +606,7 @@ T["PL-RECOVER a lane that can't be won: clear the wave, no trades; at 6 push the
 	local plan = P3.Lane(ctx)
 	check(plan.recover and plan.harass <= 0.05 and plan.equilibrium == "push" and plan.lastHit == 1, "recovery plan")
 	-- the recovery pull at x:15
-	setTime(ctx, 249)
+	setTime(ctx, 247)
 	local out = {}
 	PL.OffPropose(ctx, out)
 	check(out[1] ~= nil and out[1].kind == "pull" and out[1].lanePlay, "recovery pull: " .. tostring(out[1] and out[1].why))
@@ -751,6 +751,89 @@ T["PL-SPIKE both their laners at 3 first: the cores skip the wave, the supports 
 	E.enemy(c4, { loc = V(3700, -6100, 0), level = 3 })
 	knobOff("spike")
 	check(not P1.Lane(c4).spike, "knob off")
+end
+
+-- ================================================================================================ the wave first
+T["PL-WAVEFIRST a core with its wave at hand does not leave it; with the wave pushed and 15+ s free it may"] = function()
+	-- at x:55 (bot lane waves meet at x:24 / x:54) with their creeps on it: the big-camp block is dropped
+	local ctx = carry()
+	E.creep(ctx, "enemy", V(3300, -6250, 0))
+	local it = PL.BigBlock(ctx)
+	check(it ~= nil, "the rule itself would go")
+	local out = { { kind = "lane", src = "core", score = 0.5 }, it }
+	PL.WaveFilter(ctx, out, 1)
+	check(#out == 1 and out[1].kind == "lane", "dropped: the wave is here")
+	check(PL.mem(ctx).refused.bigblock == 1 and E.noted("stays at the wave: no bigblock"), "counted and noted")
+	-- the same through pos 1's Propose
+	local c1 = carry()
+	E.creep(c1, "enemy", V(3300, -6250, 0))
+	local o1 = {}
+	P1.Propose(c1, o1)
+	for _, x in ipairs(o1) do check(x.rule ~= "bigblock", "pos 1 does not propose it") end
+	-- the wave pushed (none of theirs near, the bot at its lane) and the next meeting 29 s away: it goes
+	local c2 = carry()
+	local i2 = PL.BigBlock(c2)
+	local o2 = { i2 }
+	PL.WaveFilter(c2, o2, 0)
+	check(#o2 == 1, "kept: wave pushed, " .. math.floor(PL.FreeSeconds(c2.t, K.LANE_BOT)) .. " s free")
+	-- the trip stands while it lasts, even with creeps seen on the way back
+	E.creep(c2, "enemy", V(3300, -6250, 0))
+	check(PL.WaveOk(c2, i2), "trip on")
+	-- 12 s to the next meeting: no
+	local c3 = carry({ time = 132 })
+	local o3 = { { kind = "farm", src = "role", loc = V(-2000, -4000, 0), rule = "camps" } }
+	PL.WaveFilter(c3, o3, 0)
+	check(#o3 == 0, "12 s free is not enough")
+	-- supports keep their loop; knob off: as before
+	local s1 = sup()
+	E.creep(s1, "enemy", V(3300, -6250, 0))
+	local o4 = { { kind = "stack", src = "role", loc = V(-2000, -4000, 0) } }
+	PL.WaveFilter(s1, o4, 0)
+	check(#o4 == 1, "support free")
+	local c5 = carry()
+	E.creep(c5, "enemy", V(3300, -6250, 0))
+	local o5 = { PL.BigBlock(c5) }
+	knobOff("wavefirst")
+	PL.WaveFilter(c5, o5, 0)
+	check(#o5 == 1, "knob off")
+	-- after 10:00 a core is free
+	local c6 = carry({ time = 615 })
+	E.creep(c6, "enemy", V(3300, -6250, 0))
+	local o6 = { { kind = "farm", src = "role", loc = V(-2000, -4000, 0) } }
+	PL.WaveFilter(c6, o6, 0)
+	check(#o6 == 1, "after the lane")
+end
+T["PL-WAVEFIRST a rune on the way to the wave, at its moment; not one off the way"] = function()
+	local ctx = carry({ time = 354, loc = V(2200, -2600, 0) })
+	E.T.fronts[K.LANE_BOT] = { loc = V(300, -500, 0), amount = 0.6 }
+	E.creep(ctx, "enemy", V(2250, -2600, 0))
+	local it = { kind = "rune", src = "role", loc = V(1200, -1300, 0), data = { at = 360 }, rule = "rune6" }
+	check(PL.WaveOk(ctx, it), "on the way")
+	local c2 = carry({ time = 354, loc = V(3300, -6100, 0) })
+	E.creep(c2, "enemy", V(3300, -6200, 0))
+	check(not PL.WaveOk(c2, { kind = "rune", src = "role", loc = V(1200, -1300, 0), data = { at = 360 }, rule = "rune6" }), "off the way")
+	local c3 = carry({ time = 330, loc = V(2200, -2600, 0) })
+	E.T.fronts[K.LANE_BOT] = { loc = V(300, -500, 0), amount = 0.6 }
+	E.creep(c3, "enemy", V(2250, -2600, 0))
+	check(not PL.WaveOk(c3, { kind = "rune", src = "role", loc = V(1200, -1300, 0), data = { at = 360 } }), "not yet its moment")
+end
+T["PL-WAVEFIRST seconds away from the wave are counted per rule, with a line at 5:00"] = function()
+	local ctx = carry({ time = 290, loc = V(-2000, -4000, 0) })
+	ctx.mem.intent = { kind = "farm", src = "role", rule = "camps", loc = V(-2000, -4000, 0) }
+	for i = 0, 12 do setTime(ctx, 290 + i) PL.AwayClock(ctx) end
+	check(math.abs(ctx.stats.plAway.camps - 12) < 0.01, "12 s: " .. tostring(ctx.stats.plAway.camps))
+	check(E.noted("KLL p1 away 5:00"), "the 5:00 line")
+	-- at its wave: not counted
+	local c2 = carry({ time = 200 })
+	c2.mem.intent = { kind = "pull", src = "role", rule = "carryPull" }
+	for i = 0, 5 do setTime(c2, 200 + i) PL.AwayClock(c2) end
+	check((c2.stats.plAway.carryPull or 0) == 0, "at the wave")
+end
+T["PL-WAVEFIRST the mid nuke-stacks only from its lane"] = function()
+	local ctx = mid({ time = 170 })
+	E.camp(2, "small", V(-1800, -3200, 0), 1)
+	abilities(ctx, { { "lina_dragon_slave", 2, true } })
+	check(PL.NukeStack(ctx) == nil, "camp too far from the lane")
 end
 
 -- ================================================================================================ discipline

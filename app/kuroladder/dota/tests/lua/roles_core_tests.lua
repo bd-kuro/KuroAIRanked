@@ -332,6 +332,7 @@ T["P1-AGGRO the wave drifting to their tower is drawn back"] = function()
 end
 T["P1-LANESTACK a stacked camp between waves"] = function()
 	local ctx = laneCtx1({ time = 400, level = 7, loc = V(1500, -6000, 0) })
+	E.C.KuroKnobs.kl_pl_wavefirst = 0      -- (prolane PL-WAVEFIRST gates this trip before 10:00; tested there)
 	E.enemy(ctx, { loc = V(9000, 9000, 0), live = false, lostAgo = 1 })
 	E.camp(2, "large", V(1000, -4800, 0), 1)
 	CC.mem(ctx).camps[1] = { stacks = 2 }
@@ -677,6 +678,7 @@ T["P3-AGGRO a wave at their tower is drawn out"] = function()
 end
 T["P3-PULL our camp at x:15 when frozen and zoned"] = function()
 	local ctx = offCtx({ time = 435 })
+	E.C.KuroKnobs.kl_pl_wavefirst = 0      -- (prolane PL-WAVEFIRST gates this trip before 10:00; tested there)
 	ctx.fight = E.fight(0.3)
 	E.enemy(ctx, { loc = V(-6100, 900, 0) })
 	frozen(ctx)
@@ -706,6 +708,7 @@ T["P3-PULL our camp at x:15 when frozen and zoned"] = function()
 end
 T["P3-SHRINE our Wisdom Shrine at 7:00"] = function()
 	local ctx = offCtx({ time = 412, knobs = { rc_obj_shrine_2_x = -4000, rc_obj_shrine_2_y = 2500 } })
+	E.C.KuroKnobs.kl_pl_wavefirst = 0      -- (prolane PL-WAVEFIRST gates this trip before 10:00; tested there)
 	local out = {}
 	P3.Propose(ctx, out)
 	local s = E.find(out, "custom", "shrine")
@@ -717,6 +720,7 @@ T["P3-SHRINE our Wisdom Shrine at 7:00"] = function()
 end
 T["P3-LOTUS the pool when hurt"] = function()
 	local ctx = offCtx({ time = 400, hpPct = 0.4, knobs = { rc_obj_lotus_2_x = -5600, rc_obj_lotus_2_y = 800 } })
+	E.C.KuroKnobs.kl_pl_wavefirst = 0      -- (prolane PL-WAVEFIRST gates this trip before 10:00; tested there)
 	local out = {}
 	P3.Propose(ctx, out)
 	local l = E.find(out, "custom", "lotus")

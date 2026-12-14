@@ -108,6 +108,7 @@ def test_arena_carry_pulls_when_the_support_is_away(runtime):
     a, kh = _arena(runtime, perfect=True)
     out = a.run("""
         S.W.time = 127
+        S.W.front[LANE_BOT] = Vector(3300, -6300, 0)
         SUP_CAMPS = { { type = "small", team = TEAM_RADIANT, location = Vector(3100, -5300, 0) } }
         hero = S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 0, loc = { 3300, -6150 }, pos = 1, lane = LANE_BOT,
             hp = 700, dmg = 60, range = 150, ap = 0.4, spa = 1.6, level = 3, facing = 90 })
@@ -178,13 +179,15 @@ def test_arena_support_takes_the_power_rune_in_the_cycle(runtime):
 @pytest.mark.parametrize("runtime", [r[0] for r in RUNTIMES])
 def test_arena_carry_takes_the_rune_at_six(runtime):
     """PL-RUNE6 through the whole loop: a level 6 carry walks to the near power rune for 6:00 when their mid is seen far
-    from it (our mid shows him), and stays in lane when their mid is not in sight."""
-    def run(seen):
+    from it (our mid shows him) and the rune is on its way to its wave (PL-WAVEFIRST); it stays when their mid is not
+    in sight, and when the rune is off its way."""
+    def run(seen, front=(300, -500)):
         a, kh = _arena(runtime, perfect=True)
         return a.run("""
-            local seen = ...
+            local seen, fx, fy = ...
             S.W.time = 350
             S.W.front[LANE_MID] = Vector(0, 0, 0)
+            S.W.front[LANE_BOT] = Vector(fx, fy, 0)
             hero = S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 0, loc = { 2200, -2600 }, pos = 1, lane = LANE_BOT,
                 hp = 900, dmg = 70, range = 150, ap = 0.4, spa = 1.6, level = 6 })
             S.hero({ name = "npc_dota_hero_dragon_knight", team = TEAM_DIRE, pid = 5, loc = { 1500, 1500 }, pos = 2, level = 6, script = function() end })
@@ -197,8 +200,10 @@ def test_arena_carry_takes_the_rune_at_six(runtime):
                 local it = hero.klMem.intent
                 if it then kinds[it.kind] = true end
             end
-            return kinds.rune == true, S.dist(hero._loc, Vector(1200, -1300, 0)), hero.klStats and hero.klStats.errors or 0""", seen)
+            return kinds.rune == true, S.dist(hero._loc, Vector(1200, -1300, 0)), hero.klStats and hero.klStats.errors or 0""", seen, front[0], front[1])
     took, d, errors = run(True)
     assert took and d < 300 and errors == 0, (took, d, errors)
     took2, d2, errors2 = run(False)
     assert not took2 and errors2 == 0, (took2, d2, errors2)
+    took3, d3, errors3 = run(True, (4200, -5200))
+    assert not took3 and errors3 == 0, (took3, d3, errors3)

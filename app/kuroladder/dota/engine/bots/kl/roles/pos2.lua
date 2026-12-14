@@ -289,7 +289,14 @@ local function fightRule(ctx, out)
 	return true
 end
 
+-- (prolane PL-WAVEFIRST) the role's proposals pass the wave-first filter
+local propose
 function R.Propose(ctx, out)
+	local n0 = #out
+	propose(ctx, out)
+	PL.WaveFilter(ctx, out, n0)
+end
+function propose(ctx, out)
 	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end
 	CC.Spike(ctx)
 	local inLane = R.InLane(ctx)
