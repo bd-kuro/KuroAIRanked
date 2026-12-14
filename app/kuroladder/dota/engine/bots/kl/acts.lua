@@ -66,6 +66,35 @@ function M.Threatened(ctx)
 			end
 		end
 	end
+	-- (reviews 5 and L13a: Shadow Fiend stood in Firestorm for its whole 6 to 7 s five times of six; Nethertoxin the
+	-- same.) An enemy's damaging ground area the bot stands in: the game lists them as avoidance zones.
+	local gz = rawget(_G, "GetAvoidanceZones")
+	if gz ~= nil then
+		local okZ, zones = pcall(gz)
+		if okZ and type(zones) == "table" then
+			for _, z in ipairs(zones) do
+				local zl, zr = z.location, z.radius
+				if zl ~= nil and type(zr) == "number" and zr > 0 then
+					local enemy = true
+					if z.caster ~= nil then
+						local okC, team = pcall(z.caster.GetTeam, z.caster)
+						if okC and team == ctx.team then enemy = false end
+					end
+					local d = U.dist(me.loc, zl)
+					if enemy and d < zr + me.hull then
+						local okN, an = pcall(function() return z.ability ~= nil and (type(z.ability) == "string" and z.ability or z.ability:GetName()) or "?" end)
+						local key = "zone" .. tostring(okN and an or "?") .. math.floor(zl.x / 200) .. "_" .. math.floor(zl.y / 200)
+						local m = ctx.mem
+						m.dodgeSeen = m.dodgeSeen or {}
+						if m.dodgeSeen[key] == nil or t - m.dodgeSeen[key] > 8 then m.dodgeSeen[key] = t end
+						if Rating.Reacted(bot, key, m.dodgeSeen[key]) then
+							return { kind = "zone", loc = zl, radius = zr + me.hull, dist = d, ability = z.ability, src = z.caster }
+						end
+					end
+				end
+			end
+		end
+	end
 	return nil
 end
 -- Dodge: the hero's own answer (H.Dodge: a blink, a spell shield ...), else a side-step out of a line's path.
@@ -81,6 +110,21 @@ function M.Dodge(ctx)
 			local res = Cast.Issue(ctx, o)
 			if res == "cast" then return true end
 		end
+	end
+	if th.kind == "zone" then
+		-- out by the nearest edge and a step more, unless it is in a fight it is winning
+		local F = ctx.fight
+		local winning = ctx.intent ~= nil and ctx.intent.kind == "fight" and F ~= nil and F.odds > U.knob("kl_zone_stay_odds", 0.6)
+		if not winning and not Attack.Busy(ctx) then
+			local out = th.dist > 5 and U.away(ctx.me.loc, th.loc, th.radius - th.dist + U.knob("kl_zone_out", 100))
+				or U.toward(ctx.me.loc, ctx.base or ctx.me.loc, th.radius + 100)
+			if Attack.Move(ctx, out) then
+				ctx.stats.dodges = (ctx.stats.dodges or 0) + 1
+				ctx.stats.zoneOut = (ctx.stats.zoneOut or 0) + 1
+				return true
+			end
+		end
+		return false
 	end
 	if th.kind == "linear" and th.eta > 0.08 then
 		-- step across the line, to the side the bot is already on; only if there is time to get out
@@ -356,7 +400,7 @@ function M.lane(ctx, intent)
 	end
 	-- answer: a hero that has just hit the bot and stands in reach gets hit back when the trade is at least even
 	-- (review 4). Not a roll on the harass rate: a player who is hit knows it.
-	if not soon and ctx.mem.try == nil and not exposed and me.hpPct >= U.knob("kl_melee_trade_hp", 0.4) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil
+	if not soon and ctx.mem.try == nil and not exposed and me.hpPct >= U.knob("kl_trade_min_hp", 0.5) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil
 		and ctx.fight ~= nil and ctx.fight.odds >= U.knob("kl_answer_odds", 0.5) and not plan.freeze then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 120 or 140))
 		local at = v ~= nil and v.pid ~= nil and ctx.mem.hitBy[v.pid] or nil
@@ -398,8 +442,34 @@ function M.lane(ctx, intent)
 			plan.window = window and "level" or "ahead"
 		end
 	end
-	if not soon and ctx.mem.try == nil and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
+	-- (review of L13a: Sven traded at 24% health, hit Omniknight while Zeus stood at 200, and started trades into
+	-- two heroes.) A core trades only above half health, picks the hero in reach with the least health left, and
+	-- not when more enemy heroes than friends stand within reach + 300 (unless the read is clearly its way).
+	local tradeOk = true
+	if (ctx.pos or 1) <= 3 then
+		if me.hpPct < U.knob("kl_trade_min_hp", 0.5) then tradeOk = false end
+		local nFoe, nFriend = 0, 1
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc and U.dist(v.loc, me.loc) < me.range + me.hull + 324 + (v.range or 150) * 0.5 then nFoe = nFoe + 1 end
+		end
+		for _, a in pairs(ctx.W.allies) do
+			if a.alive and a.unit ~= bot and a.loc ~= nil and U.dist(a.loc, me.loc) < 700 then nFriend = nFriend + 1 end
+		end
+		if nFoe > nFriend and not (ctx.fight ~= nil and ctx.fight.odds > 0.62) then tradeOk = false end
+	end
+	if tradeOk and not soon and ctx.mem.try == nil and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
+		-- the one with the least health left among those in reach
+		if v ~= nil then
+			local lim = me.range + me.hull + 24 + (me.melee and 80 or 140)
+			local low = v.hp or 1e9
+			for _, o in ipairs(ctx.foes) do
+				if o ~= v and o.live and o.loc and o.unit ~= nil and U.seen(o.unit) and o.hp ~= nil and o.hp < low then
+					local od = U.dist(o.loc, me.loc)
+					if od <= lim then v, d, low = o, od, o.hp end
+				end
+			end
+		end
 		if v ~= nil then
 			local F = ctx.fight
 			local free = v.melee and d > (v.range or 150) + 260
