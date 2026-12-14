@@ -1398,7 +1398,8 @@ def test_a_hit_melee_hero_steps_out_of_a_ranged_heros_reach(kind):
             return { before = U.dist(s0, el), after = U.dist(s1, el), foes = #ctx.foes }
         end)
     """)
-    assert r["foes"] == 1 and r["before"] < 575 and r["after"] > 575 + 100, dict(r)
+    # (L19: the unhit spot is already on the side away from a ranged hero, behind its creeps: 640 from him here)
+    assert r["foes"] == 1 and r["before"] < r["after"] - 100 and r["after"] > 575 + 100, dict(r)
 
 
 @pytest.mark.xfail(strict=False, reason="review 4 gate, not met yet: at aedfb7d+ over 4 seeds Sven takes 3550 hero damage and "
@@ -1464,7 +1465,8 @@ def test_exposed_hero_stands_outside_the_disablers_cast_range(kind):
     """)
     assert r["n"] == 1 and r["burst"] > 100 and r["lr"] >= 500, dict(r)
     # (the margin outside the range follows the rating: 90 at the top, which this bot is)
-    assert r["before"] < r["lr"] and r["after"] >= max(660, r["lr"]) + 80, dict(r)
+    # (L19: the plain spot is behind its creeps as he sees them; exposed is still further out)
+    assert r["before"] < r["after"] - 30 and r["after"] >= max(660, r["lr"]) + 80, dict(r)
 
 
 def test_a_tower_that_has_the_bot_is_left_by_its_leash(kind):
