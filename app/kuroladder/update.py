@@ -16,7 +16,7 @@ import zipfile
 
 from .core import VERSION, app_root, data_dir
 
-REPO = "bd-kuro/KuroLadder"
+REPO = "bd-kuro/KuroAIRanked"
 # The repository holds version.json (newest version, notes, size and checksum of the update file)
 # and the update file itself. KL_UPDATE_API points somewhere else for testing.
 BASE = f"https://raw.githubusercontent.com/{REPO}/main/"

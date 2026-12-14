@@ -9,7 +9,7 @@ import time
 CLIENT_ID = "1580769056733139016"
 # Pictures for the Discord status come straight from the public GitHub repository, so nothing has
 # to be uploaded in the Discord developer portal.
-ART = "https://raw.githubusercontent.com/bd-kuro/KuroLadder/main/app/kuroladder/web/"
+ART = "https://raw.githubusercontent.com/bd-kuro/KuroAIRanked/main/app/kuroladder/web/"
 LOGO = ART + "icon.png"
 
 

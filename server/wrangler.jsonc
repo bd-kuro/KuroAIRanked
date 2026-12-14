@@ -1,6 +1,6 @@
 {
-  // KuroLadder shared ladder. Deployed by Cloudflare from this folder on every push.
-  "name": "kuroladder",
+  // Kuro's AI Ranked System shared ladder (renamed from the Worker "kuroladder"; the old address forwards here). Deployed by Cloudflare from this folder on every push.
+  "name": "kuroairanked",
   "main": "src/index.js",
   "compatibility_date": "2025-11-01",
   // The shared ladder's database, pinned by id so a renamed Worker keeps the same data (RENAME.md).

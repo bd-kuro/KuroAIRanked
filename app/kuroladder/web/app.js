@@ -319,7 +319,7 @@ async function pagePlay() {
   if (c && ["found", "launching", "playing"].includes(c.phase)) startFlow(c);
   let banners = updateBanner();
   // copies that took the 2.0 update in place still have no native window: point them at the installer
-  if (st.native === false) banners += `<div class="banner violet"><span><b>KuroLadder is now Kuro's AI Ranked System</b>, a real Windows app with its own window. Install it once to switch: your ladder, friends and settings come with you.</span><button class="btn red" onclick="window.open('https://github.com/bd-kuro/KuroLadder/releases/tag/v2.0.0', '_blank')">Get the installer</button></div>`;
+  if (st.native === false) banners += `<div class="banner violet"><span><b>KuroLadder is now Kuro's AI Ranked System</b>, a real Windows app with its own window. Install it once to switch: your ladder, friends and settings come with you.</span><button class="btn red" onclick="window.open('https://github.com/bd-kuro/KuroAIRanked/releases/tag/v2.0.0', '_blank')">Get the installer</button></div>`;
   const sh = st.shared || {};
   const nf = null;
   if (sh.on && !sh.ok) banners += `<div class="banner">The shared ladder can't be reached right now${sh.error ? ": " + esc(sh.error) : "."} Ranked games can't start until it is back. <button class="btn" onclick="location.reload()">Try again</button></div>`;

@@ -25,7 +25,7 @@ from .clans import clans_for
 from .game import Ladder, match_summary, post_webhook
 from .sim import Sim
 
-SERVICE = os.environ.get("KL_ONLINE_URL") or "https://kuroladder.bd-enryu.workers.dev"
+SERVICE = os.environ.get("KL_ONLINE_URL") or "https://kuroairanked.bd-enryu.workers.dev"
 MODE_FILE = "mode.json"
 BOT_COLS = ["id", "name", "clan", "country", "race", "mmr", "s_wins", "s_losses", "streak", "wins", "losses", "peak",
             "season_peak", "style", "manner", "gg", "activity", "fav_map", "joined", "bg", "arc", "talk", "panic", "tilt", "region"]

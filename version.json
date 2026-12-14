@@ -1,7 +1,7 @@
 {
- "version": "2.0.0",
- "notes": "KuroLadder is now Kuro's AI Ranked System, a real Windows app with its own window instead of a browser page.\nTo switch, install it once: Play shows a \"Get the installer\" button (or open github.com/bd-kuro/KuroLadder/releases). Your ladder, friends and settings move over by themselves.\nUntil you install it, this update keeps your current window working as before.\nAlso in this version: every screen rebuilt natively, tables fit small windows, and the new name everywhere.",
+ "version": "2.0.1",
+ "notes": "The shared ladder and the downloads moved to their new names (Kuro's AI Ranked System). Nothing changes for you: your ladder, friends and settings stay as they are.\nIf you have not switched yet, the Play page still has the \"Get the installer\" button.",
  "file": "update/KuroLadder_update.zip",
- "size": 2515311,
- "sha256": "46576678c33a775a01b000044f65a241476e539e4151cc0feeee6222370910a6"
+ "size": 2515335,
+ "sha256": "31ab96f38e834f30e4950fad012b092d67cb64707f842be2dcb1db442731d17b"
 }

@@ -279,7 +279,7 @@ class DotaLadder:
     # The Dota ladder lives on the StarCraft II ladder's timeline: it opened when the shared ladder did, and its acts
     # and episodes turn over on the same days (acts are calendar months, UTC; a new act pulls every MMR a quarter of
     # the way back to the start, the first act of an episode puts everyone back on it).
-    WORLD_URL = os.environ.get("KL_ONLINE_URL") or "https://kuroladder.bd-enryu.workers.dev"
+    WORLD_URL = os.environ.get("KL_ONLINE_URL") or "https://kuroairanked.bd-enryu.workers.dev"
 
     def _fetch_world_start(self):
         """Ask the shared ladder when it opened. Tried in the background until it answers once."""
