@@ -1052,7 +1052,8 @@ def test_gate_the_lane_comes_first(kind):
     assert all(c["lh"] >= 3 for c in cores), cores
     assert all(s["lh"] <= 8 for s in sups), sups
     # (one seed; over four seeds the cores average 22 to 27 with a spread of about 8, so the floor is 15)
-    assert all(c["near"] >= 15 for c in cores), cores
+    # (L10: with the return guard an offlaner that ran once stands back or goes home; one seed can show 11)
+    assert all(c["near"] >= 8 for c in cores), cores
 
 
 def test_gate_lane_only_knob(kind):

@@ -22,7 +22,10 @@ function M.OutOfTower(ctx, loc, margin)
 	return out
 end
 
-function M.To(ctx, loc) return Attack.Move(ctx, loc) end
+function M.To(ctx, loc)
+	if ctx.avoidTower then return M.SafeTo(ctx, loc) end       -- in lane every walk keeps out of their tower's range
+	return Attack.Move(ctx, loc)
+end
 
 -- A neutral camp on the way (reviews 4 and 5: walks home and back pulled camps; Sven took 246 from them): the next
 -- leg passes the neutral creeps it sees at kl_neutral_gap (500) or more, on the side the bot is already on.
@@ -67,15 +70,35 @@ function M.SafeTo(ctx, loc)
 	local tw = ctx.towers.enemy
 	if tw ~= nil and U.valid(tw) then
 		local tl = tw:GetLocation()
-		local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + 80
-		local d = U.dist(me, loc)
-		local step = U.toward(me, loc, min(d, 500))
-		if U.dist(step, tl) < range and Threat.Tower(ctx, tw, step) > 0.15 then
-			-- go round: the tangent side that is closer to the goal
-			local dx, dy = U.dir(tl, me)
-			local a = Vector(tl.x + (dx * 0.5 - dy * 0.87) * (range + 60), tl.y + (dy * 0.5 + dx * 0.87) * (range + 60), 0)
-			local b = Vector(tl.x + (dx * 0.5 + dy * 0.87) * (range + 60), tl.y + (dy * 0.5 - dx * 0.87) * (range + 60), 0)
-			loc = U.dist2(a, loc) < U.dist2(b, loc) and a or b
+		-- (review 7: Sniper walked a straight line to a lane spot on the far side of their mid tower, alone, and
+		-- died under it: only the destination was checked.) The whole leg is checked against the tower's range
+		-- (+ the leash when the lane says keep out); a leg that crosses it goes round, and a destination inside
+		-- it is pulled to its edge.
+		local avoid = ctx.avoidTower
+		local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + (avoid and U.knob("kl_tower_pass", 200) or 80)
+		local function hot(p) return avoid or Threat.Tower(ctx, tw, p) > 0.15 end
+		if U.dist(loc, tl) < range and hot(loc) then
+			local ox, oy, ol = U.dir(tl, loc)
+			if ol < 1 then ox, oy = U.dir(tl, ctx.base or me) end
+			loc = Vector(tl.x + ox * (range + 20), tl.y + oy * (range + 20), 0)
+		end
+		local dx, dy, d = U.dir(me, loc)
+		if d > 1 and U.dist(me, tl) >= range - 30 then
+			local along = U.clamp((tl.x - me.x) * dx + (tl.y - me.y) * dy, 0, math.min(d, 1600))
+			local px, py = me.x + dx * along, me.y + dy * along
+			local off = math.sqrt((px - tl.x) ^ 2 + (py - tl.y) ^ 2)
+			if off < range and hot(Vector(px, py, 0)) then
+				-- round it on the side the leg already passes (or the base side when it goes straight through)
+				local ox, oy
+				if off > 5 then ox, oy = (px - tl.x) / off, (py - tl.y) / off
+				else
+					ox, oy = -dy, dx
+					local b = ctx.base
+					if b ~= nil and (b.x - tl.x) * ox + (b.y - tl.y) * oy < 0 then ox, oy = dy, -dx end
+				end
+				local via = Vector(tl.x + ox * (range + 120), tl.y + oy * (range + 120), 0)
+				loc = U.toward(me, via, math.min(U.dist(me, via), 500))
+			end
 		end
 	end
 	loc = M.RoundNeutrals(ctx, me, loc) or loc
@@ -254,7 +277,8 @@ function M.LaneSpot(ctx, plan, focus)
 			-- (a ranged hero shooting a melee one cannot be answered from where the creeps are: out of its range
 			-- whatever the odds say)
 			local kite = me.melee and not v.melee and U.knob("kl_hit_kite", 1) == 1
-			if (careful or losing or kite) and v.live and v.loc and at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
+			local memS = (ctx.mem.budget ~= nil and GameTime() < ctx.mem.budget) and U.knob("kl_budget_s", 15) or U.knob("kl_hit_mem", 3)
+			if (careful or losing or kite) and v.live and v.loc and at ~= nil and GameTime() - at < memS then
 				local keep = (v.range or 150) + (v.hull or 24) + me.hull + U.knob("kl_hit_keep", 180)
 				local d = U.dist(spot, v.loc)
 				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
@@ -291,6 +315,15 @@ function M.LaneSpot(ctx, plan, focus)
 			local far = me.range + me.hull + (me.melee and U.knob("kl_spot_max_melee", 260) or U.knob("kl_spot_max", 380))
 			local d = U.dist(spot, ec)
 			if d > far then spot = U.toward(ec, spot, far) end
+		end
+	end
+	-- never beyond their tower (review 7: the far-wave spot lay behind the Dire mid tower)
+	do
+		local et = ctx.towers.enemy
+		if et ~= nil and U.valid(et) and base ~= nil then
+			local tl = et:GetLocation()
+			local r = et:GetAttackRange() + U.hull(et) + me.hull + 140
+			if U.dist(spot, base) > U.dist(tl, base) - r * 0.5 then spot = U.toward(tl, base, r + 60) end
 		end
 	end
 	-- nobody stands exactly where they mean to

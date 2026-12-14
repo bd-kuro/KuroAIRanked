@@ -230,6 +230,34 @@ local function coreIntents(ctx, out)
 					if me.hp > B.burst * U.knob("kl_exposed_off", 1.2) then m.exposedOn = false end
 				elseif GameTime() - (m.exposedSeen or 0) > U.knob("kl_exposed_s", 2.5) then m.exposedOn = false end
 			end
+			-- Return guard (review 8: Nyx walked back in 3 to 4 s after a retreat at about 230 health and died that
+			-- way three times). After a retreat in lane the bot stays out of their reach until it has half its
+			-- health and 1.2x the burst it ran from; with nothing to heal with it goes home after 12 s of that.
+			local G = m.guard
+			if G ~= nil then
+				if me.hpPct > U.knob("kl_guard_hp", 0.5) and me.hp > 1.2 * (G.burst or 0) then
+					m.guard = nil
+				else
+					m.exposedOn, m.exposedSeen = true, GameTime()
+					if GameTime() - G.at > U.knob("kl_guard_home_s", 12) and me.hpPct < 0.4 then G.home = true end
+				end
+			end
+			-- Damage budget (review 8: carries took 4200 to 4900 from heroes before 10:00 and dealt 220 to 1600).
+			-- More than 15% of its health lost to heroes in 20 s with less than a third of that dealt back: 15 s
+			-- of the safe posture, behind its creeps and out of the range of whoever hit it.
+			do
+				local t = GameTime()
+				local w = m.dmgW
+				if w == nil or t - w.at > 20 or t < w.at then w = { at = t, taken = 0, dealt = ctx.stats.harass or 0, hp = me.hp } m.dmgW = w end
+				if me.lastHitByHero < 0.3 and me.hp < w.hp then w.taken = w.taken + (w.hp - me.hp) end
+				w.hp = me.hp
+				local dealt = ((ctx.stats.harass or 0) - w.dealt) * (me.dmg or 55)
+				if w.taken > U.knob("kl_budget", 0.15) * me.maxHp and dealt < w.taken / 3 then
+					m.budget = t + U.knob("kl_budget_s", 15)
+					m.dmgW = nil
+				end
+				if m.budget ~= nil and t < m.budget then m.laneCareful = math.max(m.laneCareful or 0, t + 1) end
+			end
 			if m.exposedOn then
 				m.exposed = GameTime() + 0.5
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 1)
@@ -240,6 +268,7 @@ local function coreIntents(ctx, out)
 					out[#out + 1] = { kind = "retreat", score = 0.78, src = "core", ttl = U.knob("kl_retreat_hold", 3), urgent = me.hpPct < 0.3,
 						why = string.format("burst %.0f hp %.0f", B.burst, me.hp) }
 					if me.hpPct < U.knob("kl_burst_home_hp", 0.3) then m.healing = true end
+					if m.guard == nil then m.guard = { at = GameTime(), burst = B.burst } end
 				end
 			end
 		else
@@ -256,6 +285,7 @@ local function coreIntents(ctx, out)
 			m.ranAt = GameTime()
 			m.laneCareful = GameTime() + U.knob("kl_lane_after_run_s", 8)
 		end
+		if dying and inLane then m.guard = { at = GameTime(), burst = math.max(Fight.BurstNear(ctx).burst or 0, F.threatToMe * 3) } end
 		if dying or (not inLane and F.shouldLeave) then
 			out[#out + 1] = { kind = "retreat", score = U.clamp(0.74 + (0.45 - F.odds) * 0.5, 0.74, 0.95), src = "core", ttl = U.knob("kl_retreat_hold", 3),
 				urgent = me.hpPct < 0.3, why = string.format("odds %.2f", F.odds) }
@@ -273,6 +303,7 @@ local function coreIntents(ctx, out)
 		end
 		return m.regenDue ~= nil and GameTime() < m.regenDue
 	end
+	if m.guard ~= nil and m.guard.home and not m.healing and not hasRegen() then m.healing = true m.guard = nil end
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
 		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false
@@ -288,7 +319,7 @@ local function coreIntents(ctx, out)
 		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
 		-- (and not with regen either when what is left is less than they can take at once)
-		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) or me.hp < 0.8 * Fight.BurstNear(ctx).burst then m.healing = true
+		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) or me.hp < 0.8 * Fight.BurstNear(ctx).burst then m.healing = true m.guard = nil
 		else m.laneCareful = GameTime() + 6 end
 	end
 	if m.healing then
@@ -541,47 +572,43 @@ function M.Act(bot)
 	Stats.Clock(bot, ctx, intent.kind, ctx.dt)
 	Attack.TryStep(ctx)
 	if ctx.me.stunned or ctx.me.hexed then m.wdAt, m.wdLoc = nil, nil return end
-	-- Watchdog (review 6: Jugg stood still for 56 s in a heal intent with a creep on him and died; Sven for 32 s in
-	-- lane under a ranged creep). Alive, free to act, meant to be walking (retreat, heal) or standing in lane while
-	-- creeps or a tower hit it, and it has not moved 60 units in two seconds: say so, forget every held state,
-	-- and walk. Detours round neutrals are off for a while after (the walk may have been into a wall).
+	-- Watchdog (review 6: Jugg stood still for 56 s in a heal intent and died; review 7: the first version fired 78
+	-- times in one game on laners waiting at the wave and walked them off their creeps). Stuck = the bot has
+	-- somewhere to go that is more than 200 away (a move its executor ordered in the last two seconds, or the
+	-- fountain on a retreat or heal trip), it is free to walk (no stun, root, channel), no enemy creep is close
+	-- enough to be blocking it, and it has not moved 60 units in kl_stuck_s seconds. Then: a KLW line, the state
+	-- that can hold an executor is cleared, and its own move is issued again. Nothing else.
 	do
 		local t = GameTime()
 		local kind = intent.kind
-		local moving = kind == "retreat" or kind == "heal"
-		local atHome = ctx.fountain ~= nil and U.dist(ctx.me.loc, ctx.fountain) < 1200
-		local hitStanding = false
-		if not moving and not atHome then
-			local okC, byC = pcall(bot.WasRecentlyDamagedByCreep, bot, 1.5)
-			local okT, byT = pcall(bot.WasRecentlyDamagedByTower, bot, 1.5)
-			hitStanding = (okC and byC == true) or (okT and byT == true)
+		local want = nil
+		if m.moveLoc ~= nil and m.moveAt ~= nil and t - m.moveAt < 2 and t >= m.moveAt and U.dist(m.moveLoc, ctx.me.loc) > 200 then want = m.moveLoc end
+		if want == nil and (kind == "retreat" or kind == "heal") and ctx.fountain ~= nil and U.dist(ctx.me.loc, ctx.fountain) > 1200 then
+			want = ctx.fountain
 		end
-		local watch = (moving and not atHome) or hitStanding
-		if not watch or bot:IsChanneling() or ctx.me.rooted then
+		local free = not (ctx.me.rooted or bot:IsChanneling() or ctx.me.disarmed or Attack.LiveSwing(ctx) == true)
+		if want ~= nil and free then
+			for _, c in ipairs(ctx.creeps.enemy) do
+				if U.seen(c) and U.dist(c:GetLocation(), ctx.me.loc) < 150 then free = false break end
+			end
+		end
+		if want == nil or not free then
 			m.wdAt, m.wdLoc = nil, nil
 		elseif m.wdLoc == nil or m.wdAt == nil or U.dist(m.wdLoc, ctx.me.loc) > 60 or t < m.wdAt then
 			m.wdAt, m.wdLoc = t, ctx.me.loc
-		elseif t - m.wdAt > U.knob("kl_stuck_s", 2) and (hitStanding == false or (bot:GetLastAttackTime() or -9) < t - 2) then
+		elseif t - m.wdAt > U.knob("kl_stuck_s", 2) then
 			local layer = (m.combo ~= nil and "combo") or (Cast.Busy(ctx) and "cast") or (ctx.swingCommitted and "swing")
-				or (m.detourAt ~= nil and t - m.detourAt < 1 and "detour") or tostring(m.lastActed or "none")
+				or (m.detourAt ~= nil and t - m.detourAt < 1 and "detour") or ("act:" .. tostring(m.lastActed or "nothing"))
 			U.note(bot, string.format("KLW stuck %s %s", kind, layer))
 			ctx.stats.stuck = (ctx.stats.stuck or 0) + 1
 			m.casting, m.combo, m.castPend = nil, nil, nil
-			if m.sw ~= nil then m.sw.target, m.sw.animAt = nil, nil end
-			if m.try ~= nil then m.dropWhy = "stuck" pcall(Attack.TryClose, ctx, "dropped") end
+			if m.sw ~= nil and not m.sw.fired and m.try == nil then m.sw.target, m.sw.animAt = nil, nil end
 			m.noDetour = t + 8
-			m.wdAt, m.wdLoc = t, nil
-			local to = ctx.fountain or ctx.base
-			if not moving then to = U.toward(ctx.me.loc, ctx.base or ctx.me.loc, 500) end
-			if to ~= nil then
-				bot:Action_ClearActions(true)
-				bot:Action_MoveToLocation(to)
-				m.moveLoc, m.moveAt = to, t
-				m.wdHold = t + 0.8                           -- let the walk begin before anything else is ordered
-			end
+			m.wdAt, m.wdLoc = t, ctx.me.loc
+			bot:Action_MoveToLocation(want)
+			m.moveLoc, m.moveAt = want, t
 			return
 		end
-		if m.wdHold ~= nil and t < m.wdHold and t >= m.wdHold - 0.8 then return end
 	end
 	if Cast.Channeling(ctx) then
 		if intent.kind == "retreat" and intent.urgent then
@@ -598,7 +625,8 @@ function M.Act(bot)
 	if ctx.swingCommitted then return end
 	local exec = intent.act or Acts[intent.kind]
 	if exec == nil then return end
-	exec(ctx, intent)
+	local did = exec(ctx, intent)
+	m.lastActed = ctx.acted or (did and "held" or "nothing")       -- for the watchdog's line: what the executor did
 end
 
 -- Is the bot inside something that must not be interrupted (for the old base's item usage)?

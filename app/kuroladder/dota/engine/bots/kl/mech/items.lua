@@ -220,7 +220,25 @@ R.item_tango = function(ctx, sit, F)
 	if ctx.me.hpPct > 0.75 or sit == "fight" or ctx.bot:HasModifier("modifier_tango_heal") then return nil end
 	local okT, trees = pcall(ctx.bot.GetNearbyTrees, ctx.bot, 700)
 	if not okT or type(trees) ~= "table" or trees[1] == nil then return nil end
-	return { on = "tree", tree = trees[1], why = "tango", prio = 0.45, instant = true }
+	-- (L10: Sven 50 "casts" and Jugg 74 in ten minutes, heal 25%. The order went to the first tree in the list,
+	-- up to 700 away; the walk to it was replaced by the lane's next step and the order given again, for ever,
+	-- and the tango was never eaten.) The nearest tree: at once when it is in reach, a short walk (held until it
+	-- is eaten) when it is within 450 and no enemy hero is near, else not now.
+	local best, bd
+	for i = 1, math.min(#trees, 12) do
+		local okL, tl = pcall(GetTreeLocation, trees[i])
+		if okL and tl ~= nil then
+			local d = U.dist(tl, ctx.me.loc)
+			if bd == nil or d < bd then best, bd = trees[i], d end
+		end
+	end
+	if best == nil then best, bd = trees[1], 0 end
+	if bd <= 220 then return { on = "tree", tree = best, why = "tango", prio = 0.45, instant = true } end
+	if bd > U.knob("kl_tango_walk", 450) or sit == "retreat" then return nil end
+	for _, v in ipairs(ctx.foes or {}) do
+		if v.live and v.loc and U.dist(v.loc, ctx.me.loc) < 900 then return nil end
+	end
+	return { on = "tree", tree = best, why = "tango walk", prio = 0.45, instant = true, hold = (bd - 150) / math.max(200, ctx.me.ms or 300) + 0.2 }
 end
 
 -- the rest of the actives (Arcane Boots, Midas, Bottle, Armlet, ...: kl/mech/items_more.lua) join this table

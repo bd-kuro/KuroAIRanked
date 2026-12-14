@@ -264,6 +264,38 @@ function M.lane(ctx, intent)
 	end
 
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
+	-- peel (review 8: the carries were punching bags while their own supports dealt plenty, to somebody else). A
+	-- support whose core has been hit by a hero in the last three seconds hits the hero that is on him.
+	if not soon and ctx.pos ~= nil and ctx.pos >= 4 and not exposed and Attack.Cooldown(ctx) <= 0.1 and U.knob("kl_peel", 1) == 1 then
+		local core
+		for _, a in pairs(ctx.W.allies) do
+			if a.alive and a.unit ~= nil and a.unit ~= bot and (a.pos or 9) <= 3 and a.loc ~= nil and U.dist(a.loc, me.loc) < 1400 then
+				local okH, hit = pcall(a.unit.WasRecentlyDamagedByAnyHero, a.unit, 3.0)
+				if okH and hit == true and (core == nil or (a.pos or 9) < (core.pos or 9)) then core = a end
+			end
+		end
+		if core ~= nil then
+			local best, bd
+			for _, v in ipairs(ctx.foes) do
+				if v.live and v.loc and v.unit ~= nil and U.seen(v.unit) then
+					local okT, tg = pcall(v.unit.GetAttackTarget, v.unit)
+					local d = U.dist(v.loc, core.loc)
+					local onHim = (okT and tg == core.unit) or d < (v.range or 150) + 150
+					if onHim and (bd == nil or d < bd) then best, bd = v, d end
+				end
+			end
+			local tw = ctx.towers.enemy
+			if best ~= nil and U.dist(best.loc, me.loc) < me.range + me.hull + 24 + U.knob("kl_peel_walk", 350)
+				and Threat.Tower(ctx, tw, best.loc) <= (me.melee and 0 or 0.39) and Threat.Tower(ctx, tw, me.loc) == 0
+				and ctx.fight ~= nil and ctx.fight.odds >= U.knob("kl_peel_odds", 0.4) and Rating.Reacted(bot, "peel", math.floor(GameTime() / 3)) then
+				ctx.mem.peel = { pid = best.pid, at = GameTime() }
+				if Attack.Hit(ctx, best.unit, { kind = "harass" }) then
+					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
+					return true
+				end
+			end
+		end
+	end
 	-- answer: a hero that has just hit the bot and stands in reach gets hit back when the trade is at least even
 	-- (review 4). Not a roll on the harass rate: a player who is hit knows it.
 	if not soon and ctx.mem.try == nil and not exposed and me.hpPct >= U.knob("kl_melee_trade_hp", 0.4) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil

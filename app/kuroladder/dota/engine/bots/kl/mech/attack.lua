@@ -71,7 +71,7 @@ function M.Committed(ctx)
 	if s.fired then return false end
 	if not U.seen(s.target) then s.target = nil return false end
 	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then
-		if ctx.mem.try ~= nil then ctx.mem.dropWhy = "stun" end
+		if ctx.mem.try ~= nil then ctx.mem.dropWhy = (ctx.me.stunned and "stun") or (ctx.me.hexed and "hex") or "disarm" end
 		s.target = nil
 		return false
 	end
@@ -195,7 +195,12 @@ function M.TryOpen(ctx, target, kind)
 	m.tryLast = { target, kind, GameTime() }
 	if again then
 		local key = (kind == "deny" and "dn_" or "lh_") .. "dropped"
-		if (ctx.stats[key] or 0) > 0 and m.lastTry ~= nil and m.lastTry.outcome == "dropped" then ctx.stats[key] = ctx.stats[key] - 1 end
+		if (ctx.stats[key] or 0) > 0 and m.lastTry ~= nil and m.lastTry.outcome == "dropped" then
+			ctx.stats[key] = ctx.stats[key] - 1
+			-- (review 9: the reason count was not taken back with it: Bounty Hunter showed 24 "stun" for 1 drop)
+			local wk = "drop_" .. tostring(m.lastTry.why or "other")
+			if (ctx.stats[wk] or 0) > 0 then ctx.stats[wk] = ctx.stats[wk] - 1 end
+		end
 	elseif kind == "lh" then ctx.stats.lhTried = ctx.stats.lhTried + 1 else ctx.stats.denyTried = ctx.stats.denyTried + 1 end
 	local fly = ctx.me.projSpeed > 0 and U.dist(ctx.me.loc, target:GetLocation()) / ctx.me.projSpeed or 0
 	m.try = { target = target, kind = kind, at = GameTime(), land = GameTime() + (M.LandDelay(ctx, target)), fly = fly,
@@ -211,9 +216,10 @@ function M.TryClose(ctx, outcome, diedAt, unsure)
 	st[key] = (st[key] or 0) + 1
 	-- why a planned hit was given up: the intent changed / the plan no longer held / another target took the order /
 	-- never got in reach / the swing never came / four seconds passed / other
+	local why = nil
 	if outcome == "dropped" then
-		local w = m.dropWhy or "other"
-		st["drop_" .. w] = (st["drop_" .. w] or 0) + 1
+		why = m.dropWhy or "other"
+		st["drop_" .. why] = (st["drop_" .. why] or 0) + 1
 	end
 	m.dropWhy = nil
 	if (outcome == "late" or outcome == "lost") and diedAt ~= nil then
@@ -228,7 +234,7 @@ function M.TryClose(ctx, outcome, diedAt, unsure)
 		if outcome == "late" then m.lhLead = math.min(U.knob("kl_lh_adapt_max", 0.2), (m.lhLead or 0) + step)
 		elseif outcome == "early" then m.lhLead = math.max(-0.1, (m.lhLead or 0) - step * 1.5) end
 	end
-	m.lastTry = { kind = tr.kind, outcome = outcome, err = diedAt and (tr.land - diedAt) or nil, at = GameTime() }
+	m.lastTry = { kind = tr.kind, outcome = outcome, err = diedAt and (tr.land - diedAt) or nil, at = GameTime(), why = why }
 end
 -- once a frame
 function M.TryStep(ctx)
@@ -322,6 +328,25 @@ function M.LastHit(ctx, plan)
 	local s = sw(ctx)
 	local stats = ctx.stats
 	if M.Committed(ctx) then return "swing" end
+	-- (L10a: Jugg opened tries inside Blade Fury, which disarms him.) No hit can be planned while it cannot attack.
+	if me.disarmed or me.stunned or me.hexed then
+		-- (review 9: which modifier disarms it, once per modifier, for the trace)
+		if me.disarmed and not me.stunned and not me.hexed then
+			local seen = ctx.mem.disarmSeen or {}
+			ctx.mem.disarmSeen = seen
+			local okN, n = pcall(bot.NumModifiers, bot)
+			if okN and type(n) == "number" and not seen._done then
+				for i = 0, n - 1 do
+					local okM, name = pcall(bot.GetModifierName, bot, i)
+					if okM and type(name) == "string" and not seen[name] and (name:find("disarm") or name:find("fury") or name:find("walk") or name:find("invis")) then
+						seen[name] = true
+						U.note(bot, "KLW disarmed by " .. name)
+					end
+				end
+			end
+		end
+		return nil
+	end
 	-- how the last swing ended
 	if s.fired and s.kind ~= nil and s.scored ~= s.startedAt and (s.kind == "lh" or s.kind == "deny") then
 		local landBy = s.firedAt + (s.fly or 0) + 0.12
