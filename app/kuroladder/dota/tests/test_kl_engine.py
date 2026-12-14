@@ -1507,3 +1507,32 @@ def test_watchdog_frees_a_bot_that_stands_still_on_its_way_home(kind):
         return { stuck = st.stuck or 0, moved = d, kind = m.intent and m.intent.kind or "-", held = held }
     """)
     assert r["stuck"] >= 1 and r["moved"] > 300, dict(r)
+
+
+@pytest.mark.xfail(strict=False, reason="L13 gate, not met: Sven's last hits in the mirror over 4 seeds were 20.8 / 18.0 / 21.2 / "
+                   "26.5 at 3000 / 4500 / 6000 / 7500 (both cores together 18.8 / 19.9 / 19.5 / 28.8)")
+def test_gate_last_hits_rise_with_rating_in_the_mirror():
+    """The PM's gate: in the 2v2 mirror (both sides at the same rating), ten minutes, four seeds, the carry's last
+    hits rise with the rating: 3000 < 4500 < 6000 < 7500."""
+    means = []
+    for mmr in (3000, 4500, 6000, 7500):
+        lh = 0
+        for seed in range(4):
+            a = kh.Arena("luajit21", mmr=mmr, lineup_id="seed%d" % seed)
+            a.run(kh.WAVES)
+            a.run(LANE2)
+            r = a.run("return lane2({ minutes = ... })", 10)
+            lh += sum(dict(b)["lh"] for b in r["bots"].values() if "sven" in dict(b)["name"])
+        means.append(lh / 4)
+    assert means[0] < means[1] < means[2] < means[3], means
+
+
+def test_posture_thresholds_follow_the_rating(kind):
+    """Nerve: 0 at 3000 and below, 1 at 8000; a threshold read through it moves from its cautious end to its bold end."""
+    out = []
+    for mmr in (2000, 3000, 5500, 8000):
+        a = lane(kind, mmr=mmr, perfect=False)
+        out.append(a.run('local R = require("bots/kl/rating") return S.as(hero, function() return R.Nerve(hero), R.ByNerve(hero, 1.27, 0.86) end)'))
+    # (a bot's form on the day moves its skill a little, so 3000 is "near 0", not 0)
+    assert out[0][0] == 0 and out[1][0] < 0.15 and 0.25 < out[2][0] < 0.7 and out[3][0] == 1, out
+    assert out[0][1] > out[2][1] > out[3][1] and abs(out[3][1] - 0.86) < 1e-6, out
