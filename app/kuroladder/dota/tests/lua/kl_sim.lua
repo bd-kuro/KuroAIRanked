@@ -618,8 +618,10 @@ function S.courier(hero, i)
 	return u
 end
 function S.tower(def)
-	local u = { _kind = "tower", _name = "npc_dota_tower", _team = def.team, _loc = Vector(def.loc[1], def.loc[2], 0), _hp = def.hp or 1800, _dmg = def.dmg or 100,
-		_range = 700, _ap = 0.6, _spa = def.spa or 0.9, _projSpeed = 750, _ms = 0, _armor = 12, _hull = 144, _facing = 0, _turn = 100, _vision = 1900 }
+	-- a tier 1 as the game's data and the T19 replay (review 14) have it: 88-92 damage (90 here), BAT 0.9 at 110 attack
+	-- speed = one shot every 0.818 s, attack point 0.6, projectile 750, range 700 edge to edge
+	local u = { _kind = "tower", _name = "npc_dota_tower", _team = def.team, _loc = Vector(def.loc[1], def.loc[2], 0), _hp = def.hp or 1800, _dmg = def.dmg or 90,
+		_range = 700, _ap = 0.6, _spa = def.spa or (0.9 / 1.1), _projSpeed = 750, _ms = 0, _armor = 12, _hull = 144, _facing = 0, _turn = 100, _vision = 1900 }
 	return add(u)
 end
 
@@ -885,6 +887,18 @@ local function stepUnit(u, dt)
 		end
 		return
 	end
+	-- tower aggro, as the game's: a hero that attacks a hero of the tower's team inside the tower's range is its
+	-- target at once (a shot already in its attack point is let go first), and stays so while it is in range
+	if u._kind == "tower" then
+		for i = 1, #W.units do
+			local o = W.units[i]
+			if o._alive and o._kind == "hero" and o._team ~= u._team and dist(o._loc, u._loc) <= reach(u, o) and o._atk ~= nil
+				and o._atk.target ~= nil and o._atk.target._kind == "hero" and o._atk.target._team == u._team and o._atk.target._alive then
+				if u._atk == nil or (u._atk.target ~= o and u._atk.swingAt == nil) then u._atk = { target = o, since = W.time } end
+				break
+			end
+		end
+	end
 	-- attacking
 	local a = u._atk
 	if a ~= nil then
@@ -895,6 +909,8 @@ local function stepUnit(u, dt)
 			return
 		end
 		if t == nil or not t._alive or (t._kind == "hero" and t._team ~= u._team and not visibleTo(t, u._team)) then u._atk = nil return end
+		-- a tower lets go of a target that left its range (it cannot walk), between shots
+		if u._kind == "tower" and a.swingAt == nil and dist(u._loc, t._loc) > reach(u, t) then u._atk = nil return end
 		if a.swingAt ~= nil and not a.fired then
 			if W.time >= a.swingAt + u._ap - 1e-9 then
 				a.fired = true
@@ -924,25 +940,32 @@ local function stepUnit(u, dt)
 		return
 	end
 	-- creeps and towers pick their own targets
-	-- tower aggro, as the game's: a hero that attacks a hero of the tower's team inside the tower's range is its
-	-- target at once, and stays so while it is in range
 	if u._kind == "tower" then
-		local r = reach(u, u)
+		-- the game's next-target order (Dota 2 wiki, Buildings): an enemy attacking the tower, then one attacking an
+		-- ally of the tower, then any other, nearest first within a class; heroes and creeps alike; only what is in
+		-- range (attack range edge to edge). It keeps that target until it dies or leaves range (review 14: 48 of
+		-- 48 switches in T19 came after the old target died; 90% went to the nearest enemy creep).
+		local best, bc, bd
 		for i = 1, #W.units do
 			local o = W.units[i]
-			if o._alive and o._kind == "hero" and o._team ~= u._team and dist(o._loc, u._loc) <= r and o._atk ~= nil
-				and o._atk.target ~= nil and o._atk.target._kind == "hero" and o._atk.target._team == u._team and o._atk.target._alive then
-				if u._atk == nil or u._atk.target ~= o then u._atk = { target = o, since = W.time } end
-				return
+			if o._alive and o._team ~= u._team and o._team ~= TEAM_NEUTRAL and o._kind ~= "ancient" and o._kind ~= "tower" and o._kind ~= "courier"
+				and (o._kind ~= "hero" or visibleTo(o, u._team)) then
+				local d = dist(o._loc, u._loc)
+				if d <= reach(u, o) then
+					local at = o._atk and o._atk.target
+					local c = 3
+					if at == u then c = 1 elseif at ~= nil and at._alive and at._team == u._team then c = 2 end
+					if best == nil or c < bc or (c == bc and d < bd) then best, bc, bd = o, c, d end
+				end
 			end
 		end
-	end
-	if (u._kind == "creep" and not u._still) or u._kind == "tower" then
+		if best ~= nil then u._atk = { target = best, since = W.time } end
+	elseif u._kind == "creep" and not u._still then
 		local best, bd
-		local acquire = u._kind == "tower" and reach(u, u) or 500
+		local acquire = 500
 		for i = 1, #W.units do
 			local o = W.units[i]
-			if o._alive and o._team ~= u._team and o._team ~= TEAM_NEUTRAL and o._kind ~= "ancient" and not (u._kind == "tower" and o._kind == "tower") then
+			if o._alive and o._team ~= u._team and o._team ~= TEAM_NEUTRAL and o._kind ~= "ancient" then
 				local d = dist(o._loc, u._loc)
 				-- creeps before heroes
 				local w = d + ((o._kind == "hero") and 250 or 0)
