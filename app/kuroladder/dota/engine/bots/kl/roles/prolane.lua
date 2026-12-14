@@ -24,6 +24,10 @@
 --           PL-NUKESTACK (nukestack) the small camp stacked with a long-range nuke at x:55
 --           PL-SIEGE (siege)         the siege waves (5:00, 10:00, 15:00) pushed into their tower
 --   offlane PL-RECOVER (recover)     losing lane: clear the wave, pull, hold by our tower until 6 or a gank, then push
+--           PL-PULLFAIL (pull_cooldown) a pull that drew nothing stops pulls for 2 min; PL-PULLCAMP: the pull camp
+--                                    is the one whose lead point is by our tier 1 (support.lua S.PullCamp)
+--           PL-BUDGET (away_budget)  a core's role trips stop once it has spent kl_pl_away_budget s away
+--           PL-LOST1V2               (pos3.lua) a 1v2 offlane is "lost" only under rc_p3_lose_1v2
 --   all     PL-ITEMS (items)         the early slots by the lane: stronger = boots + an aggressive item, weaker = boots,
 --                                    armour and regen; Quelling Blade for a melee mid (qb)
 --   cores   PL-WAVEFIRST (wavefirst) before 10:00 a core's role intent leaves its wave only with the wave pushed
@@ -247,6 +251,7 @@ end
 -- A pull of our pull camp at the next x:15 / x:45 (data for S.PullAct), or nil, why.
 function PL.PullData(ctx, lane, key)
 	local t = ctx.t or DotaTime()
+	if PL.PullBlocked(ctx) then return nil, "failed lately" end
 	local pc = S.PullCamp(ctx, lane or ctx.lane)
 	if pc == nil then return nil, "no camp" end
 	local camp = pc.camp
@@ -267,10 +272,29 @@ end
 
 -- A pull a core runs (carry, offlaner) is kept across decision ticks so the executor keeps its place (waiting, hit,
 -- leading, finishing): the same data is proposed again until the executor ends it or `maxT` passes.
+-- (review 13) A pull that did not draw the camp in its window failed: no pull for kl_pl_pull_cooldown (120) s.
+function PL.PullFailed(ctx, d, why)
+	local m = PL.mem(ctx)
+	if d ~= nil then
+		if d.failNoted then return end
+		d.failNoted = true
+	end
+	m.pullFailAt = GameTime()
+	m.pullFails = (m.pullFails or 0) + 1
+	if ctx.stats then ctx.stats.plPullFail = (ctx.stats.plPullFail or 0) + 1 end
+	PL.note(ctx, "pullfail", "pull failed (" .. tostring(why) .. "): none for 2 min", 10)
+end
+function PL.PullBlocked(ctx)
+	local at = PL.mem(ctx).pullFailAt
+	return at ~= nil and GameTime() - at < U.knob("kl_pl_pull_cooldown", 120) and GameTime() >= at
+end
+-- the pull drew the camp: a neutral was hit (the core executor's own record, or the support layer's)
+local function drew(d) return (d.core ~= nil and d.core.pulled ~= nil) or (type(d.hit) == "number") end
 function PL.KeepPull(ctx, key, d, score, why, maxT)
 	local m = PL.mem(ctx)
 	local t = GameTime()
 	local k = m[key]
+	if k ~= nil and not k.data.done and t > k.untilT and not drew(k.data) then PL.PullFailed(ctx, k.data, "timed out") end
 	if k ~= nil and (k.data.done or t > k.untilT) then m[key] = nil k = nil end
 	if k == nil and d ~= nil then
 		k = { data = d, untilT = t + (maxT or 25), why = why }
@@ -545,11 +569,12 @@ function PL.PullAct(ctx, intent)
 		-- a core: the core's pull executor (it waits for its own swing to land before leading; the support layer's
 		-- leads as soon as the order is given, which a melee carry walking in cannot afford)
 		d.core = d.core or { camp = d.camp, to = d.to, hitAt = d.hitAt - floor(d.hitAt / 30) * 30, leadTime = U.knob("kl_pl_lead_s", 5) }
-		if t > d.hitAt + 4 and d.core.pulled == nil then return false end
+		if t > d.hitAt + 4 and d.core.pulled == nil then PL.PullFailed(ctx, d, "no neutral hit") return false end
 		r = Acts.pull(ctx, { loc = d.camp.loc, data = d.core })
 		if d.core.pulled ~= nil then d.hit = d.core.pulled end
 	else
 		r = S.PullAct(ctx, intent)
+		if r == false and d.hit ~= nil and type(d.hit) ~= "number" then PL.PullFailed(ctx, d, "no neutral hit") end
 	end
 	if r == false and d.hit and d.stage == nil and PL.on("pullhit") and (ctx.me.hpPct or 1) > 0.4 then
 		d.stage = "finish"
@@ -1009,6 +1034,14 @@ function PL.OffState(ctx, st)
 	local dt = min(1, max(0, t - last))
 	m.offAt = t
 	m.loseT = (m.loseT or 0) * math.exp(-dt / 60) + ((st == "lose") and dt or 0)
+	if st == "lose" then m.notLoseSince = nil elseif m.notLoseSince == nil then m.notLoseSince = t end
+	if m.recover and m.notLoseSince ~= nil and t - m.notLoseSince >= U.knob("kl_pl_recover_clear", 8) then
+		-- (review 13) the lane is no longer lost: back to the normal lane
+		m.recover = nil
+		m.loseT = 0
+		PL.note(ctx, "recoverend", "lane no longer lost: recovery over", 20)
+		return nil
+	end
 	if m.recover then
 		-- the way out: level 6, or a team-mate (not the lane's own support) come to gank
 		local gank = false
@@ -1051,6 +1084,7 @@ function PL.OffPropose(ctx, out)
 	if not PL.InLane(ctx) then return end
 	local m = PL.mem(ctx)
 	local t = ctx.t or DotaTime()
+	if not m.recover and m.offPull ~= nil then m.offPull = nil end       -- (review 13) no pull left over after the plan
 	if m.recover and PL.on("recoverpull") then
 		local run = PL.KeepPull(ctx, "offPull", nil, U.knob("kl_pl_offpull_score", 0.6))
 		if run == nil then
@@ -1107,6 +1141,10 @@ function PL.WaveOk(ctx, it)
 	local m = PL.mem(ctx)
 	m.pass = m.pass or {}
 	local key = PL.RuleOf(it)
+	-- (review 13) the budget: once a core has spent kl_pl_away_budget s away from its wave on role trips, no more
+	local spent = 0
+	for _, v in pairs((ctx.stats and ctx.stats.plAway) or {}) do spent = spent + v end
+	if spent >= U.knob("kl_pl_away_budget", 48) then return false, string.format("away budget spent (%ds)", floor(spent)) end
 	if m.pass[key] ~= nil and t < m.pass[key] then return true, "trip on" end
 	-- a rune on the way, at its moment
 	if it.kind == "rune" and it.data and it.data.at then

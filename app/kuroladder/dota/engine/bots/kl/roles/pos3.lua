@@ -31,7 +31,15 @@ local function laneState(ctx)
 	if foes == 0 or F == nil then return "even", 0.5 end
 	local odds = F.odds or 0.5
 	if odds > U.knob("rc_p3_win", 0.58) then return "win", odds end
-	if odds < U.knob("rc_p3_lose", 0.4) then return "lose", odds end
+	-- (review 13) an offlaner alone against two always reads under 0.4: "lost" is judged against what a 1v2 lane
+	-- normally reads (rc_p3_lose_1v2), not against an even lane
+	local lose = U.knob("rc_p3_lose", 0.4)
+	local allies = 0
+	for _, a in ipairs(ctx.allies or {}) do
+		if a.alive and a.loc ~= nil and U.dist(a.loc, ctx.me.loc) < U.knob("rc_p3_ally_r", 1300) then allies = allies + 1 end
+	end
+	if foes >= 2 and allies < foes - 1 then lose = U.knob("rc_p3_lose_1v2", 0.2) end
+	if odds < lose then return "lose", odds end
 	return "even", odds
 end
 R.LaneState = laneState
@@ -267,7 +275,9 @@ function propose(ctx, out)
 		end
 		local p = pullIntent(ctx)
 		if p ~= nil then out[#out + 1] = p end
-		-- (prolane) PL-RECOVER: the recovery pull, then the push after 6 or a gank
+		-- (prolane) PL-RECOVER: the state is kept on decision ticks too (the lane executor is not running during a
+		-- trip; review 13: the plan outlived level 6), then the recovery pull, then the push after 6 or a gank
+		PL.OffState(ctx, laneState(ctx))
 		PL.OffPropose(ctx, out)
 	end
 	PL.Itemize(ctx)

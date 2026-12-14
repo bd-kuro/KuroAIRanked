@@ -207,7 +207,8 @@ function R.NewTask(ctx, out)
 	-- (prolane PL-PULLGATE, pull4) the pos 4 pulls our camp by its lane too, when nobody can contest it
 	if laning and PL.on("pull4") and U.every(m, "pull", 0.5) then
 		local force = PL.SpikeSoon(ctx) ~= nil
-		local p, why = S.PullPlan(ctx, ctx.lane, { force = force, contestGate = PL.on("pullgate") })
+		local p, why = nil, "failed lately"
+		if not PL.PullBlocked(ctx) then p, why = S.PullPlan(ctx, ctx.lane, { force = force, contestGate = PL.on("pullgate") }) end
 		if p ~= nil and PL.CanPull(ctx, p) then
 			S.StartTask(ctx, "pull", U.knob("sup_pull_score", 0.6), "pull " .. tostring(p.camp.type) .. (force and " (their spike)" or ""), PL.PullAct, p, 30)
 			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
