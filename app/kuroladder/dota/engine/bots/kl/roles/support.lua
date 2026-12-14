@@ -321,23 +321,42 @@ function S.Camps(ctx)
 end
 -- the camp a team pulls from in a lane: its own small or medium camp nearest that lane's path on its own half,
 -- with the lane point the neutrals are led to
+-- the place of a team's tier 1 tower in a lane (alive), or nil
+function S.TierOne(team, lane)
+	local name = (lane == LANE_TOP and "TOWER_TOP_1") or (lane == LANE_MID and "TOWER_MID_1") or (lane == LANE_BOT and "TOWER_BOT_1") or nil
+	local id = name and S.const(name)
+	if id == nil then return nil end
+	local ok, tw = S.call("GetTower", team, id)
+	if not ok or tw == nil then return nil end
+	local okL, loc = pcall(tw.GetLocation, tw)
+	if okL then return loc end
+	return nil
+end
 function S.PullCamp(ctx, lane, team)
 	team = team or ctx.team
 	local T = S.team(ctx)
 	T.pull = T.pull or {}
 	local key = tostring(team) .. ":" .. tostring(lane)
 	if T.pull[key] ~= nil then return T.pull[key] or nil end
+	-- (review 13: Underlord walked 3000 behind his top tier 1 to a camp by the lane path there, eight times, and never
+	-- drew it.) A pull camp is one whose lead point on the lane is near the team's tier 1 of that lane, where the
+	-- waves meet in the laning phase (kl_pl_pull_t1). Without a tower to measure from, the old rule.
+	local t1 = S.TierOne(team, lane)
 	local best, bd, bq
 	for _, c in ipairs(S.Camps(ctx)) do
 		if c.team == team and (c.type == "small" or c.type == "medium") then
 			local q, d = S.nearestOnLane(lane, c.loc)
-			if q ~= nil and d < U.knob("sup_pull_reach", 1900) and (bd == nil or d < bd) then best, bd, bq = c, d, q end
+			local nearT1 = t1 == nil or (q ~= nil and U.dist(q.loc, t1) <= U.knob("kl_pl_pull_t1", 1800))
+			if q ~= nil and nearT1 and d < U.knob("sup_pull_reach", 1900) and (bd == nil or d < bd) then best, bd, bq = c, d, q end
 		end
 	end
 	if best ~= nil then
 		T.pull[key] = { camp = best, to = bq.loc, dist = bd }
+		U.note(ctx.bot, string.format("KLL pull camp team %s lane %s: %s (%d,%d), lead (%d,%d), %d from tier 1", tostring(team), tostring(lane),
+			tostring(best.type), floor(best.loc.x), floor(best.loc.y), floor(bq.loc.x), floor(bq.loc.y), t1 and floor(U.dist(bq.loc, t1)) or -1))
 	else
 		T.pull[key] = false
+		U.note(ctx.bot, string.format("KLL pull camp team %s lane %s: none near tier 1", tostring(team), tostring(lane)))
 	end
 	return T.pull[key] or nil
 end

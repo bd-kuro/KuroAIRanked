@@ -25,7 +25,7 @@ rawset(_G, "GetLocationAlongLane", function(lane, a)
 		want = want - seg[i]
 	end
 end)
-rawset(_G, "TOWER_MID_1", 3)
+rawset(_G, "TOWER_TOP_1", 0) rawset(_G, "TOWER_MID_1", 3) rawset(_G, "TOWER_BOT_1", 6)
 local TOWERS = {}
 rawset(_G, "GetTower", function(team, id) return TOWERS[team .. ":" .. id] end)
 rawset(_G, "GetItemStockCount", function() return 2 end)
@@ -834,6 +834,85 @@ T["PL-WAVEFIRST the mid nuke-stacks only from its lane"] = function()
 	E.camp(2, "small", V(-1800, -3200, 0), 1)
 	abilities(ctx, { { "lina_dragon_slave", 2, true } })
 	check(PL.NukeStack(ctx) == nil, "camp too far from the lane")
+end
+
+-- ================================================================================================ review 13
+T["PL-PULLCAMP the pull camp is the one whose lead point is by our tier 1, not one far behind it"] = function()
+	reset({ time = 200 })
+	TOWERS["2:0"] = E.unit({ loc = V(-6250, 1800, 0), tower = true, team = 2 })
+	E.camp(2, "small", V(-7300, -1500, 0), 1)          -- by the lane path, 3300 behind the tier 1
+	local ctx = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 1500, 0) })
+	check(S.PullCamp(ctx, K.LANE_TOP) == nil and E.noted("none near tier 1"), "the far camp is not a pull camp")
+	reset({ time = 200 })
+	TOWERS["2:0"] = E.unit({ loc = V(-6250, 1800, 0), tower = true, team = 2 })
+	E.camp(2, "small", V(-7300, -1500, 0), 1)
+	E.camp(2, "small", V(-5600, 900, 0), 2)
+	local c2 = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 1500, 0) })
+	local pc = S.PullCamp(c2, K.LANE_TOP)
+	check(pc ~= nil and E.dist(pc.camp.loc, V(-5600, 900, 0)) < 1, "the camp by the tier 1")
+	check(E.noted("KLL pull camp team 2 lane 1: small (-5600,900)"), "the choice is traced once")
+end
+T["PL-PULLFAIL a pull that draws nothing stops pulls for 2 minutes"] = function()
+	local ctx = sup({ time = 128 })
+	local p = P5.Pull(ctx)
+	check(p ~= nil, "a pull")
+	-- the window passes with no neutral to hit
+	ctx.creeps.neutral = {}
+	fakeAct(ctx)
+	setTime(ctx, 135)
+	E.T.time = 135
+	local it = { data = p }
+	PL.PullAct(ctx, it)
+	setTime(ctx, 137.5)
+	check(PL.PullAct(ctx, it) == false and PL.PullBlocked(ctx), "failed: blocked")
+	check(E.noted("pull failed"), "noted")
+	setTime(ctx, 158)
+	check(P5.Pull(ctx) == nil, "no pull at 2:45")
+	check(PL.PullData(ctx, K.LANE_BOT, "x") == nil, "nor a core's")
+	-- a core pull that times out without a hit counts too
+	local c2 = carry({ time = 128, front = 0.6, big = false, loc = V(3300, -6100, 0) })
+	local d = PL.PullData(c2, K.LANE_BOT, "carrypull")
+	PL.KeepPull(c2, "carryPull", d, 0.6, "t", 5)
+	E.T.time = 140
+	check(PL.KeepPull(c2, "carryPull", nil, 0.6) == nil and PL.PullBlocked(c2), "timed out: blocked")
+	E.T.time = 270
+	check(not PL.PullBlocked(c2), "two minutes later: free")
+end
+T["PL-BUDGET a core that spent its away budget makes no more trips, not even one under way"] = function()
+	local ctx = carry()
+	local it = PL.BigBlock(ctx)
+	check(PL.WaveOk(ctx, it), "first trip")
+	ctx.stats.plAway = { offPull = 40, rune6 = 10 }
+	local ok, why = PL.WaveOk(ctx, it)
+	check(not ok and why:find("budget", 1, true), "budget spent: " .. tostring(why))
+end
+T["PL-RECOVER ends when the lane read is no longer lost, and at level 6 on decision ticks"] = function()
+	local ctx = off()
+	for i = 1, 25 do setTime(ctx, 200 + i) P3.Lane(ctx) end
+	check(PL.mem(ctx).recover, "recovering")
+	for i = 1, 9 do setTime(ctx, 225 + i) PL.OffState(ctx, "even") end
+	check(not PL.mem(ctx).recover, "read cleared: over")
+	-- level 6 seen from Propose alone (the lane executor not running while it is on a trip)
+	local c2 = off()
+	for i = 1, 25 do setTime(c2, 200 + i) P3.Lane(c2) end
+	check(PL.mem(c2).recover, "recovering")
+	c2.me.level = 6
+	setTime(c2, 230)
+	P3.Propose(c2, {})
+	check(not PL.mem(c2).recover and PL.mem(c2).pushUntil ~= nil, "level 6 ends it")
+end
+T["PL-LOST1V2 an offlaner facing two is lost only well under what that normally reads"] = function()
+	local function st(odds, n)
+		reset({ time = 200 })
+		local ctx = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
+		E.enemy(ctx, { loc = V(-6000, 1300, 0) })
+		if n ~= 1 then E.enemy(ctx, { loc = V(-5900, 1400, 0) }) end
+		ctx.fight = E.fight(odds)
+		return (P3.LaneState(ctx))
+	end
+	check(st(0.3) == "even", "against two at 0.30: normal for an offlane")
+	check(st(0.18) == "lose", "against two at 0.18: lost")
+	check(st(0.3, 1) == "lose", "one on one at 0.30: lost")
 end
 
 -- ================================================================================================ discipline
