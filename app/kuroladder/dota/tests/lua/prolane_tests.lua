@@ -216,7 +216,7 @@ T["PL-WEAK a lost lane before the spike: freeze under our tower, no trades, no f
 	local ctx = carry({ time = 240, level = 4 })
 	CC.mem(ctx).lane.pressure = 30
 	local plan = P1.Lane(ctx)
-	check(plan.weak and plan.equilibrium == "freeze" and plan.harass == 0 and plan.standOff >= 120, "farm under the tower")
+	check(plan.weak and plan.equilibrium == "freeze" and plan.harass == 0 and plan.standOff >= math.min(120, CC.MaxStandOff(ctx)), "farm under the tower")
 	check(P1.Weights(ctx).fight <= 0.6, "no fights")
 	-- level 6: the spike
 	ctx.me.level = 6
@@ -954,6 +954,34 @@ T["PL-LOST1V2 an offlaner facing two is lost only well under what that normally 
 	check(st(0.3) == "even", "against two at 0.30: normal for an offlane")
 	check(st(0.18) == "lose", "against two at 0.18: lost")
 	check(st(0.3, 1) == "lose", "one on one at 0.30: lost")
+end
+
+-- ================================================================================================ review 14: stand-backs
+T["PL-REACH the soak and lost plans never stand a core out of last-hit reach"] = function()
+	reset({ time = 200 })
+	local melee = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
+	local m = CC.MaxStandOff(melee)
+	check(m > 50 and m < 150, "melee: " .. m)
+	local ranged = E.ctx({ pos = 2, melee = false, loc = V(0, 0, 0) })
+	ranged.me.range = 550
+	local r = CC.MaxStandOff(ranged)
+	check(r > m and r < 300, "ranged: " .. r)
+	-- pos 3 against two at 0.15: soak, with every last hit in reach
+	local ctx = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
+	E.enemy(ctx, { loc = V(-6000, 1300, 0) })
+	E.enemy(ctx, { loc = V(-5900, 1400, 0) })
+	ctx.fight = E.fight(0.15)
+	local plan = P3.Lane(ctx)
+	check(plan.posture == "safe" and plan.lastHit == 1 and plan.standOff <= CC.MaxStandOff(ctx), "soak in reach")
+	check(E.noted("soaking experience"), "noted")
+	-- against two at 0.3: the normal trade plan, no stand-back
+	ctx.fight = E.fight(0.3)
+	check(P3.Lane(ctx).posture == "trade", "normal for an offlane")
+	-- the weak-lane carry and the recovery stand no further back than that either
+	local c = carry({ time = 240, level = 4 })
+	CC.mem(c).lane.pressure = 30
+	local p1 = P1.Lane(c)
+	check(p1.weak and p1.standOff <= CC.MaxStandOff(c) + 0.01, "weak lane in reach: " .. p1.standOff)
 end
 
 -- ================================================================================================ discipline

@@ -51,8 +51,9 @@ function R.Lane(ctx)
 	if st == "win" then
 		plan = { posture = "zone", lastHit = 1.0, deny = 0.8, harass = 0.6, equilibrium = "hold", standOff = -60 }
 	elseif st == "lose" or (me.hpPct or 1) < 0.4 then
-		plan = { posture = "safe", lastHit = 0.5, deny = 0.4, harass = 0.05, equilibrium = "hold", standOff = U.knob("rc_p3_soak", 450) }
-		CC.note(ctx, "soak", "pos3 lane lost: soaking experience", 20)
+		-- (review 14) soaking still takes every last hit in reach: lastHit 1, and no further back than it can walk in
+		plan = { posture = "safe", lastHit = 1, deny = 0.4, harass = 0.05, equilibrium = "hold", standOff = min(U.knob("rc_p3_soak", 450), CC.MaxStandOff(ctx)) }
+		if st == "lose" then CC.note(ctx, "soak", "pos3 lane lost: soaking experience", 20) end
 	else
 		plan = { posture = "trade", lastHit = 0.9, deny = 0.8, harass = 0.4, equilibrium = "hold", standOff = 0 }
 	end

@@ -408,7 +408,7 @@ function PL.CarryLane(ctx, plan)
 		plan.posture = (plan.posture == "safe") and "safe" or "farm"
 		plan.harass = 0
 		plan.deny = 1
-		plan.standOff = max(plan.standOff or 0, U.knob("kl_pl_weak_off", 120))
+		plan.standOff = max(plan.standOff or 0, min(U.knob("kl_pl_weak_off", 120), CC.MaxStandOff(ctx)))
 		plan.weak = true
 	end
 	if PL.NearSix(ctx) then
@@ -1098,7 +1098,7 @@ function PL.OffLane(ctx, plan, st)
 		plan.harass = min(plan.harass or 0, 0.05)
 		plan.lastHit = 1
 		plan.deny = 1
-		plan.standOff = max(plan.standOff or 0, U.knob("kl_pl_recover_off", 100))
+		plan.standOff = max(plan.standOff or 0, min(U.knob("kl_pl_recover_off", 100), CC.MaxStandOff(ctx)))
 		-- the wave on our half is cleared (it resets near our tower); further out it is held
 		plan.equilibrium = (CC.FrontAmount(ctx, ctx.lane) < U.knob("kl_pl_recover_front", 0.45)) and "push" or "hold"
 		plan.recover = true
