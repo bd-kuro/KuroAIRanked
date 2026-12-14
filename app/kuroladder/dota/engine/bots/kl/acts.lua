@@ -646,8 +646,9 @@ function M.heal(ctx, intent)
 	local okD, df = pcall(ctx.bot.DistanceFromFountain, ctx.bot)
 	if okD and type(df) == "number" and df < 350 then return false end
 	-- (review 13: a heal trip was a walk, 35 s from a tier-1 tower; Shadow Fiend walked 11 000 units four times.)
-	-- Far from home with nobody near: the scroll, as a player would.
-	if f ~= nil and U.dist(ctx.me.loc, f) > U.knob("kl_tp_home_min", 5000) and U.knob("kl_tp_home", 1) == 1 then
+	-- Far from home with nobody near: the scroll (knob kl_tp_home, OFF: the scroll's 80 s cooldown means a
+	-- teleport home is a walk back to lane instead of a walk home and a teleport back, the same trip).
+	if f ~= nil and U.dist(ctx.me.loc, f) > U.knob("kl_tp_home_min", 5000) and U.knob("kl_tp_home", 0) == 1 then
 		local res = Tp.Use(ctx, f, "home")
 		if res == "cast" then return true end
 	end

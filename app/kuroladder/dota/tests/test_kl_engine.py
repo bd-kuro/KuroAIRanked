@@ -1325,7 +1325,8 @@ def test_harass_alone_does_not_send_a_laner_home(kind):
             end
             return leftAt or -1""", items)
     bare, salve = left_at(False), left_at(True)
-    assert 0.12 < bare < 0.3, bare
+    # (L17: with nothing to heal with a bot leaves between 25% (bottom rating) and 35% (top); this one is at 6000)
+    assert 0.12 < bare < 0.36, bare
     assert salve < bare and salve < 0.2, (bare, salve)
 
 
