@@ -1,7 +1,6 @@
 """StarCraft II organizations (the old pageSc2Orgs) and the Scene feed for both games (pageScene).
 
 Routes: orgs; scene, scene/sc2, scene/dota, scene/mine."""
-from datetime import datetime
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
@@ -162,7 +161,7 @@ class ScenePage(Page):
         items = v.get("items") or []
         last = ""
         for i, x in enumerate(items):
-            d = datetime.fromtimestamp(x.get("ts") or 0).strftime("%A, %B %-d")
+            d = W.strftime(x.get("ts") or 0, "%A, %B %-d")
             if d != last:
                 h = W.h3(d)
                 h.setContentsMargins(0, 8, 0, 4)
@@ -182,7 +181,7 @@ class ScenePage(Page):
             lay.addWidget(rich(a(x.get("text"), route) if route else esc(x.get("text")), self), 1)
             row.setLayout(lay)
             nxt = items[i + 1] if i + 1 < len(items) else None
-            end = nxt is None or datetime.fromtimestamp(nxt.get("ts") or 0).strftime("%A, %B %-d") != d
+            end = nxt is None or W.strftime(nxt.get("ts") or 0, "%A, %B %-d") != d
             p.add(FeedItem(row, W.ago(x.get("ts")), self, mine=bool(x.get("mine")), last=end))
         if not items:
             p.add(W.empty("Nothing about you yet. Climb, win against players above you or make the Legend League's top 32 and the orgs will notice."

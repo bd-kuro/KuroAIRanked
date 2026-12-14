@@ -91,7 +91,7 @@ def time_str(ts):
 
 
 def date_long(ts, fmt="%A, %B %-d"):
-    return datetime.fromtimestamp(ts or 0).strftime(fmt)
+    return W.strftime(ts or 0, fmt)
 
 
 # ============================================================================ the online dot

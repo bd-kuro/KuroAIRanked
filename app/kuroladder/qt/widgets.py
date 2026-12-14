@@ -47,6 +47,15 @@ def ago(ts):
     return datetime.fromtimestamp(ts).strftime("%b %d, %Y")
 
 
+def strftime(ts, fmt):
+    """datetime.strftime that also understands %-d, %-I, %-m and %-H (no leading zero) on Windows, whose strftime
+    refuses them (ValueError: Invalid format string). ts: a timestamp or a datetime."""
+    dt = ts if isinstance(ts, datetime) else datetime.fromtimestamp(ts or 0)
+    for k, v in (("%-d", str(dt.day)), ("%-I", str(int(dt.strftime("%I")))), ("%-m", str(dt.month)), ("%-H", str(dt.hour))):
+        fmt = fmt.replace(k, v)
+    return dt.strftime(fmt)
+
+
 def date_str(ts):
     return datetime.fromtimestamp(ts or 0).strftime("%b %d, %H:%M")
 

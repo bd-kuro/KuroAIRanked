@@ -1,7 +1,6 @@
 """StarCraft II clans (the old web/clans.js): the clan ladder (route "clans") and one clan's roster ("clan/<id>").
 
 The same pages serve the shared ladder (clans kept by the service) and the private one (kept on this PC)."""
-from datetime import datetime
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QWidget
@@ -219,7 +218,7 @@ class ClanPage(ClanBase):
         title = rich(f'<span style="font-family:\'{W.theme.DISPLAY}\'; font-size:34px;">{tag_html(c.get("tag"))}{esc(c.get("name"))}</span>', wrap=False)
         self.add(W.hbox(title, W.badge("yours", "red") if c.get("mine") else None, None, spacing=10))
         self.add(W.sub(c.get("about") or "No description."))
-        created = datetime.fromtimestamp(c["created"]).strftime("%b %-d, %Y") if c.get("created") else "–"
+        created = W.strftime(c["created"], "%b %-d, %Y") if c.get("created") else "–"
         rk = "rating" + ("" if c.get("rank") or c.get("rating") is None else f" (needs {L.get('min_roster')} rated)")
         self.add(W.tiles([(f"#{c['rank']}" if c.get("rank") else "–", "clan ladder"),
                           ("–" if c.get("rating") is None else W.fmt_num(c.get("rating")), rk),

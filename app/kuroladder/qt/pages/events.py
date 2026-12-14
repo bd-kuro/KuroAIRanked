@@ -3,7 +3,6 @@
 Routes: events, event/<id>. The bracket is drawn with Qt widgets: one column per round, each match a box of two lines
 (winner bold, loser dim, you in red), the columns spread like the old flex 'space-around' so later rounds sit between
 the matches that feed them. It scrolls sideways when the window is narrow."""
-from datetime import datetime
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
@@ -156,7 +155,7 @@ class EventsPage(Page):
                 p.add(W.label("Waiting for the bracket.", muted=True))
             self.add(p)
 
-        sat = datetime.fromtimestamp(c["next_week"]).strftime("%A %-I:%M %p") if c.get("next_week") else None
+        sat = W.strftime(c["next_week"], "%A %-I:%M %p") if c.get("next_week") else None
         mv = c.get("movers") or 4
         t1, t2 = c.get("t1_size") or 16, c.get("t2_size") or 32
         chl_line = (f"<b>Challengers forms at the end of this act from the Legend League top {t2}.</b>" if c.get("stage") == "legend" else
@@ -248,7 +247,7 @@ class EventsPage(Page):
             kt = "This episode's World Cup has been played. The results are in the list below."
         elif k.get("final_act"):
             kt = (f"The 16 pros play it in the last 7 days of this act, seeded by their Pro League points this episode. It opens "
-                  f"{datetime.fromtimestamp(k.get('at') or 0).strftime('%B %-d')}.")
+                  f"{W.strftime(k.get('at') or 0, '%B %-d')}.")
         else:
             kt = "Once an episode, in its last act, the 16 pros play for the biggest title there is. Be a pro by then to play in it."
         kp = KwcPanel()
