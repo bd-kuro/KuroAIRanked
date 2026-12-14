@@ -494,6 +494,17 @@ function M.Route(ctx, opt)
 			end
 		end
 	end
+	-- (late game, roles/late.lua) opt.near / opt.nearR: only what lies near the team's next objective or group (all of it
+	-- when nothing does); opt.maxDepth: nothing deeper toward their base than that (the behind team's own side)
+	if opt.near ~= nil or opt.maxDepth ~= nil then
+		local keep = {}
+		for _, cd in ipairs(cands) do
+			local okN = opt.near == nil or U.dist(cd.loc, opt.near) <= (opt.nearR or 4000)
+			local okD = opt.maxDepth == nil or M.Depth(ctx, cd.loc) <= opt.maxDepth
+			if okN and okD then keep[#keep + 1] = cd end
+		end
+		if #keep > 0 or opt.maxDepth ~= nil then cands = keep end
+	end
 	local from = me.loc
 	local used = {}
 	for step = 1, opt.steps or 3 do

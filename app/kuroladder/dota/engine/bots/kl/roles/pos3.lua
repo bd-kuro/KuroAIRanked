@@ -9,6 +9,7 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
 local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
+local LT = require(GetScriptDirectory() .. "/kl/roles/late")
 local R = {}
 R.pos = 3
 local max, min = math.max, math.min
@@ -163,6 +164,9 @@ end
 -- ------------------------------------------------------------------------------------------------ after the lane
 -- P3-SPACE: push the lane away from our carry and be seen there; not into the fog when most of them are missing.
 local function spaceIntent(ctx)
+	-- (late.lua) no space push while the team groups ahead; behind, only lanes on our half
+	local noSplit, nsWhy = LT.NoSplit(ctx)
+	if noSplit and nsWhy == "grouping" then return nil end
 	local W = ctx.W
 	local carry
 	if W and W.allies then
@@ -176,7 +180,8 @@ local function spaceIntent(ctx)
 			local depth = CC.FrontAmount(ctx, lane)
 			local away = carry and U.dist(f, carry.loc) or 4000
 			local s = away / 4000 - CC.Risk(ctx, f, 1800) - math.abs(depth - 0.5) - U.dist(f, ctx.me.loc) / 8000
-			if depth < 0.75 and (bestS == nil or s > bestS) then best, bestS = lane, s end
+			local deepest = (noSplit and nsWhy == "behind") and U.knob("kl_lt_behind_wave", 0.5) or 0.75
+			if depth < deepest and (bestS == nil or s > bestS) then best, bestS = lane, s end
 		end
 	end
 	if best == nil then return nil end
@@ -248,7 +253,7 @@ function R.FarmRoute(ctx)
 	local t = ctx.t or DotaTime()
 	local lanes = { CC.OffLane(ctx.team) }
 	if t > U.knob("rc_alllanes_from", 840) then lanes = { CC.OffLane(ctx.team), LANE_MID } end
-	return CC.Route(ctx, { lanes = lanes, deep = false, ancients = true })
+	return CC.Route(ctx, LT.RouteOpts(ctx, { lanes = lanes, deep = false, ancients = true }))
 end
 
 -- (prolane PL-WAVEFIRST) the role's proposals pass the wave-first filter
@@ -257,6 +262,7 @@ function R.Propose(ctx, out)
 	local n0 = #out
 	propose(ctx, out)
 	PL.WaveFilter(ctx, out, n0)
+	LT.FarmClock(ctx)
 end
 function propose(ctx, out)
 	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end

@@ -10,6 +10,7 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
 local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
+local LT = require(GetScriptDirectory() .. "/kl/roles/late")
 local R = {}
 R.pos = 1
 local max, min = math.max, math.min
@@ -117,7 +118,7 @@ function R.FarmRoute(ctx)
 	local deep = t > U.knob("rc_deep_from", 900) and far >= U.knob("rc_deep_space", 3) and CC.notices(ctx, "space", 0.1, 0.9, 15)
 	local lanes = { CC.SafeLane(ctx.team) }
 	if t > U.knob("rc_alllanes_from", 840) then lanes = { CC.SafeLane(ctx.team), LANE_MID, CC.OffLane(ctx.team) } end
-	return CC.Route(ctx, { lanes = lanes, deep = deep, ancients = true, maxWaveDepth = deep and 0.7 or 0.6 })
+	return CC.Route(ctx, LT.RouteOpts(ctx, { lanes = lanes, deep = deep, ancients = true, maxWaveDepth = deep and 0.7 or 0.6 }))
 end
 
 local function farmIntent(ctx, out, extra)
@@ -164,6 +165,7 @@ local function splitRule(ctx, out)
 	local t = ctx.t
 	local _, _, _, done = CC.NextItem(ctx)
 	if t < U.knob("rc_split_from", 1500) and done < 2 then return false end
+	if LT.NoSplit(ctx) then return false end          -- (late.lua) grouping when ahead, defending when behind
 	local plan = ctx.W and ctx.W.plan
 	if plan ~= nil and plan.members ~= nil and plan.members[ctx.pid] then return false end
 	local missing = CC.Missing(ctx)
@@ -194,6 +196,7 @@ function R.Propose(ctx, out)
 	local n0 = #out
 	propose(ctx, out)
 	PL.WaveFilter(ctx, out, n0)
+	LT.FarmClock(ctx)
 end
 function propose(ctx, out)
 	local r = CC.mem(ctx)
