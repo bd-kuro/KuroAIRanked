@@ -70,7 +70,11 @@ function M.Committed(ctx)
 	end
 	if s.fired then return false end
 	if not U.seen(s.target) then s.target = nil return false end
-	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then s.target = nil return false end
+	if ctx.me.stunned or ctx.me.disarmed or ctx.me.hexed then
+		if ctx.mem.try ~= nil then ctx.mem.dropWhy = "stun" end
+		s.target = nil
+		return false
+	end
 	-- the animation itself says a swing is under way: committed whatever the bookkeeping thinks
 	if M.LiveSwing(ctx) == true then
 		if s.animAt == nil then s.animAt = t end
@@ -281,7 +285,10 @@ function M.Move(ctx, loc)
 	if m.moveLoc ~= nil and U.dist2(m.moveLoc, loc) < 30 * 30 and GameTime() - (m.moveAt or -9) < 0.25 then return true end
 	ctx.bot:Action_MoveToLocation(loc)
 	local s = sw(ctx)
-	if s.target ~= nil and not s.fired then s.target, s.animAt = nil, nil end      -- the move replaced an attack order not yet begun
+	if s.target ~= nil and not s.fired then                                       -- the move replaced an attack order not yet begun
+		if m.try ~= nil and m.dropWhy == nil then m.dropWhy = "move" end
+		s.target, s.animAt = nil, nil
+	end
 	m.moveLoc, m.moveAt = loc, GameTime()
 	ctx.acted = "move"
 	return true

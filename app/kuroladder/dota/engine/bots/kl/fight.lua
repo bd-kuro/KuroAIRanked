@@ -165,7 +165,7 @@ function M.BurstNear(ctx)
 			if okP and type(p) == "table" then
 				local d = U.dist(v.loc, me.loc)
 				local r = max((v.range or 150) + 60, p.lockRange or 0)
-				if d <= r + U.knob("kl_burst_reach", 400) then
+				if d <= r + U.knob("kl_burst_reach", 300) then
 					spells, dps, lock = spells + (p.burst or 0), dps + (p.dps or 0), lock + (p.lock or 0)
 					B.n = B.n + 1
 					if (p.lock or 0) > 0.3 then B.far = max(B.far, r) end
@@ -179,8 +179,13 @@ function M.BurstNear(ctx)
 		end
 	end
 	m.burstD = nowD
-	local burst = spells + dps * (1 + min(4, lock))
-	if not ctx.P.perfect then burst = burst * max(0.4, 1 + 0.4 * (ctx.P.readSd or 0) * Rating.Noise(ctx.bot, "burst", 4) - 0.3 * (ctx.P.bias or 0)) end
+	-- (L9: this read 616 for a level-1 Lich, Shadow Shaman and Axe and 1200 to 1600 later, about twice what they
+	-- do: every hero's attacks for the sum of all disables plus a second. Sven was "exposed" at any health and
+	-- left his creeps 34 times.) Attacks count for the disables' chained length, 2.5 s at most. The reading error
+	-- is small and slow (a quarter of the fight-read error, held 8 s) so the line does not flicker.
+	local burst = spells + dps * min(U.knob("kl_burst_lock_max", 2.5), lock)
+	B.raw = burst
+	if not ctx.P.perfect then burst = burst * U.clamp(1 + 0.25 * (ctx.P.readSd or 0) * Rating.Noise(ctx.bot, "burst", 8) - 0.2 * (ctx.P.bias or 0), 0.7, 1.3) end
 	B.burst = burst
 	m.burstNear = B
 	return B

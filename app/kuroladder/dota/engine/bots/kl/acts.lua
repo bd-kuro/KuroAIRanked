@@ -176,7 +176,12 @@ function M.lane(ctx, intent)
 		end
 	end
 	if Move.LeaveTower(ctx) then return true end
-	if M.Spells(ctx) then return true end
+	-- (L9: Jugg dropped 22 planned last hits in five minutes; a cast or a step issued while the hit was on its way
+	-- replaces the attack order.) With a last hit on its way only a dodge interrupts, unless the bot is hurt.
+	local tryOn = ctx.mem.try ~= nil and Attack.Target(ctx) == ctx.mem.try.target and me.hpPct > 0.4
+	if tryOn then
+		if M.Dodge(ctx) then return true end
+	elseif M.Spells(ctx) then return true end
 	-- overrun: their wave with little or none of ours left. A melee hero does not walk into it for a last hit.
 	local nE, nA = 0, 0
 	for _, c in ipairs(ctx.creeps.enemy) do if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 900 then nE = nE + 1 end end
@@ -232,7 +237,7 @@ function M.lane(ctx, intent)
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc and U.dist(v.loc, me.loc) < max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + 150 then safe = false end
 		end
-		if not safe and not Attack.Busy(ctx) then
+		if not safe and not Attack.Busy(ctx) and not tryOn then
 			local spot = Move.LaneSpot(ctx, plan, nil)
 			if spot ~= nil and U.dist(me.loc, spot) > U.knob("kl_lane_dead", 70) then return Move.To(ctx, spot) end
 		end

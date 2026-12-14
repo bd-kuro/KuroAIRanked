@@ -223,10 +223,12 @@ local function coreIntents(ctx, out)
 			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) then
 				m.exposed = GameTime() + U.knob("kl_exposed_s", 2.5)
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 3)
-				if me.hp < B.burst * U.knob("kl_burst_leave", 0.8) and B.approaching then
+				-- (L9: Sven walked to his tower 34 times at good health, 16% of the lane. Above half health the
+				-- exposed spot is the answer; the walk out, and home, is for under half.)
+				if me.hp < B.burst * U.knob("kl_burst_leave", 0.8) and B.approaching and me.hpPct < U.knob("kl_burst_home_hp", 0.5) then
 					out[#out + 1] = { kind = "retreat", score = 0.78, src = "core", ttl = 2, urgent = me.hpPct < 0.3,
-						why = string.format("burst %.0f", B.burst) }
-					if me.hpPct < U.knob("kl_burst_home_hp", 0.5) then m.healing = true end
+						why = string.format("burst %.0f hp %.0f", B.burst, me.hp) }
+					m.healing = true
 				end
 			end
 		end

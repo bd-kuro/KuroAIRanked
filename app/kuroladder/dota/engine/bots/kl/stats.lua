@@ -27,7 +27,7 @@ function M.Line(ctx, minute)
 	local function pct(k) return math.floor(100 * n("t_" .. k) / tot + 0.5) end
 	local err = n("tryErrN") > 0 and math.floor(1000 * n("tryErrSum") / n("tryErrN") + 0.5) or 0
 	return string.format("KLS %d pos=%d lh=%d dn=%d seen=%d tried=%d miss=%d den=%d/%d hit=%d casts=%d fights=%d left=%d sw=%d tp=%d near=%d"
-		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d",
+		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d",
 		minute, ctx.pos or 0, bot:GetLastHits(), bot:GetDenies(), s.lhSeen, s.lhTried, s.lhMiss, s.denySeen, s.denyTried, s.harass, s.casts,
 		s.fightsJoined, s.left, n("switches"), s.tps, n("creepsNear"),
 		n("lh_got"), n("lh_early"), n("lh_late"), n("lh_lost"), n("lh_dropped"),
@@ -46,7 +46,9 @@ function M.Line(ctx, minute)
 		n("ns_notlane"), n("ns_plan"), n("ns_far"), n("ns_lapse"), n("ns_walk"), n("ns_wait"), n("ns_noeval") + n("ns_noscan"), m.lapses or 0,
 		-- dr = dropped tries by reason: intent changed / plan no longer held / another target / never in reach /
 		-- swing never came / four seconds / other (also while dead)
-		n("drop_intent"), n("drop_replan"), n("drop_swap"), n("drop_reach"), n("drop_slow"), n("drop_time"), n("drop_other") + n("drop_dead"))
+		n("drop_intent"), n("drop_replan"), n("drop_swap"), n("drop_reach"), n("drop_slow"), n("drop_time"), n("drop_other") + n("drop_dead"),
+		-- (L9: Jugg had 22 "other".) ... a spell or item cast replaced the order / a move did / stunned, disarmed or hexed
+		n("drop_cast"), n("drop_move"), n("drop_stun"))
 end
 -- Where the time goes and how many enemy creeps died within 900 of the bot (once a frame, also while dead).
 function M.Clock(bot, ctx, kind, dt)
