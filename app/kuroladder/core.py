@@ -8,7 +8,8 @@ import sqlite3
 import threading
 import time
 
-APP_NAME = "KuroLadder"
+from .brand import NAME as APP_NAME, SLUG as DATA_SLUG, OLD_SLUG
+
 VERSION = "1.9.15"
 
 # --------------------------------------------------------------------------- leagues
@@ -443,15 +444,49 @@ def app_root() -> str:
     return os.environ.get("KL_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+_DATA_DIR = None
+
+
 def data_dir() -> str:
-    """Where the ladder, replays and logs live. On Windows that is %LOCALAPPDATA%\\KuroLadder, so
-    your progress survives unzipping a newer version of the app and never sits in a synced folder."""
+    """Where the ladder, replays and logs live. On Windows that is %LOCALAPPDATA%\\KuroAIRanked, so
+    your progress survives reinstalling or unzipping a newer version and never sits in a synced folder.
+
+    Copies from before the rename kept it in %LOCALAPPDATA%\\KuroLadder: the first start moves that folder to the
+    new name (one rename, nothing copied). If it cannot be moved (another program holds a file in it), the old
+    folder is used as it is, so nobody ever loses a ladder; the move is tried again next start."""
+    global _DATA_DIR
     d = os.environ.get("KL_DATA")
-    if not d:
-        local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-        d = os.path.join(local, APP_NAME) if local else os.path.join(app_root(), "data")
+    if d:
+        os.makedirs(d, exist_ok=True)
+        return d
+    if _DATA_DIR:
+        return _DATA_DIR
+    local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
+    if not local:
+        d = os.path.join(app_root(), "data")
+    else:
+        d = os.path.join(local, DATA_SLUG)
+        old = os.path.join(local, OLD_SLUG)
+        d = migrate_data_dir(old, d)
     os.makedirs(d, exist_ok=True)
+    _DATA_DIR = d
     return d
+
+
+def migrate_data_dir(old, new):
+    """Move the save folder from its old name to the new one. Returns the folder to use."""
+    if os.path.isdir(new) or not os.path.isdir(old):
+        return new
+    try:
+        os.rename(old, new)
+        try:
+            with open(os.path.join(new, "moved_from.txt"), "w", encoding="utf-8") as f:
+                f.write(f"Moved from {old} on {time.strftime('%Y-%m-%d %H:%M:%S')} (the app was renamed).\n")
+        except OSError:
+            pass
+        return new
+    except OSError:
+        return old
 
 
 # --------------------------------------------------------------------------- database

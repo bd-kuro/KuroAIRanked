@@ -167,10 +167,10 @@ def open_app_window(url: str, profile_dir: str, size=(1360, 860), prefer="auto")
     return None
 
 
-APP_ID = "Kuro.KuroLadder"
+from .brand import APP_ID, NAME as _NAME, SLUG as _SLUG
 
 
-def brand_window(pid, root: str, title: str = "KuroLadder", hwnd=None, args: str = "-m kuroladder"):
+def brand_window(pid, root: str, title: str = _NAME, hwnd=None, args: str = "-m kuroladder"):
     """Tell Windows that the app window (drawn by a browser) is KuroLadder, not the browser:
     its own taskbar identity, its own icon, and what to run when a pin of it is clicked.
     After this, pinning the running window gives a proper KuroLadder pin. Returns a status string.
@@ -256,7 +256,7 @@ def brand_window(pid, root: str, title: str = "KuroLadder", hwnd=None, args: str
             continue
         store = ctypes.cast(raw, ctypes.POINTER(IPropertyStore))
         # relaunch details first, identity last (Windows reads them when the identity is set)
-        for pid_, val in ((2, relaunch), (4, "KuroLadder"), (3, icon), (5, APP_ID)):
+        for pid_, val in ((2, relaunch), (4, _NAME), (3, icon), (5, APP_ID)):
             key = PROPERTYKEY(fmtid, pid_)
             pv = PROPVARIANT()
             pv.vt = 31                                   # VT_LPWSTR
@@ -281,10 +281,10 @@ def create_shortcut(root: str, where: str = "desktop"):
     icon = os.path.join(root, "app", "kuroladder", "web", "icon.ico")
     dest = "[Environment]::GetFolderPath('Desktop')" if where == "desktop" else "'" + root.replace("'", "''") + "'"
     q = lambda s: s.replace("'", "''")
-    script = (f"$d = {dest}; $p = Join-Path $d 'KuroLadder.lnk'; "
+    script = (f"$d = {dest}; $p = Join-Path $d '{_SLUG}.lnk'; "
               f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut($p); "
               f"$s.TargetPath = '{q(target)}'; $s.Arguments = '-m kuroladder'; $s.WorkingDirectory = '{q(root)}'; "
-              f"$s.IconLocation = '{q(icon)}'; $s.Description = 'KuroLadder'; $s.Save(); Write-Output $p")
+              f"$s.IconLocation = '{q(icon)}'; $s.Description = '{q(_NAME)}'; $s.Save(); Write-Output $p")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
                        capture_output=True, text=True, timeout=30, creationflags=no_window_flags())
     if r.returncode != 0 or not r.stdout.strip():

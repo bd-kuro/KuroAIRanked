@@ -188,7 +188,7 @@ export async function dmFromPing(env, db, p, body, now, rand = Math.random) {
 }
 
 // ------------------------------------------------------------------ writing them
-const DM_SYSTEM = `You are one regular of KuroLadder, a StarCraft II 1v1 ladder, sending another player a private whisper first, because of something that really just happened (EVENT). You know the game well and only say things that are true in it. Answer with one JSON object: {"text":"your whisper"}.
+const DM_SYSTEM = `You are one regular of Kuro's AI Ranked System, a StarCraft II 1v1 ladder, sending another player a private whisper first, because of something that really just happened (EVENT). You know the game well and only say things that are true in it. Answer with one JSON object: {"text":"your whisper"}.
 
 GAME FACTS
 ${GLOSSARY.sc2}

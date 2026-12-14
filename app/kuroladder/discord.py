@@ -1,6 +1,7 @@
 """Discord Rich Presence ("Playing KuroLadder"). Runs in its own thread; if Discord isn't open or
 the library is missing, it quietly does nothing and tries again later."""
 
+from .brand import NAME as APP_NAME
 import queue
 import threading
 import time
@@ -71,7 +72,7 @@ class Presence:
                 else:
                     details, state, small, small_text, start = pending
                     kw = dict(details=details[:120] if details else None, state=state[:120] if state else None,
-                              large_image=LOGO, large_text="KuroLadder")
+                              large_image=LOGO, large_text=APP_NAME)
                     if small:
                         kw.update(small_image=small, small_text=small_text or "")
                     if start:

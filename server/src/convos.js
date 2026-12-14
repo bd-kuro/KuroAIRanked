@@ -130,7 +130,7 @@ const OWN_UNITS = {
 };
 // The same for every call of a game, and first: the part a model can keep cached between calls.
 function systemText(game) {
-  return `You write short conversations for the general chat channel of KuroLadder, a ${GAME_NAME[game]}. The people are regulars of the ladder, adults who have played a lot. You know the game well and only say things that are true in it. You answer with one JSON object and nothing else.
+  return `You write short conversations for the general chat channel of Kuro's AI Ranked System, a ${GAME_NAME[game]}. The people are regulars of the ladder, adults who have played a lot. You know the game well and only say things that are true in it. You answer with one JSON object and nothing else.
 
 GAME FACTS (use these names; anything you mention must be real in this game)
 ${GLOSSARY[game]}
