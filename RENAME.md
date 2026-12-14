@@ -11,7 +11,20 @@
   `kuroladder`, the `KuroLadder/<version>` User-Agent (the service decides what to send by it, `worldFor`), Lua
   comments in the Dota bot script.
 
-## Release day (only with Will's OK, when nobody is in a game: check `/world` for humans' `status.s`)
+## Done on 14 Dec 2026 (Will's OK)
+- **Worker**: D1 pinned in wrangler.jsonc (`kuroladder-db`, id 2cb810b1-f733-4b94-95a1-9ad140e40057), then renamed in the
+  dashboard to `kuroairanked` and `"name"` changed to match. Same database, all data kept.
+  New address: https://kuroairanked.bd-enryu.workers.dev
+- **Old address** https://kuroladder.bd-enryu.workers.dev is a small dashboard-only Worker named `kuroladder` with a
+  **service binding** `LADDER` → `kuroairanked` and this code:
+  `export default { async fetch(request, env) { return env.LADDER.fetch(request); } };`
+  (a plain fetch() to the other workers.dev address does not work between Workers of one account). Keep it until no
+  copy older than 2.0.1 is in use.
+- **GitHub**: repo renamed to `bd-kuro/KuroAIRanked` (GitHub redirects KuroLadder and the briefly used
+  Kuro-s-AI-Ranked-System). 2.0.1 uses the new name for updates and Discord art.
+- **Still Will's**: rename the Discord application (Developer Portal → General Information → Name). No code change.
+
+## How it was planned (kept for reference)
 Order matters: old copies must keep finding updates until they have the new app.
 
 1. **GitHub repo** `bd-kuro/KuroLadder` → `bd-kuro/KuroAIRanked` (Will: repo Settings → General → Repository name).
