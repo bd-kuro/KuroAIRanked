@@ -8,6 +8,7 @@ local S = require(GetScriptDirectory() .. "/kl/roles/support")
 local V = require(GetScriptDirectory() .. "/kl/roles/vision")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
 local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
+local LT = require(GetScriptDirectory() .. "/kl/roles/late")
 local R = {}
 R.pos = 4
 local max, min, floor, exp = math.max, math.min, math.floor, math.exp
@@ -237,6 +238,7 @@ function R.NewTask(ctx, out)
 		local opts = { rate = laning and U.knob("sup4_stack_lane", 0.6) or U.knob("sup4_stack_mid", 0.8), enemyCamps = (t > 1200) }
 		if laning then opts = PL.CycleStackOpts(ctx, opts) end
 		local st = S.StackPlan(ctx, opts)
+		if st ~= nil and not LT.TaskOk(ctx, st.camp.loc, "stack") then st = nil end
 		if st ~= nil then
 			local sc = (opts.cycle and U.knob("kl_pl_cycle_stack_score", 0.62)) or U.knob("sup_stack_score", 0.55)
 			S.StartTask(ctx, "stack", sc, "stack " .. tostring(st.camp.type) .. (opts.cycle and " (cycle)" or ""), S.StackAct, st, 35)
@@ -258,6 +260,7 @@ function R.NewTask(ctx, out)
 	end
 	if U.every(m, "shrine", 2.0) then
 		local sh = S.ShrinePlan(ctx)
+		if sh ~= nil and not LT.TaskOk(ctx, sh.loc, "shrine") then sh = nil end
 		if sh ~= nil then
 			sh.kind = "shrine"
 			S.StartTask(ctx, "shrine", 0.52, "shrine of wisdom", S.StandAct, sh, 30)
@@ -265,6 +268,7 @@ function R.NewTask(ctx, out)
 			return
 		end
 		local lo = S.LotusPlan(ctx)
+		if lo ~= nil and not LT.TaskOk(ctx, lo.loc, "lotus") then lo = nil end
 		if lo ~= nil then
 			lo.kind = "lotus"
 			S.StartTask(ctx, "lotus", 0.48, "lotus pool", S.StandAct, lo, 20)
@@ -275,17 +279,24 @@ function R.NewTask(ctx, out)
 	-- vision help: the pos 4 wards with what it holds (offensive spots come from the objective pull)
 	if U.every(m, "ward", 1.5) then
 		local w = V.WardPlan(ctx)
+		if w ~= nil and not LT.TaskOk(ctx, w.loc, "obs") then w = nil end
 		if w ~= nil then
 			S.StartTask(ctx, "ward", w.score - 0.04, string.format("ward (%d,%d)%s", floor(w.loc.x), floor(w.loc.y), w.obj and (" " .. w.obj) or ""), V.WardAct, w, 40)
 			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
 			return
 		end
 		local s = V.SentryPlan(ctx)
+		if s ~= nil and not LT.TaskOk(ctx, s.loc, "sen") then s = nil end
 		if s ~= nil then
 			S.StartTask(ctx, "ward", s.score - 0.04, string.format("sentry (%d,%d)", floor(s.loc.x), floor(s.loc.y)), V.WardAct, s, 35)
 			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
 			return
 		end
+	end
+	-- (late.lua LT-GROUP) from 25:00, or when behind: nothing else to do, stay with the group
+	if not laning then
+		local g = LT.GroupFollow(ctx)
+		if g ~= nil then out[#out + 1] = g end
 	end
 end
 

@@ -10,7 +10,7 @@ import time
 
 from .brand import NAME as APP_NAME, SLUG as DATA_SLUG, OLD_SLUG
 
-VERSION = "1.9.15"
+VERSION = "2.0.0"
 
 # --------------------------------------------------------------------------- leagues
 # Your rank IS your MMR: cross a line and the league changes right away, up or down.
@@ -170,10 +170,11 @@ def provisional_k(games_this_season: int, season_no: int = 0) -> float:
 
 
 def league_of(mmr: float, gm: bool = False):
-    """(league key, tier 1-3 or 0 for GM) for an MMR. gm=True when this entry is in the top 50."""
-    if gm:
-        return "grandmaster", 0
+    """(league key, tier 1-3 or 0 for GM) for an MMR. gm=True when this entry is in the top 50.
+    Grandmaster needs the Masters line as well: a top-50 entry under it is in the league its MMR says."""
     ln = _L["lines"]
+    if gm and mmr >= ln[5]:
+        return "grandmaster", 0
     for i in range(6):
         lo, hi = ln[i], ln[i + 1]
         if mmr < ln[i + 1] or i == 5:
@@ -182,14 +183,13 @@ def league_of(mmr: float, gm: bool = False):
 
 
 def gm_below_masters(mmr: float, gm: bool) -> bool:
-    """A Grandmaster (top 50) whose MMR has not reached the Masters line yet."""
-    return bool(gm) and mmr < _L["lines"][5]
+    """Always False now: nobody under the Masters line counts as a Grandmaster (see league_of). Kept for callers."""
+    return False
 
 
 def league_label(mmr: float, gm: bool = False) -> str:
-    """"Diamond 1", "Grandmaster", or for a top-50 player still under the Masters line "(GM) Diamond 1"."""
-    if gm_below_masters(mmr, gm):
-        return "(GM) " + league_label(mmr)
+    """"Diamond 1" or "Grandmaster". A top-50 entry under the Masters line is plain "Diamond 1": the
+    "(GM) Diamond 1" label is gone (14 Dec 2026)."""
     key, tier = league_of(mmr, gm)
     return LEAGUE_NAMES[key] + (f" {tier}" if tier else "")
 

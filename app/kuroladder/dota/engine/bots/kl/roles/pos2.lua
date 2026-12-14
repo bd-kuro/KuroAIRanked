@@ -9,6 +9,7 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
 local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
+local LT = require(GetScriptDirectory() .. "/kl/roles/late")
 local R = {}
 R.pos = 2
 local max, min = math.max, math.min
@@ -271,7 +272,7 @@ function R.FarmRoute(ctx)
 	local lanes = { LANE_MID }
 	if t > U.knob("rc_alllanes_from", 840) then lanes = { LANE_MID, LANE_TOP, LANE_BOT } end
 	local _, far = CC.Space(ctx, ctx.me.loc, 5000, 12)
-	return CC.Route(ctx, { lanes = lanes, deep = far >= 3 and t > 900, ancients = true })
+	return CC.Route(ctx, LT.RouteOpts(ctx, { lanes = lanes, deep = far >= 3 and t > 900, ancients = true }))
 end
 
 -- P2-FIGHT: the mid joins fights more readily than the carry (bench: 57-70% fight participation).
@@ -298,6 +299,7 @@ function R.Propose(ctx, out)
 	local n0 = #out
 	propose(ctx, out)
 	PL.WaveFilter(ctx, out, n0)
+	LT.FarmClock(ctx)
 end
 function propose(ctx, out)
 	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end
