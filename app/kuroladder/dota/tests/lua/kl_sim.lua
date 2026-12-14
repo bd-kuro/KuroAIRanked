@@ -760,6 +760,10 @@ local function damage(target, raw, kind, from)
 		elseif from._kind == "tower" then target._hitByTower = W.time
 		else target._hitByCreep = W.time end
 		target._dmgTaken = (target._dmgTaken or 0) + d
+		if from._kind == "hero" and target._kind == "hero" then
+			target._heroDmgTaken = (target._heroDmgTaken or 0) + d
+			from._heroDmgDealt = (from._heroDmgDealt or 0) + d
+		end
 	end
 	if target._hp <= 0 then
 		target._alive = false

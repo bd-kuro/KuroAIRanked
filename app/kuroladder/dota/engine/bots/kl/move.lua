@@ -232,10 +232,13 @@ function M.LaneSpot(ctx, plan, focus)
 	-- no clamp to the creeps then. It still walks in for a last hit (the focus path above) and back out.
 	local hb, pushed = ctx.mem.hitBy, false
 	local losing = F ~= nil and F.odds < U.knob("kl_answer_odds", 0.5)
-	if hb ~= nil and (careful or losing) then
+	if hb ~= nil then
 		for _, v in ipairs(ctx.foes) do
 			local at = v.pid ~= nil and hb[v.pid] or nil
-			if v.live and v.loc and at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
+			-- (a ranged hero shooting a melee one cannot be answered from where the creeps are: out of its range
+			-- whatever the odds say)
+			local kite = me.melee and not v.melee and U.knob("kl_hit_kite", 1) == 1
+			if (careful or losing or kite) and v.live and v.loc and at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
 				local keep = (v.range or 150) + (v.hull or 24) + me.hull + U.knob("kl_hit_keep", 180)
 				local d = U.dist(spot, v.loc)
 				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
