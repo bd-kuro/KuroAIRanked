@@ -504,7 +504,11 @@ function M.LastHit(ctx, plan)
 							local score = (enemy and 100 or 40) + (c:GetAttackRange() > 300 and 20 or 0) - w.hp * 0.01 - d * 0.005
 							if bestScore == nil or score > bestScore then best, bestScore, bestKind = c, score, enemy and "lh" or "deny" end
 						elseif w.prime and enemy and P.s >= U.knob("kl_prime_from", 0.45) then
+							-- (review 14: in 9 of 24 real tower kills that needed a prime the core hit another
+							-- creep.) A prime that is now or never (the creep dies within kl_prime_urgent s) goes
+							-- before a deny; a last hit that is due still goes first.
 							local score = 10 - d * 0.005
+							if w.dies ~= nil and w.dies < U.knob("kl_prime_urgent", 1.5) then score = 70 - d * 0.005 end
 							if bestScore == nil or score > bestScore then best, bestScore, bestKind = c, score, "prime" end
 						elseif w.wait ~= nil then
 							if enemy and (prepEnemyWait == nil or w.wait < prepEnemyWait) then prepEnemy, prepEnemyWait = c, w.wait end

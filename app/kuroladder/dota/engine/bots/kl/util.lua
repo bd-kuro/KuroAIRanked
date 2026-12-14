@@ -212,6 +212,20 @@ function U.position(unit)
 	return nil
 end
 
+-- Roshan's pit at game time t (DotaTime). One rule for every layer (review 15: the team state and the vision layer
+-- both had it the wrong way round, and every Roshan call of F19a went to the empty pit). As the F19a replay shows
+-- and Liquipedia states: by day the Dire-side pit (top left, north-west), at night the Radiant-side one (bottom right,
+-- south-east); he first moves at 15:00 and before that stays in the top-left pit. Day and night run five minutes
+-- each from 0:00 (day), so from 15:00 he is bottom right while t % 600 >= 300. (Only the natural cycle moves him.)
+local PIT_TL, PIT_BR = nil, nil
+function U.RoshPit(t)
+	if PIT_TL == nil then PIT_TL, PIT_BR = Vector(-2984, 2349, 1092), Vector(2980, -2816, 1107) end
+	t = t or DotaTime()
+	if t < U.knob("kl_rosh_first_move", 900) then return PIT_TL end
+	if t % 600 >= 300 then return PIT_BR end
+	return PIT_TL
+end
+
 function U.short(name) return (string.gsub(name or "", "^npc_dota_hero_", "")) end
 
 return U

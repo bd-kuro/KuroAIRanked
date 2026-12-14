@@ -167,6 +167,40 @@ def test_prime_hit_under_the_tower(kind):
     assert (lh, swings) == (1, 2)
 
 
+def test_tower_shots_forecast_from_its_projectiles(kind):
+    """Review 14: in the real game a tower's last-attack time is not its launch moment. The bot's forecast of the
+    tower's next shot on a creep comes from the tower's projectiles (now minus the way flown over its speed), so a
+    tower that reports its last attack 0.6 s late is still forecast within a frame or two. And a creep that is the
+    tower's next target (the nearest once its present one dies) gets the tower's shots in its timeline from then."""
+    def scene(lag):
+        a = lane(kind, loc=[-400, -300])
+        return a.run("""
+            S.W.towerLastLag = %s
+            local P = require("bots/kl/predict")
+            local t = S.tower({ team = TEAM_RADIANT, loc = {-500, 0} })
+            local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 2000, still = true })
+            local first = S.creep({ team = TEAM_DIRE, loc = {-150, 100}, hp = 70, still = true })
+            local next = S.creep({ team = TEAM_DIRE, loc = {80, 60}, hp = 2000, still = true })
+            -- the tower on c (the bot looks every frame, as it does in lane)
+            t._atk = { target = c, since = S.W.time }
+            local function look() S.as(hero, function() P.Observe(hero, 1200) P.Timeline(hero, c, 2) end) end
+            for i = 1, 75 do look() S.step(1 / 30) end
+            local pred = S.as(hero, function() P.Observe(hero, 1200) local ev = P.Timeline(hero, c, 2) for _, e in ipairs(ev) do if e[2] > 60 then return e[1] end end end)
+            local hp0, real = c._hp, nil
+            for i = 1, 60 do look() S.step(1 / 30) if c._hp < hp0 - 60 then real = S.W.time break end end
+            -- the next target: the tower turns from `first` (one shot from dead) to `next`
+            t._atk = { target = first, since = S.W.time }
+            c._alive = false
+            for i = 1, 3 do S.as(hero, function() P.Observe(hero, 1200) end) S.step(1 / 30) end
+            local evN = S.as(hero, function() P.Observe(hero, 1200) return P.Timeline(hero, next, 3) end)
+            local nT = 0
+            for _, e in ipairs(evN) do if e[2] > 60 then nT = nT + 1 end end
+            return pred - real, nT""" % lag)
+    for lag in (0, 0.6):
+        err, n_next = scene(lag)
+        assert abs(err) < 0.07 and n_next >= 1, (lag, err, n_next)
+
+
 def test_last_hits_scale_with_rating(kind):
     """Four minutes alone in a lane, three seeds each: the share of creeps taken and the denies fall with the rating,
     and the top is far above the bottom. (Arena numbers, not the real-game benchmark: see core-report.md.)"""

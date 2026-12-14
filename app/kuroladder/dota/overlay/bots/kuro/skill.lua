@@ -983,8 +983,10 @@ end
 local PIT_DAY, PIT_NIGHT = nil, nil
 local function pitLoc(r)
 	if r ~= nil and r.loc ~= nil and r.hitAt ~= nil and DotaTime() - r.hitAt < 30 then return r.loc end
-	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(2980, -2816, 1107), Vector(-2984, 2349, 1092) end
-	if DotaTime() % 600 < 300 then return PIT_DAY end
+	-- (review 15, F19a replay: the day pit is the top-left one, and he stays there until 15:00; this had them swapped)
+	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(-2984, 2349, 1092), Vector(2980, -2816, 1107) end
+	local t = DotaTime()
+	if t < 900 or t % 600 < 300 then return PIT_DAY end
 	return PIT_NIGHT
 end
 local function isSupport(m)

@@ -37,11 +37,8 @@ function V.Want(t)
 	return U.knob("ward_want_late", 4)
 end
 
--- Roshan's pit as everyone knows it (day: the Dire-side pit, night: the Radiant-side one; same as kuro/skill.lua)
-function V.RoshPit(t)
-	if t % 600 < 300 then return Vector(2980, -2816, 0) end
-	return Vector(-2984, 2349, 0)
-end
+-- Roshan's pit (U.RoshPit: the one shared rule)
+function V.RoshPit(t) return U.RoshPit(t) end
 
 -- ------------------------------------------------------------------------------------------------ our wards
 -- Live wards of our team from the unit list (allied wards are always visible to us), with when each runs out.

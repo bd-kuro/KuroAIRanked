@@ -25,13 +25,8 @@ end
 local function standing(u) return u ~= nil and type(u.IsNull) == "function" and not u:IsNull() and u:IsAlive() end
 M.Standing = standing
 
--- Roshan's pits as every player knows them (7.41+: by day the Dire-side pit, at night the Radiant-side one)
-local PIT_DAY, PIT_NIGHT = nil, nil
-function M.Pit(t)
-	if PIT_DAY == nil then PIT_DAY, PIT_NIGHT = Vector(2980, -2816, 1107), Vector(-2984, 2349, 1092) end
-	if (t or DotaTime()) % 600 < 300 then return PIT_DAY end
-	return PIT_NIGHT
-end
+-- Roshan's pit (one shared rule: U.RoshPit)
+function M.Pit(t) return U.RoshPit(t or DotaTime()) end
 
 local function kills(team)
 	local n = 0

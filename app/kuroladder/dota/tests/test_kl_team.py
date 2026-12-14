@@ -814,7 +814,7 @@ def test_ping_orders_pit_base_and_lane(rig):
         local out = rig.assign(g, 1)
         return rig.best(out).why
     """
-    assert rig.run(body % "pit.x, pit.y, true", at=60 * 20, humans=[4]) == "order: roshan"
+    assert rig.run(body % "pit.x, pit.y, true", at=60 * 22, humans=[4]) == "order: roshan"
     assert rig.run(body % "-6200, 3000, true", at=60 * 20, humans=[4]) == "order: push top"
     # in our base, or a caution ping anywhere: back (the bots near the base have nothing to walk to: a gate only)
     for ping in ("-4500, -4000, true", "0, 0, false"):
@@ -1130,3 +1130,21 @@ def test_a_roshan_call_is_followed_by_more_and_sooner_at_the_top(rig):
     t_hi = sum(x[1] for x in hi if x[0]) / max(1, len([x for x in hi if x[0]]))
     assert n_hi > n_lo and t_hi < t_lo
     assert n_lo >= 0.45 * 5 * 8                    # the bottom still comes, mostly
+
+
+def test_roshan_pit_follows_the_replay():
+    """Review 15 (F19a replay): Roshan sits in the top-left pit until 15:00, then by day (t % 600 < 300) top left
+    and at night bottom right. One shared rule; the team state and the vision layer both use it."""
+    import kl_harness as kh
+    a = kh.Arena("luajit21", mmr=3000, lineup_id="pit")
+    r = a.run("""
+        local U = require("bots/kl/util")
+        local St = require("bots/kl/team/state")
+        local out = {}
+        for i, t in ipairs({ 0, 400, 899, 905, 1210, 1505, 1810, 2105, 2500 }) do
+            local p = U.RoshPit(t)
+            assert(St.Pit(t) == p)
+            out[i] = p.x < 0 and "TL" or "BR"
+        end
+        return table.concat(out, " ")""")
+    assert r == "TL TL TL BR TL BR TL BR TL", r
