@@ -131,7 +131,7 @@ function M.LeaveTower(ctx)
 	local tw = ctx.towers.enemy
 	if tw == nil or not U.valid(tw) then return false end
 	local hit = tw:GetAttackTarget() == ctx.bot or ctx.bot:WasRecentlyDamagedByTower(0.6)
-	if not hit and Threat.Tower(ctx, tw, ctx.me.loc) < 0.4 then return false end
+	if not hit and Threat.Tower(ctx, tw, ctx.me.loc) < 0.4 and not ctx.avoidTower then return false end
 	local tl = tw:GetLocation()
 	-- (review 5: a tower keeps a target it has until that is about 250 past its range; at + 120 Axe took 1263
 	-- tower damage before 10:00.) Shot at: out to range + 250. Not shot at yet: + 120 is enough.

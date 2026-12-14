@@ -96,7 +96,7 @@ function M.Context(bot)
 			ctx.fountain = U.toward(ctx.base, ctx.enemyBase, -1100)
 		end
 	end
-	rawset(ctx, "fight", nil) rawset(ctx, "danger", nil) rawset(ctx, "safe", nil)
+	rawset(ctx, "fight", nil) rawset(ctx, "danger", nil) rawset(ctx, "safe", nil) rawset(ctx, "avoidTower", nil)
 	ctx.dt = ctx.gt and (t - ctx.gt) or 0
 	ctx.gt, ctx.t = t, DotaTime()
 	ctx.acted = nil

@@ -175,6 +175,11 @@ function M.lane(ctx, intent)
 			return Move.SafeTo(ctx, Move.OutOfTower(ctx, U.toward(front, ctx.base or front, 300)))
 		end
 	end
+	-- (L9 / review 6: no walking into their tower's range in lane; a dive is the fight intent's business)
+	if U.knob("kl_lane_tower", 0) ~= 1 then
+		plan.noTower = true
+		ctx.avoidTower = true
+	end
 	if Move.LeaveTower(ctx) then return true end
 	-- (L9: Jugg dropped 22 planned last hits in five minutes; a cast or a step issued while the hit was on its way
 	-- replaces the attack order.) With a last hit on its way only a dodge interrupts, unless the bot is hurt.
@@ -267,7 +272,7 @@ function M.lane(ctx, intent)
 		local at = v ~= nil and v.pid ~= nil and ctx.mem.hitBy[v.pid] or nil
 		if at ~= nil and GameTime() - at < U.knob("kl_hit_mem", 3) then
 			local tw = ctx.towers.enemy
-			if Threat.Tower(ctx, tw, me.loc) < 0.4 and Threat.Tower(ctx, tw, v.loc) < 0.4 and Rating.Reacted(bot, "answer", at) then
+			if Threat.Tower(ctx, tw, me.loc) <= (plan.noTower and 0 or 0.39) and Threat.Tower(ctx, tw, v.loc) < 0.4 and Rating.Reacted(bot, "answer", at) then
 				if Attack.Hit(ctx, v.unit, { kind = "harass" }) then
 					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
 					return true
@@ -288,7 +293,7 @@ function M.lane(ctx, intent)
 			local okAggro = aggro <= 1 or F.odds > 0.65 or (not me.melee and aggro <= 3 and me.hpPct > 0.6)
 			if plan.freeze and aggro > 0 then okAggro = false end
 			local tw = ctx.towers.enemy
-			local okTower = Threat.Tower(ctx, tw, me.loc) < 0.4 and (me.melee == false or Threat.Tower(ctx, tw, v.loc) < 0.4)
+			local okTower = Threat.Tower(ctx, tw, me.loc) <= (plan.noTower and 0 or 0.39) and (me.melee == false or Threat.Tower(ctx, tw, v.loc) <= (plan.noTower and 0 or 0.39))
 			if okTrade and okAggro and okTower and Rating.Roll(bot, "harass", min(0.95, plan.harass * 1.6), 2.0) then
 				if Attack.Hit(ctx, v.unit, { kind = "harass" }) then
 					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end

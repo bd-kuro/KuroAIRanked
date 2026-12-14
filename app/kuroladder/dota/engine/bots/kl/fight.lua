@@ -280,6 +280,22 @@ function M.Read(ctx, center, radius)
 	end
 	local odds, lo = M.Odds(us, them)
 	F.oddsTrue = odds
+	-- (review 6: Jugg's read went 0.19 -> 0.80 in nine seconds and he walked back in.) The bot's own read moves
+	-- toward the sum with a time constant of kl_read_tau seconds (a cooldown ticking over is not a new fight);
+	-- a hero arriving or leaving moves it half way at once.
+	if own and them.n > 0 then
+		local sm = m.readS
+		local tau = U.knob("kl_read_tau", 2.5)
+		if sm == nil or t - sm.at > 4 or t < sm.at or tau <= 0 then
+			sm = { lo = lo, at = t, n = seenN }
+		else
+			local a = 1 - math.exp(-(t - sm.at) / tau)
+			if sm.n ~= seenN then a = max(a, 0.5) end
+			sm.lo, sm.at, sm.n = sm.lo + (lo - sm.lo) * a, t, seenN
+		end
+		m.readS = sm
+		lo = sm.lo
+	end
 	-- the bot's own reading: a held error and its lean
 	local hold = 6 + 9 * ((ctx.pid * 7 + math.floor(t / 15)) % 10) / 10
 	local read = lo + Rating.Noise(bot, "read", hold) * P.readSd + (P.bias or 0) * U.knob("kl_bias_gain", 3)

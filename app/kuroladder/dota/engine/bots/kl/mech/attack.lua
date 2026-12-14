@@ -190,7 +190,13 @@ function M.TryOpen(ctx, target, kind)
 		m.dropWhy = "swap"
 		M.TryClose(ctx, "dropped")
 	end
-	if kind == "lh" then ctx.stats.lhTried = ctx.stats.lhTried + 1 else ctx.stats.denyTried = ctx.stats.denyTried + 1 end
+	-- one try per creep: going at the same creep again within three seconds is the same try
+	local again = m.tryLast ~= nil and m.tryLast[1] == target and m.tryLast[2] == kind and GameTime() - m.tryLast[3] < 3
+	m.tryLast = { target, kind, GameTime() }
+	if again then
+		local key = (kind == "deny" and "dn_" or "lh_") .. "dropped"
+		if (ctx.stats[key] or 0) > 0 and m.lastTry ~= nil and m.lastTry.outcome == "dropped" then ctx.stats[key] = ctx.stats[key] - 1 end
+	elseif kind == "lh" then ctx.stats.lhTried = ctx.stats.lhTried + 1 else ctx.stats.denyTried = ctx.stats.denyTried + 1 end
 	local fly = ctx.me.projSpeed > 0 and U.dist(ctx.me.loc, target:GetLocation()) / ctx.me.projSpeed or 0
 	m.try = { target = target, kind = kind, at = GameTime(), land = GameTime() + (M.LandDelay(ctx, target)), fly = fly,
 		lh = ctx.bot:GetLastHits(), dn = ctx.bot:GetDenies() }
@@ -387,6 +393,16 @@ function M.LastHit(ctx, plan)
 				local okT, v = pcall(take, ctx, c, enemy)
 				if okT and v == false then allowed = false end
 			end
+			-- (L9: BB took 728 from towers, Sniper 682 and died under one at level 2.) In lane a creep is taken only
+			-- from a place outside the enemy tower's range.
+			if allowed and plan ~= nil and plan.noTower then
+				local tw = ctx.towers.enemy
+				if tw ~= nil and U.valid(tw) then
+					local cl, tl = c:GetLocation(), tw:GetLocation()
+					local stand = U.toward(cl, me.loc, math.min(U.reach(bot, c) - 10, U.dist(me.loc, cl)))
+					if U.dist(stand, tl) < tw:GetAttackRange() + U.hull(tw) + me.hull + 40 then allowed = false end
+				end
+			end
 			if enemy and not allowed then why[c] = "plan" end
 			if allowed then
 				local d = U.dist(me.loc, c:GetLocation())
@@ -450,7 +466,7 @@ function M.LastHit(ctx, plan)
 	end
 	if best ~= nil then
 		if M.InBackswing(ctx) then return "swing" end
-		if s.target == best and not s.fired then return "swing" end       -- already on its way to this one
+		if s.target == best and not s.fired then s.noGoAt = nil return "swing" end       -- already on its way to this one
 		M.Start(ctx, best, bestKind)
 		s.fly = me.projSpeed > 0 and U.dist(me.loc, best:GetLocation()) / me.projSpeed or 0
 
@@ -459,6 +475,13 @@ function M.LastHit(ctx, plan)
 	-- walking up to a creep that is no longer there to take: drop it (the caller's next move replaces the order)
 	if s.target ~= nil and not s.fired and (s.kind == "lh" or s.kind == "deny" or s.kind == "prime") then
 		if M.Committed(ctx) then return "swing" end
+		-- (review 6: Jugg tried 40 times at 26 chances. The window closed for a frame during the walk in, the
+		-- order was taken back, and the next frame the same creep was a go again.) The plan has to be off for a
+		-- quarter of a second before the order is taken back.
+		local t = GameTime()
+		if s.noGoAt == nil or s.noGoFor ~= s.target then s.noGoAt, s.noGoFor = t, s.target end
+		if t - s.noGoAt < U.knob("kl_replan_hold", 0.25) and U.seen(s.target) then return "swing" end
+		s.noGoAt, s.noGoFor = nil, nil
 		ctx.mem.dropWhy = "replan"
 		M.Drop(ctx)
 	end
