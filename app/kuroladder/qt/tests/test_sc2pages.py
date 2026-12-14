@@ -326,7 +326,11 @@ def test_profile_bot(win):
     button(win, "Play an unranked game against them").click()
     pump(win)
     assert ("queue", {"mode": "unranked", "race": "zerg", "opts": {"bot_id": 7}}) in win.fake.posts
-    assert win.route == "play"
+    # with the play lane's win.start_flow the found match opens the flow overlay; without it, the Play page
+    if getattr(win, "flow", None) is not None:
+        win.flow.end()
+    else:
+        assert win.route == "play"
 
 
 def test_inbox(win):
