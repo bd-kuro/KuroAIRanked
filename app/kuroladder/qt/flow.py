@@ -38,10 +38,11 @@ def start_flow(win, c, fresh=False):
 
 
 def _attach():
-    """win.start_flow(current, fresh): other pages (the profile scouting report, Learn) hand a found match to the flow."""
-    from .shell import MainWindow
+    """win.start_flow(current, fresh) and hooks.queue(win, mode, opts): other pages (the profile scouting report, Learn) hand a found match to the flow."""
+    from .shell import MainWindow, hooks
     if not hasattr(MainWindow, "start_flow"):
         MainWindow.start_flow = lambda self, c, fresh=False: start_flow(self, c, fresh)
+    hooks.queue = queue           # shell.hooks.queue(win, mode, opts): the cups and Legend League buttons start games with it
 
 
 _attach()

@@ -275,3 +275,15 @@ def test_window_start_flow_and_learn_memory(eng, win):
     until(lambda: win.flow is None, 40, "flow from win.start_flow to finish")
     mem(win, "play")["mode"] = "ranked"
     eng.post("dismiss", {})
+
+
+def test_hooks_queue(eng, win):
+    from kuroladder.qt.shell import hooks
+    from kuroladder.qt import flow
+    assert hooks.queue is flow.queue
+    win.go("play")
+    settle(win)
+    hooks.queue(win, "unranked", {})
+    until(lambda: win.flow, 10, "flow from hooks.queue")
+    until(lambda: win.flow is None, 40, "game to finish")
+    eng.post("dismiss", {})
