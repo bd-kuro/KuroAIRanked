@@ -169,6 +169,7 @@ T["PL-LVL6 a few creeps from 6 with the rune coming: every last hit, in the wave
 	ctx.bot.GetXPNeededToLevel = function() return 90 end
 	local plan = P1.Lane(ctx)
 	check(plan.six and plan.lastHitForce and plan.standOff <= 0, "takes them")
+	check(E.noted("GetXPNeededToLevel = 90"), "the API's answer is noted once")
 	local c2 = carry({ time = 340, level = 5 })
 	c2.me.level = 5
 	c2.bot.GetXPNeededToLevel = function() return 400 end
@@ -623,6 +624,11 @@ T["PL-RECOVER a lane that can't be won: clear the wave, no trades; at 6 push the
 	for i = 1, 25 do setTime(c2, 200 + i) P3.Lane(c2) end
 	check(not P3.Lane(c2).recover, "knob off")
 end
+T["PL-RECOVER not before 3:00 (a 1v2 offlane is a losing read at 1:20)"] = function()
+	local ctx = off({ time = 80 })
+	for i = 1, 25 do setTime(ctx, 80 + i) P3.Lane(ctx) end
+	check(not PL.mem(ctx).recover, "too early")
+end
 T["PL-RECOVER a team-mate's gank ends it early"] = function()
 	local ctx = off()
 	for i = 1, 25 do setTime(ctx, 200 + i) P3.Lane(ctx) end
@@ -724,6 +730,21 @@ T["PL-SPIKE both their laners at 3 first: the cores skip the wave, the supports 
 	c3.me.level = 3
 	E.enemy(c3, { loc = V(3600, -6000, 0), level = 3, items = { item_orb_of_venom = true } })
 	check(PL.SpikeSoon(c3) == "orb_of_venom", "orb of venom")
+	-- (review 12) a Blood Grenade is every support's starting item; level parity at 2:20 is no spike
+	local c6 = carry({ time = 60, level = 1 })
+	c6.me.level = 1
+	E.enemy(c6, { loc = V(3600, -6000, 0), level = 1, items = { item_blood_grenade = true } })
+	check(PL.SpikeSoon(c6) == nil, "blood grenade is not a spike")
+	local c7 = carry({ time = 150, level = 2 })
+	c7.me.level = 2
+	E.enemy(c7, { loc = V(3600, -6000, 0), level = 2 })
+	E.enemy(c7, { loc = V(3700, -6100, 0), level = 2 })
+	check(PL.SpikeSoon(c7) == nil, "parity at 2:30 is not a spike")
+	local c8 = carry({ time = 150, level = 1 })
+	c8.me.level = 1
+	E.enemy(c8, { loc = V(3600, -6000, 0), level = 2 })
+	E.enemy(c8, { loc = V(3700, -6100, 0), level = 2 })
+	check(PL.SpikeSoon(c8) == "a level behind both", "a level behind both")
 	local c4 = carry({ time = 150, level = 2 })
 	c4.me.level = 2
 	E.enemy(c4, { loc = V(3600, -6000, 0), level = 3 })
