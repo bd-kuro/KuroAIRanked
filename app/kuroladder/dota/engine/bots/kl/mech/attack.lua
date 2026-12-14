@@ -468,6 +468,13 @@ function M.LastHit(ctx, plan)
 					if not skip then
 						-- a hit that needs a long walk first is a guess (the creep moves, the path bends): not from afar
 						local _, walkT = M.LandDelay(ctx, c)
+						-- (nor one whose swing cannot begin for a while yet: with the attack still cooling the "go"
+						-- is a forecast 1.5 s out, and a third of those creeps died to something else first)
+						local cdLeft = M.Cooldown(ctx)
+						if w.go and cdLeft > U.knob("kl_lh_max_cd", 0.3) and not (c == s.target and not s.fired) then
+							w.go = false
+							w.wait = cdLeft - U.knob("kl_lh_max_cd", 0.3)
+						end
 						if w.go and walkT > U.knob("kl_lh_max_walk", 0.45) then
 							w.go = false
 							w.wait = 0
