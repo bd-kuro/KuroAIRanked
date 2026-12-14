@@ -40667,5 +40667,34 @@
  "rows": {
   "replay": 9230,
   "opendota": 35900
- }
+ },
+ "coach": [
+  {
+   "metric": "net_worth_20",
+   "pos": 2,
+   "mmr": "high (Immortal and up)",
+   "value": 10000,
+   "src": "pro-coach-notes.md",
+   "note": "mid net worth at 20:00, about"
+  },
+  {
+   "metric": "net_worth_20",
+   "pos": 2,
+   "mmr": "0-5000",
+   "value": [
+    7000,
+    8000
+   ],
+   "src": "pro-coach-notes.md",
+   "note": "mid net worth at 20:00, about"
+  },
+  {
+   "metric": "net_worth_10",
+   "pos": 1,
+   "mmr": "high",
+   "value": 6500,
+   "src": "pro-coach-notes.md",
+   "note": "a farming carry at 10:00, about"
+  }
+ ]
 }

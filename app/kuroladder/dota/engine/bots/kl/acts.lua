@@ -386,6 +386,13 @@ function M.lane(ctx, intent)
 		end
 		local window = m.lvlUpAt ~= nil and GameTime() - m.lvlUpAt < U.knob("kl_lvl_window", 25) and top > 0 and lvl > top
 		local ahead = ctx.fight ~= nil and ctx.fight.odds > U.knob("kl_punish_odds", 0.62)
+		-- (pro coach notes, offlane.) Ahead in the offlane: deny everything, and stand on their side of the wave
+		-- (the zone posture), no re-aggro (it would let them pull the lane away).
+		if ahead and ctx.pos == 3 and not exposed then
+			plan.deny = 1
+			if plan.posture == "farm" then plan.posture = "zone" end
+			ctx.mem.reaggroAt = GameTime()
+		end
 		if (window or ahead) and not exposed and me.hpPct > 0.5 and (ctx.pos or 1) <= 3 then
 			plan.harass = max(plan.harass or 0, U.knob("kl_window_harass", 0.45))
 			plan.window = window and "level" or "ahead"

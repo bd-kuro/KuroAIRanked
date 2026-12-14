@@ -304,7 +304,9 @@ function M.Busy(ctx)
 	if c ~= nil and t < c.till then return true end
 	if ctx.me.channeling then return true end
 	-- the game's own word: still turning to, or inside, the cast point of the spell just ordered
-	if c ~= nil and t < c.till + 1.0 and ctx.me.casting then return true end
+	-- (L13 5v5 arena: a cast whose turn took longer than estimated was cut by the lane's next step a second
+	-- after `till`.) For three seconds past it the game's word stands.
+	if c ~= nil and t < c.till + 3.0 and ctx.me.casting then return true end
 	return false
 end
 function M.Channeling(ctx)
