@@ -6,6 +6,7 @@
 --     projectile flight, the other attackers' swings and shots).
 local U = require(GetScriptDirectory() .. "/kl/util")
 local Rating = require(GetScriptDirectory() .. "/kl/rating")
+local Threat = require(GetScriptDirectory() .. "/kl/threat")
 local Predict = require(GetScriptDirectory() .. "/kl/predict")
 local M = {}
 local max, min = math.max, math.min
@@ -404,6 +405,13 @@ function M.LastHit(ctx, plan)
 			local allowed = U.seen(c) and (enemy or c:GetHealth() < c:GetMaxHealth() * 0.5)
 			if allowed and enemy and noLastHits then
 				allowed = core == nil
+				-- (root-cause review: a third of the lane creeps died to creeps with two heroes a side standing
+				-- there.) A creep its core cannot get to (he is more than his reach + 400 from it) is gold for
+				-- nobody: the support takes it. One he can reach stays his.
+				if not allowed and U.knob("kl_sup_take", 1) == 1 and U.seen(core) then
+					local okR, cr = pcall(U.reach, core, c)
+					if okR and type(cr) == "number" and U.dist(core:GetLocation(), c:GetLocation()) > cr + U.knob("kl_sup_take_far", 600) then allowed = true end
+				end
 			end
 			if allowed and enemy and safeOnly then
 				for _, v in ipairs(ctx.foes) do
@@ -425,7 +433,10 @@ function M.LastHit(ctx, plan)
 				if tw ~= nil and U.valid(tw) then
 					local cl, tl = c:GetLocation(), tw:GetLocation()
 					local stand = U.toward(cl, me.loc, math.min(U.reach(bot, c) - 10, U.dist(me.loc, cl)))
-					if U.dist(stand, tl) < tw:GetAttackRange() + U.hull(tw) + me.hull + 40 then allowed = false end
+					-- (inside the range only under the tower-aggro rule: two of our creeps in it and the tower
+					-- not on the bot; Threat.Tower is 0.15 then)
+					if U.dist(stand, tl) < tw:GetAttackRange() + U.hull(tw) + me.hull + 40
+						and Threat.Tower(ctx, tw, stand) > U.knob("kl_tower_farm", 0.15) then allowed = false end
 				end
 			end
 			if enemy and not allowed then why[c] = "plan" end

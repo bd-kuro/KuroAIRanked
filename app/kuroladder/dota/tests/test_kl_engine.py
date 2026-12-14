@@ -1573,3 +1573,54 @@ def test_last_hit_waits_out_a_hit_that_lands_with_its_own(kind):
     """)
     assert r["old"] is True and r["new"] is False and r["wait"] is not None and r["clear"] is True, dict(r)
     assert r["race"] is True and r["near"] is True and r["nearGo"] is False, dict(r)
+
+
+@pytest.mark.skipif(not os.environ.get("KL_SLOW"), reason="four ten-minute arena games: KL_SLOW=1 to run")
+@pytest.mark.xfail(strict=False, reason="root-cause gate, not met: perfect 8000 cores in the 2v2 with towers take 70% of the lane creeps "
+                   "(last hits 53%, denies 17%), creeps kill 23%, towers 7% (before this work 65 / 26 / 8)")
+def test_gate_where_the_lane_creeps_go():
+    """The PM's root-cause gate, arena form: 2v2 with towers, perfect hands at 8000, ten minutes, four seeds. Of the
+    lane creeps that die, heroes take at least 85% (last hits and denies) and towers at most 5%."""
+    tot = {}
+    for seed in range(4):
+        a = kh.Arena("luajit21", mmr=8000, knobs={"kl_perfect": 1}, lineup_id="seed%d" % seed)
+        a.run(kh.WAVES)
+        a.run(LANE2)
+        a.run("return lane2({ minutes = ... })", 10)
+        for k, v in dict(a.run("return S.W.creepDeaths or {}")).items():
+            tot[k] = tot.get(k, 0) + v
+    n = sum(tot.values())
+    assert (tot.get("hero", 0) + tot.get("deny", 0)) / n >= 0.85 and tot.get("tower", 0) / n <= 0.05, tot
+
+
+def test_window_primes_a_creep_for_the_towers_next_shot(kind):
+    """Root-cause review: a creep a tower will kill from above the bot's damage was simply "lost". With the tower's
+    shots known (100 at +0.5, +1.5, +2.5), a creep on 230 and a 60 hit: waiting never leaves it at 60 or under
+    alive (230, 130, 30 is a window: wait). On 190 (190, 90, dead) no window comes by waiting, but a hit now
+    (130, then 30 after the shot) makes one for the next swing: prime. On 90 with a slow attack nothing helps."""
+    a = lane(kind)
+    r = a.run(r"""
+        local P = require("bots/kl/predict")
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 230, still = true })
+        S.step(0.05)
+        local t = GameTime()
+        local real = P.Timeline
+        local ev = { { t + 0.5, 100 }, { t + 1.5, 100 }, { t + 2.5, 100 } }
+        P.Timeline = function() return ev end
+        local out = S.as(hero, function()
+            local o = {}
+            local w = P.Window(hero, c, 60, 0.3, 1.0, 3, 0.05)
+            o.waitGo, o.waitPrime, o.wait = w.go, w.prime, w.wait
+            c._hp = 190
+            w = P.Window(hero, c, 60, 0.3, 1.0, 3, 0.05)
+            o.primeGo, o.prime = w.go, w.prime
+            c._hp = 90
+            w = P.Window(hero, c, 60, 0.3, 1.7, 3, 0.05)
+            o.none = w.prime or w.go
+            return o
+        end)
+        P.Timeline = real
+        return out
+    """)
+    assert r["waitGo"] is False and r["waitPrime"] is False and r["wait"] is not None, dict(r)
+    assert r["primeGo"] is False and r["prime"] is True and r["none"] is False, dict(r)

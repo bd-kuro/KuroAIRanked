@@ -14,6 +14,7 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
   avoidance zones); a hero's `Dodge(ctx, th)` hook sees it first, else the bot steps out. `stats.zoneOut`.
   Knobs: `kl_lh_margin` 0.07 (x1 at the top .. x0.35 by timing error), `kl_lh_margin_err` 0.1, `kl_lh_latency` 0,
   `kl_lh_max_cd` 0.3, `kl_pred_now` 0.02, `kl_zone_out` 100, `kl_zone_stay_odds` 0.6, `kl_trade_min_hp` 0.5.
+  (L15) `kl_tp_lane_min` 4500 for the lane's own teleport (`kl_tp_min` 3500 stays for the rest), `kl_trade_friend` 1000.
 - **13 Dec, rev 14 (L13: posture by rating, pro carry notes).** `Rating.Nerve(bot)` (0 at 3000 and below .. 1 at 8000)
   and `Rating.ByNerve(bot, cautious, bold)`: the exposed line (x1.27 .. x0.86), careful health (x1.2 .. x0.8),
   guard release, exposed keep-out distance (x1.6 .. x0.6), last-hit walk distance (x0.7 .. x1.15), harass rate

@@ -208,6 +208,25 @@ local function laneEnd(ctx)
 	return U.knob("kl_lane_end", 600)
 end
 
+-- One budget for every rule that keeps a core off its wave for safety (root-cause review: careful, exposed, the
+-- damage budget, the return guard, burst and danger retreats, the walk out of the creeps together took a core off
+-- the wave for a third of the lane). Seconds spent are booked per rule (stats.away_<rule>, KLS aw=). Once they pass
+-- kl_away_budget of the lane time so far (8% at the top rating, 25% at the bottom), only a rule that names a death
+-- within three seconds (they can take all that is left: mem.killable, or `dying`) may still pull the bot back.
+function M.AwaySpend(ctx, rule, dt)
+	local st = ctx.stats
+	if dt == nil or dt <= 0 or dt > 2 then return end
+	st["away_" .. rule] = (st["away_" .. rule] or 0) + dt
+	st.awayT = (st.awayT or 0) + dt
+end
+function M.AwayOver(ctx)
+	local st = ctx.stats
+	local lane = (st.t_lane or 0) + (st.t_retreat or 0)
+	local share = U.knob("kl_away_budget", 0.08)
+	local allow = Rating.ByNerve(ctx.bot, share * 3.1, share) * lane + U.knob("kl_away_grace", 8)
+	return (st.awayT or 0) > allow
+end
+
 -- The core's own intents.
 local function coreIntents(ctx, out)
 	local me, m, P = ctx.me, ctx.mem, ctx.P
@@ -236,7 +255,7 @@ local function coreIntents(ctx, out)
 			-- (L11, six games: cores careful 30% of the lane or more averaged 0.47 of their band's last hits,
 			-- those under 20% averaged 0.63.) Careful only on real harm: hit by a hero and under 45%. Not on a
 			-- low read alone. Three seconds at a time.
-			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) * Rating.ByNerve(bot, 1.2, 0.8) then
+			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) * Rating.ByNerve(bot, 1.2, 0.8) and not M.AwayOver(ctx) then
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
@@ -305,6 +324,8 @@ local function coreIntents(ctx, out)
 				end
 			end
 			m.killable = m.exposedOn and B.n > 0 and me.hp < B.burst
+			-- over the budget: exposed only while they can take all that is left
+			if m.exposedOn and not m.killable and M.AwayOver(ctx) then m.exposedOn = false m.guard = nil m.budget = nil end
 			if m.exposedOn then
 				m.exposed = GameTime() + 0.5
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 1)
@@ -388,7 +409,7 @@ local function coreIntents(ctx, out)
 	if inLane and me.hpPct < U.knob("kl_creep_run_hp", 0.3) and (ctx.fountain == nil or U.dist(me.loc, ctx.fountain) > 2500) then
 		local okC, byC = pcall(bot.WasRecentlyDamagedByCreep, bot, 1.0)
 		local okT, byT = pcall(bot.WasRecentlyDamagedByTower, bot, 1.0)
-		if (okC and byC == true) or (okT and byT == true) then
+		if ((okC and byC == true) or (okT and byT == true)) and (not M.AwayOver(ctx) or me.hpPct < 0.15) then
 			out[#out + 1] = { kind = "retreat", score = 0.76, src = "core", ttl = 2, urgent = true, why = "creeps" }
 			m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 5)
 		end
@@ -397,7 +418,7 @@ local function coreIntents(ctx, out)
 	-- In lane only a danger that has held for two seconds.
 	local dangerOn = (F.seen or 0) == 0 and ctx.danger > U.knob("kl_danger_back", 1.1)
 	if not dangerOn then m.dangerSince = nil elseif m.dangerSince == nil then m.dangerSince = GameTime() end
-	if dangerOn and (not inLane or GameTime() - m.dangerSince >= U.knob("kl_danger_hold", 2)) then
+	if dangerOn and (not inLane or (GameTime() - m.dangerSince >= U.knob("kl_danger_hold", 2) and not M.AwayOver(ctx))) then
 		out[#out + 1] = { kind = "retreat", score = 0.6, src = "core", ttl = 1, why = string.format("danger %.1f", ctx.danger) }
 	end
 	-- fight
@@ -642,6 +663,9 @@ function M.Act(bot)
 	if ctx.sit == "defend" then ctx.sit = (#ctx.foes > 0 and ctx.fight.shouldFight) and "fight" or "push" end
 	Stats.Tick(ctx)
 	Stats.Clock(bot, ctx, intent.kind, ctx.dt)
+	if intent.kind == "retreat" and intent.src == "core" and DotaTime() < laneEnd(ctx) then
+		M.AwaySpend(ctx, "retreat", ctx.dt)
+	end
 	Attack.TryStep(ctx)
 	if ctx.me.stunned or ctx.me.hexed then m.wdAt, m.wdLoc = nil, nil return end
 	-- Watchdog (review 6: Jugg stood still for 56 s in a heal intent and died; review 7: the first version fired 78

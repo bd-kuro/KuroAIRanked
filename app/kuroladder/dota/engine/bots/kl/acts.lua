@@ -223,8 +223,13 @@ function M.lane(ctx, intent)
 	end
 	-- (L9 / review 6: no walking into their tower's range in lane; a dive is the fight intent's business)
 	if U.knob("kl_lane_tower", 0) ~= 1 then
+		-- (root-cause review: with "no step inside their tower's range, wave or no wave" the attacker stood 970
+		-- back and its own creeps killed theirs.) The rule is tower aggro: a creep inside their tower's range may
+		-- be taken while the tower shoots a creep and two of ours stand in its range; no hero is attacked from
+		-- there; the bot leaves when the tower turns on it or fewer than two of ours are left. A ranged hero may
+		-- stand there under the same condition; a melee hero goes in for the creep it is hitting and out again.
 		plan.noTower = true
-		ctx.avoidTower = true
+		ctx.avoidTower = me.melee and true or nil
 	end
 	if Move.LeaveTower(ctx) then return true end
 	-- (L9: Jugg dropped 22 planned last hits in five minutes; a cast or a step issued while the hit was on its way
@@ -247,7 +252,15 @@ function M.lane(ctx, intent)
 	for _, c in ipairs(ctx.creeps.enemy) do
 		if U.valid(c) and c:GetAttackTarget() == bot then onMe = onMe + 1 end
 	end
-	if not Attack.Busy(ctx) and (onMe >= 3 or (onMe >= 2 and me.hpPct < U.knob("kl_creep_aggro_hp", 0.75))) then
+	-- (the safety budget, brain.lua: time off the wave for these is booked, and once it is spent they stop)
+	local Brain = require(GetScriptDirectory() .. "/kl/brain")
+	local over = Brain.AwayOver(ctx)
+	if ctx.dt ~= nil then
+		if ctx.mem.exposed ~= nil and GameTime() < ctx.mem.exposed then Brain.AwaySpend(ctx, "exposed", ctx.dt)
+		elseif plan.careful then Brain.AwaySpend(ctx, "careful", ctx.dt) end
+	end
+	if not Attack.Busy(ctx) and not (over and me.hpPct > 0.3) and (onMe >= 3 or (onMe >= 2 and me.hpPct < U.knob("kl_creep_aggro_hp", 0.75))) then
+		Brain.AwaySpend(ctx, "drag", 1.2)
 		local ec = Move.Centroid(ctx.creeps.enemy)
 		ctx.mem.dragAt = GameTime()
 		return Move.To(ctx, Move.OutOfTower(ctx, U.toward(me.loc, ctx.base or me.loc, 400)))

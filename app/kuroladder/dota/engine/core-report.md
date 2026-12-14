@@ -891,3 +891,30 @@ With perfect hands the 2v2 cores landed 63 to 73% of their tries. Three causes, 
 - **Trade guards:** a core trades only above half health, hits the hero in reach with the least health, and not
   when more enemy heroes than friends are within reach + 300 unless the read is clearly its way.
 - Not looked at: the ten `stuck lane act:held` lines in L13a.
+
+
+# Addendum 14: L15 (after review 12; prolane a91e788 merged)
+
+1. **Outworld Destroyer's late hits (13 late, err +239).** Nothing in the code makes Arcane Orb change a last hit:
+   the module orders it only on heroes (as an attack-type cast), last hits are plain attacks, and the damage
+   estimate has no orb term. His attack point (0.46) and projectile speed (900) are read from the game and match the
+   data. What is special about him is the length of the forecast: about a second from order to landing, against 0.4
+   to 0.6 for the other cores, and `err` is the mean over late and lost tries (lost ones had not fired, which
+   inflates it). That game ran the L13 core; the L14 window (margin, no try while cooling) is the change that bears
+   on it. Not fixed specifically; his `try=` in the next game says whether anything is left.
+2. **Sven standing still, then a TP.** With no creep of either side in sight the lane spot was the old lane front,
+   so he waited 1200 from their tower; when the next waves met the front jumped back 3600 and the lane executor
+   teleported. Now: with no creeps in sight he walks back to the point half way between the two towers, and the
+   lane TP needs 4500 (was 3500).
+3. **The ten `stuck lane act:held` lines.** From the L13a replay: Phoenix at (-5329, 4825), 1212 from the Dire top
+   tower, enemy creeps 950 to 1080 away under it, for 8 s. A bot held at the tower line by the lane rule, wanting a
+   spot inside it. Not stuck; the watchdog no longer counts a laner within 450 of that line.
+4. **4500 against 6000 in the rating gate.** Not re-measured with more seeds in this build (each full run is seven
+   minutes and the suite twelve). Still open.
+5. **Trade guards.** The friend count used 700 (the arena's support is usually further), and the enemy count a
+   radius that grew with the enemy's range: both made "outnumbered" true almost always. Now reach + 300 and 1000.
+   Arena after it, Sven: dealt 860, taken 3750. So the guards were not what moved the ratio; what he takes did not
+   move at all. In the arena that is the two supports' right-clicks and spells (each deals 3600 to 4000 to heroes
+   in ten minutes); what he deals fell from 1160 to about 860 mostly through the half-health rule, since he is
+   under half for a good part of the lane. The ratio gate (2) will not be met by trading more; it needs him to take
+   less, which is a posture question (range of the supports while he last-hits) and is not solved here.

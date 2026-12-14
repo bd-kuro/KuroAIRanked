@@ -299,14 +299,21 @@ function M.Window(bot, target, dmg, delay, cooldown, horizon, margin)
 		if h <= 0 then
 			res.dies = ev[j][1] - t
 			if before > dmg then
-				-- no window by waiting. Would a hit now open one for the next swing?
-				local second = land + (cooldown or 1.0)
-				if second < ev[j][1] then
-					local h2 = hp - dmg
+				-- No window by waiting: the known hits (a tower's shots, the creeps' swings) take it from above
+				-- `dmg` to dead. Would a hit now make one? (Root-cause review: 17% of lane creeps died to towers.
+				-- The setup every laner knows: hit it once so the next shot leaves it in last-hit range.) Play
+				-- the timeline on from the bot's hit: the first moment its next swing can land (land + cooldown)
+				-- or any later one before the creep dies, with the creep at or under `dmg` = a window.
+				local ready = land + (cooldown or 1.0)
+				local h2 = hp - dmg
+				if h2 > 0 then
 					for k = i, #ev do
-						if ev[k][1] <= second then h2 = h2 - ev[k][2] end
+						-- before this hit lands: could the bot's second hit get in first?
+						if ev[k][1] >= ready + margin and h2 <= dmg then res.prime = true break end
+						h2 = h2 - ev[k][2]
+						if h2 <= 0 then break end
 					end
-					if h2 > 0 and h2 <= dmg then res.prime = true end
+					if not res.prime and h2 > 0 and h2 <= dmg then res.prime = true end
 				end
 			else
 				res.wait = max(0, ev[j - 1] and (ev[j - 1][1] + margin - land) or 0)

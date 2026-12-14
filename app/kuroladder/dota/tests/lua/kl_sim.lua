@@ -771,6 +771,17 @@ local function damage(target, raw, kind, from)
 		target._alive = false
 		target._diedAt = W.time
 		target._killer = from
+		-- where the lane creeps go (the gate the PM's root-cause review asks for): by killer type
+		if target._kind == "creep" then
+			local k = "other"
+			if from ~= nil then
+				if from._kind == "hero" then k = (target._team == from._team) and "deny" or "hero"
+				elseif from._kind == "tower" then k = "tower"
+				elseif from._kind == "creep" then k = "creep" end
+			end
+			W.creepDeaths = W.creepDeaths or {}
+			W.creepDeaths[k] = (W.creepDeaths[k] or 0) + 1
+		end
 		if from ~= nil and from._kind == "hero" and (target._kind == "creep" or target._kind == "neutral") then
 			if target._team == from._team then from._denies = (from._denies or 0) + 1
 			else from._lastHits = (from._lastHits or 0) + 1 end
@@ -913,6 +924,19 @@ local function stepUnit(u, dt)
 		return
 	end
 	-- creeps and towers pick their own targets
+	-- tower aggro, as the game's: a hero that attacks a hero of the tower's team inside the tower's range is its
+	-- target at once, and stays so while it is in range
+	if u._kind == "tower" then
+		local r = reach(u, u)
+		for i = 1, #W.units do
+			local o = W.units[i]
+			if o._alive and o._kind == "hero" and o._team ~= u._team and dist(o._loc, u._loc) <= r and o._atk ~= nil
+				and o._atk.target ~= nil and o._atk.target._kind == "hero" and o._atk.target._team == u._team and o._atk.target._alive then
+				if u._atk == nil or u._atk.target ~= o then u._atk = { target = o, since = W.time } end
+				return
+			end
+		end
+	end
 	if (u._kind == "creep" and not u._still) or u._kind == "tower" then
 		local best, bd
 		local acquire = u._kind == "tower" and reach(u, u) or 500
