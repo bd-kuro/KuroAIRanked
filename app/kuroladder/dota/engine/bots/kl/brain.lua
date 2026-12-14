@@ -540,7 +540,7 @@ function M.Act(bot)
 	Stats.Tick(ctx)
 	Stats.Clock(bot, ctx, intent.kind, ctx.dt)
 	Attack.TryStep(ctx)
-	if ctx.me.stunned or ctx.me.hexed then m.wdAt = nil return end
+	if ctx.me.stunned or ctx.me.hexed then m.wdAt, m.wdLoc = nil, nil return end
 	-- Watchdog (review 6: Jugg stood still for 56 s in a heal intent with a creep on him and died; Sven for 32 s in
 	-- lane under a ranged creep). Alive, free to act, meant to be walking (retreat, heal) or standing in lane while
 	-- creeps or a tower hit it, and it has not moved 60 units in two seconds: say so, forget every held state,
@@ -559,7 +559,7 @@ function M.Act(bot)
 		local watch = (moving and not atHome) or hitStanding
 		if not watch or bot:IsChanneling() or ctx.me.rooted then
 			m.wdAt, m.wdLoc = nil, nil
-		elseif m.wdLoc == nil or U.dist(m.wdLoc, ctx.me.loc) > 60 or t < (m.wdAt or 0) then
+		elseif m.wdLoc == nil or m.wdAt == nil or U.dist(m.wdLoc, ctx.me.loc) > 60 or t < m.wdAt then
 			m.wdAt, m.wdLoc = t, ctx.me.loc
 		elseif t - m.wdAt > U.knob("kl_stuck_s", 2) and (hitStanding == false or (bot:GetLastAttackTime() or -9) < t - 2) then
 			local layer = (m.combo ~= nil and "combo") or (Cast.Busy(ctx) and "cast") or (ctx.swingCommitted and "swing")

@@ -6,6 +6,13 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 11 (after L9, review 6).** `KLS dr=` has ten numbers: intent/replan/swap/reach/slow/time/other/
+  **cast/move/stun**, then `stuck=N` (watchdog firings). New trace line `KLW stuck <intent> <layer>`.
+  `Fight.BurstNear` counts heroes within reach + 300, attacks for at most 2.5 s of disables, `approaching` = closer
+  than half a second ago; `B.raw` is the value before the reading error. `mem.exposedOn` (on under 1.1x, off over
+  1.2x). In lane `plan.noTower` and `ctx.avoidTower` are set (knob `kl_lane_tower` 1 = old behaviour): no last hit,
+  harass or lane spot inside the enemy tower's range. The bot's own fight read is smoothed (`kl_read_tau` 2.5 s).
+  Knobs: `kl_stuck_s` 2, `kl_exposed_off` 1.2, `kl_burst_leave` 1.0, `kl_burst_home_hp` 0.3, `kl_replan_hold` 0.25.
 - **13 Dec, rev 10 (after L8, review 5).** `KLS` gains `dr=intent/replan/swap/reach/slow/time/other` (dropped last-hit
   tries by reason). `Fight.BurstNear(ctx)` = `{ burst, far, n, approaching }`: what the heroes seen in the last 5 s
   can do to the bot at once, and the longest disable range among them. `Fight.Power` now returns `lockRange` and

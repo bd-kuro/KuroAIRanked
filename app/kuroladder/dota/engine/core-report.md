@@ -652,3 +652,43 @@ from the combat log).
 1. Deaths before 10:00 and each dead hero's last `KLI` lines: `burst N` retreats should come before the stun.
 2. `dr=` for Jugg, Axe, BB.
 3. Heal share of the cores: it will be up; the question is whether deaths fall by more.
+
+
+# Addendum 9: after L9 (review 6), the L10 build
+
+## What changed
+1. **Watchdog.** A bot that should be walking (retreat, heal), or that stands in lane while creeps or a tower hit it
+   and has not attacked for 2 s, and has not moved 60 units in 2 s: `KLW stuck <intent> <layer>`, every held state
+   dropped (cast record, combo, swing, try), a plain move order, neutral detours off for 8 s. `stuck=` in KLS.
+   - What I believe froze the two bots, from the code, not proven from the replay: Jugg's heal walk used the L9
+     neutral detour, which aims at a point 560 to the side of the creep and can be a wall; it now never detours
+     round a creep that is already on the bot. Sven in lane stood "in reach, waiting" beside a creep nobody was
+     lowering; with no creep of ours near, a creep that is on the bot is now simply killed.
+2. **Burst rule (review 6).** Heroes within reach + 300; attacks counted for at most 2.5 s of disables (it read
+   616 for three level-1 heroes; about 0.65x of that now). Approaching = closer than half a second ago. Exposed
+   from under 1.1x until over 1.2x (no timer). In lane the answer is the exposed spot; a retreat only when they
+   can take all that is left and a hero hit the bot in the last 2 s; home from this rule only under 30%. The
+   reading error on the burst is a quarter of the fight-read error, held 8 s, clamped to +-30%.
+3. **Melee walk-in.** The plan has to be off for 0.25 s before an order is taken back; going at the same creep again
+   within 3 s is the same try. New drop reasons cast / move / stun: Jugg's 22 "other" were orders replaced by a
+   cast or a move, which had no label. With a last hit on its way, only a dodge interrupts (unless under 40%).
+   `err=553` was one lost try's sample (the creep died 0.55 s before his hit would land), not a bias.
+4. **Tower.** In lane no last hit, harass, answer or lane spot inside the enemy tower's range, wave or no wave.
+   This costs the creeps that die under their tower.
+5. **Fight read** smoothed with a 2.5 s time constant; a hero arriving or leaving moves it half way at once.
+6. **Ratings.** Each bot's rating comes from its own seat (`Skill.MMR`: seat, then hero name, then team), and the
+   profile is kept per bot; nothing in the core reads a team rating. Mixed lobbies need no change.
+
+## Arena, 2v2, 4 seeds, 10 min at 6000
+| | Sven | Wraith King |
+|---|---|---|
+| deaths | 0.2 | 1.8 |
+| last hits | 35 | 12 |
+| retreat + heal | 6% (heal 5%) | 18% |
+| changes of mind | 13 | 29 |
+| tries / chances | 46 / 51 | 20 / 22 |
+
+- Between settings of the burst rule the four-seed means move by as much as the settings do (Sven 19 to 35 last
+  hits, deaths 0.2 to 1.0); the defaults are the reviewer's numbers, not a tuned optimum.
+- The gate test averages four seeds now. The single-seed lane-share floor went from 70% to 60%.
+- Not done: dodging ground spells; Sniper against Viper still reads too well (passives are in, the rest is open).
