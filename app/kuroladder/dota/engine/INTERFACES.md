@@ -6,6 +6,14 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 12 (after L10a-e, reviews 7 to 9).** Watchdog redefined: stuck = somewhere to go more than 200 away
+  (an executor move in the last 2 s, or the fountain on a retreat/heal) and under 60 moved in `kl_stuck_s`; it
+  re-issues the move and clears cast/combo state only. `KLS dr=` has twelve numbers: intent/replan/swap/reach/slow/
+  time/other/cast/move/stun/**disarm/hex**. `KLW disarmed by <modifier>` once per modifier. In lane `Move.To` is
+  `Move.SafeTo` (whole leg checked against the enemy tower's range). New memory: `mem.guard` (return guard after a
+  lane retreat), `mem.budget` (damage budget: safe posture until then), `mem.peel` (support hitting the hero on
+  its core). Knobs: `kl_guard_hp` 0.5, `kl_guard_home_s` 12, `kl_budget` 0.15, `kl_budget_s` 15, `kl_peel` 1,
+  `kl_peel_walk` 350, `kl_peel_odds` 0.4, `kl_tango_walk` 450, `kl_tower_pass` 200.
 - **13 Dec, rev 11 (after L9, review 6).** `KLS dr=` has ten numbers: intent/replan/swap/reach/slow/time/other/
   **cast/move/stun**, then `stuck=N` (watchdog firings). New trace line `KLW stuck <intent> <layer>`.
   `Fight.BurstNear` counts heroes within reach + 300, attacks for at most 2.5 s of disables, `approaching` = closer

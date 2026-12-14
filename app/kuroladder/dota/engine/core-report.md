@@ -692,3 +692,48 @@ from the combat log).
   hits, deaths 0.2 to 1.0); the defaults are the reviewer's numbers, not a tuned optimum.
 - The gate test averages four seeds now. The single-seed lane-share floor went from 70% to 60%.
 - Not done: dodging ground spells; Sniper against Viper still reads too well (passives are in, the rest is open).
+
+
+# Addendum 10: after L10a-e (reviews 7 to 9), the L11 build
+
+## What changed
+1. **Watchdog redefined (review 7).** The L10 trigger "standing in lane, hit by a creep" described a laner waiting
+   for a last hit: 78 firings in one game, each walking the bot 500 off its creeps and closing its try. Now: the
+   bot has somewhere to go more than 200 away (a move its executor ordered in the last 2 s, or the fountain on a
+   retreat or heal), is free to walk, has no enemy creep within 150, is not mid-swing, and moved under 60 in 2 s.
+   On firing it clears cast and combo state and issues the same move again; nothing else.
+2. **Tower routing.** In lane every walk checks the whole leg against the enemy tower's range (+200) and goes round;
+   a destination inside is pulled to the edge; a lane spot is never beyond their tower.
+3. **Tango.** The order went to the first tree in the list, up to 700 away; the walk was replaced by the lane's next
+   step and the order repeated. That fits Sven's 50 and Jugg's 74 "casts" in ten minutes and the heal share; not
+   proven from a replay. Now the nearest tree: at once within 220, a held walk within 450 with no enemy hero
+   within 900. Sven's build itself is fine (Quelling Blade, tango, branches from the 7.42 table) and his heal
+   threshold reads his own max health.
+4. **Review 8.** Return guard: after a lane retreat the bot stays at the exposed spot until half health and 1.2x
+   the burst it ran from, and goes home after 12 s of that with nothing to heal with. Damage budget: over 15% of
+   max health lost to heroes in 20 s with under a third dealt back = 15 s of the safe posture, out of the range of
+   whoever hit it. Support peel: a pos 4/5 whose core was hit by a hero in the last 3 s attacks the hero that is
+   on him (within 350 of its reach, odds 0.4 or better, not under their tower). Attacks only: standing between
+   them and aiming disables at the harasser are not done.
+5. **Review 9, bookkeeping.** Retried tries take their reason count back; stun / disarm / hex are separate; no
+   try is opened while disarmed; `KLW disarmed by <modifier>`.
+
+## Not done
+- **Templar Assassin's build row** (Refraction at level 8) is in `overlay/bots/kuro/builds_data.lua`, which the core
+  does not generate. The generator's ability-id map needs checking for every hero by its owner; the load-time
+  `KLK build skips <spell>` check is not written.
+- Peel positioning and disables; dodging ground spells; Attack.Damage for Psi Blades.
+
+## Arena, 2v2, 4 seeds, 10 min at 6000
+| | Sven | Wraith King |
+|---|---|---|
+| deaths | 0.0 | 0.8 |
+| last hits | 28 | 18 |
+| heal share | 12% | 22% |
+| hero damage taken / dealt | 2720 / 780 | 3070 / 870 |
+
+- The carry's taken/dealt is still 3.5 (gate 2). The offlaner is home 22% of the time: the return guard's cost.
+- The watchdog still fires about 2.5 times in ten minutes on the arena's pos 4 (gate: 1). Each firing is now one
+  re-issued move.
+- `test_gate_the_lane_comes_first` single-seed floors loosened again (creeps near 15 -> 8; each core 3 last hits ->
+  10 between the two cores).
