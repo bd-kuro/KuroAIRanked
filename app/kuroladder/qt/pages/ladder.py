@@ -37,6 +37,7 @@ class LadderPage(Page):
         regs = W.Seg([("", "All"), ("NA", "NA"), ("EU", "EU"), ("KR", "KR"), ("CN", "CN")], L["region"],
                      lambda v: self._set(region=v, page=0))
         q = W.line_edit("Search a name or clan", L["q"], width=220)
+        self.q = q
         q.returnPressed.connect(lambda: self._set(q=q.text().strip(), page=0))
         q.editingFinished.connect(lambda: q.text().strip() != L["q"] and self._set(q=q.text().strip(), page=0))
         me = W.Button("Find me", self._find_me)
@@ -69,7 +70,16 @@ class LadderPage(Page):
         if keep_scroll:
             self.win.area.verticalScrollBar().setValue(y)
         if not self.timers:
-            self.every(60000, lambda: self.load(keep_scroll=True))
+            self.every(60000, self._auto)
+
+    def _auto(self):
+        # old: the minute refresh waits while you are typing in the search box (it would wipe what you typed)
+        try:
+            if self.q.hasFocus():
+                return
+        except RuntimeError:
+            pass
+        self.load(keep_scroll=True)
 
     def _set(self, **kw):
         mem(self.win, "ladder").update(kw)

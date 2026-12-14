@@ -305,20 +305,25 @@ class Backdrop(QWidget):
     """The page background: ink with two faint diagonal stripes (red and violet), like the old app."""
 
     def paintEvent(self, e):
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor(C["ink"]))
-        w, h = self.width(), self.height()
-        p.setRenderHint(QPainter.Antialiasing)
-        import math
-        k = math.tan(math.radians(25)) * h
+        paint_backdrop(self)
 
-        def stripe(a, b, col):
-            p.setBrush(QColor(col))
-            p.setPen(Qt.NoPen)
-            p.drawPolygon(QPolygonF([QPointF(w * a + k * 0.5, 0), QPointF(w * b + k * 0.5, 0),
-                                     QPointF(w * b - k * 0.5, h), QPointF(w * a - k * 0.5, h)]))
-        stripe(0.62, 0.624, QColor(224, 25, 62, 13))
-        stripe(0.70, 0.78, QColor(138, 92, 246, 12))
+
+def paint_backdrop(w_):
+    """The page background: ink with two faint diagonal stripes (red and violet), like the old app."""
+    p = QPainter(w_)
+    p.fillRect(w_.rect(), QColor(C["ink"]))
+    w, h = w_.width(), w_.height()
+    p.setRenderHint(QPainter.Antialiasing)
+    import math
+    k = math.tan(math.radians(25)) * h
+
+    def stripe(a, b, col):
+        p.setBrush(QColor(col))
+        p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(w * a + k * 0.5, 0), QPointF(w * b + k * 0.5, 0),
+                                 QPointF(w * b - k * 0.5, h), QPointF(w * a - k * 0.5, h)]))
+    stripe(0.62, 0.624, QColor(224, 25, 62, 13))
+    stripe(0.70, 0.78, QColor(138, 92, 246, 12))
 
 
 class PageArea(QScrollArea):
@@ -329,6 +334,11 @@ class PageArea(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.bg = Backdrop()
         self.setViewport(self.bg)
+
+    def paintEvent(self, e):
+        # a scroll area handles its viewport's paint events itself (Backdrop.paintEvent is never called), so the
+        # backdrop is drawn here, onto the viewport
+        paint_backdrop(self.viewport())
 
     def show_page(self, page):
         holder = QWidget()

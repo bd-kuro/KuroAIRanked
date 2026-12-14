@@ -27,6 +27,7 @@ import time
 import traceback
 import urllib.request
 
+from . import brand
 from .core import VERSION, app_root, data_dir
 
 APP_ID = "Kuro.KuroLadder"           # same taskbar identity as the browser window and the installer's shortcuts
@@ -273,7 +274,7 @@ def wait_for_server(child, closed, limit=START_LIMIT):
             if time.time() - gone_since > 3:
                 return None, startup_error(since=started - 2)
         time.sleep(0.25)
-    return None, "KuroLadder did not start in time." if not closed.is_set() else "closed"
+    return None, f"{brand.NAME} did not start in time." if not closed.is_set() else "closed"
 
 
 def startup_error(since=0.0):
@@ -287,7 +288,7 @@ def startup_error(since=0.0):
             return "\n".join(lines[-6:])
     except OSError:
         pass
-    return "KuroLadder stopped while starting."
+    return f"{brand.NAME} stopped while starting."
 
 
 def _get_json(url, timeout=2):
