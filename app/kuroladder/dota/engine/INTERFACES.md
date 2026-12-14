@@ -19,6 +19,9 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
   (L17) `KLS` gains `pr=issued/got/lost` (priming hits) and `un=died/untaken` (enemy creeps that died within 700 of
   the bot / of those not taken by it). The timeline counts a tower's next target. A plan's `standOff` is inside
   the `lastHit < 1` allowance. `kl_heal_top` 0.35, `kl_tp_home` 0 (off), `kl_tp_home_min` 5000.
+  (L18) With perfect hands the deny share is 1 for every position. A core's trade needs its health after the
+  expected answer to stay above the go-home line (`kl_trade_back` 1.0). `kl_flask_hp` 0.7. The 2v2 arena scene gives
+  every hero a TP scroll and a salve use every 90 s.
 - **14 Dec, rev 15 (L14: hit prediction).** `Predict.Window(bot, target, dmg, delay, cooldown, horizon, margin)`: a hit
   counts as landed before the bot's own only if it lands `margin` earlier; `res.near` = waiting out a hit that lands
   with its own; timeline events may carry a third field `true` (a swing seen exactly at its attack point: unsure

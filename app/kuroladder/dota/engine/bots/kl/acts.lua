@@ -488,7 +488,7 @@ function M.lane(ctx, intent)
 				if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 500 then near = near + 1 end
 			end
 			back = back + math.min(near, 4) * 19 * 2
-			local line = Rating.ByNerve(bot, 0.25, U.knob("kl_heal_top", 0.35)) * me.maxHp
+			local line = Rating.ByNerve(bot, 0.22, U.knob("kl_heal_top", 0.30)) * me.maxHp
 			local regen = 0
 			for _, n in ipairs({ "item_flask", "item_tango", "item_bottle" }) do
 				local okS, slot = pcall(bot.FindItemSlot, bot, n)

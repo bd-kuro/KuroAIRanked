@@ -996,3 +996,46 @@ Outworld Destroyer's late hits, the 4500 / 6000 order in the rating gate, the ca
 
 ## Arena gate (perfect hands, 8000, 2v2 with towers): still NOT met
 Heroes 70% (49 + 21), creeps 24%, towers 6%. Gate: 85% and 5%.
+
+
+# Addendum 17: L18 (iterating on the arena ceiling; gate still not met)
+
+Arena, 2v2 with towers, 4 seeds, 10 min. One four-seed run moves by about 3 points on its own.
+
+| step | 8000 perfect: heroes (lh + deny) / creeps / towers | 6000 |
+|---|---|---|
+| L17 | 70% (49 + 21) / 24% / 6% | 49% / 42% / 8% (L16) |
+| 1. every deny at the ceiling | 71% (38 + 33) / 24% / 4% | not run |
+| arena: heroes carry a TP scroll | 75% (37 + 38) / 19% / 6% | not run |
+| 2. health economy on trades, salve from 70% | 72% (38 + 34) / 23% / 6% | 51% (45 + 6) / 43% / 6% |
+| arena: a salve use back every 90 s | 74% (37 + 37) / 20% / 6% | not run |
+| gate | 85% / - / 5% | |
+
+- **Step 1** moved creeps from last hits to denies and nothing from "creeps": more denies are the other side's last
+  hits. The quarter that dies to creeps is a quarter nobody gets.
+- **The arena was overstating absence**: no hero had a TP scroll, so every trip home was two walks. Fixed in the arena
+  (and a supply of salves, which the engine's shop gives in a real game).
+- **Step 2** did not move the number beyond the spread.
+
+## Step 3: what the opposing core was doing when a creep died to a creep or a tower (perfect, per game, about 40 lost)
+| what | creeps a game |
+|---|---|
+| on a trip home (heal intent) | 9 to 10 |
+| within 300, a try open on that creep, missed (early / late / lost race) | 5 to 7 |
+| within 300, no moment ever came (a volley took it from above its damage) | 4 to 5 |
+| within 300, attack still cooling | 2 to 3 |
+| 300 to 700 away, no moment | 2 to 4 |
+| more than 1200 away in lane intent (walking back, or the other wave) | 3 to 5 |
+| the plan forbade it | 1 to 2 |
+| dead, fighting, other | 2 to 3 |
+
+## Why I am stuck on presence
+Each perfect core goes home five or six times in ten minutes, at 9 to 39% health, with its salves used. They take
+3000 or more from heroes in ten minutes: in a mirror of perfect bots both supports and the other core hit whenever
+they can, and the safety budget (8% at the top) is spent within the first minutes, after which careful and exposed
+are off by design. The health economy only governs the trades the core starts, which are a small part of what it
+takes. Getting to 85% needs one of: the budget not switching the stand-back rules off at the top (step 4's
+"sideways" form), supports that answer harass on their core more than they do, or more regen. I did not find a
+change that moves it within the spread of four seeds.
+
+## Step 4 (budget: sideways instead of off; role rules booking): not done.

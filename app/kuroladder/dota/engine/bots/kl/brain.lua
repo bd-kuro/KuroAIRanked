@@ -365,7 +365,7 @@ local function coreIntents(ctx, out)
 	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.3)) end
 	-- (review 13: a perfect Shadow Fiend went home at 6%, 5% and 16%. A good player is never there: with nothing to
 	-- heal with he leaves earlier the better he is, 25% at the bottom to 35% at the top, and it is a scroll home.)
-	healFrom = math.max(healFrom, Rating.ByNerve(bot, 0.25, U.knob("kl_heal_top", 0.35)))
+	healFrom = math.max(healFrom, Rating.ByNerve(bot, 0.22, U.knob("kl_heal_top", 0.30)))
 	-- something to heal with in the bag, or a salve on the courier's way (own/shop sets regenDue)
 	local function hasRegen()
 		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
