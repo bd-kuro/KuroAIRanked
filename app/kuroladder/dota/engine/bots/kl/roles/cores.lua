@@ -719,7 +719,7 @@ function M.AggroDraw(ctx, why)
 	local back = ctx.base and U.toward(me.loc, ctx.base, 450) or nil
 	if back == nil then return nil end
 	local r = M.mem(ctx)
-	return { kind = "custom", score = 0.57, src = "role", ttl = 2.5, why = why, target = foe, loc = back, modeKind = "laning",
+	return { kind = "custom", score = 0.57, src = "role", ttl = 2.5, why = why, target = foe, loc = back, modeKind = "laning", atWave = true,
 		data = { stage = "hit", start = GameTime(), back = back },
 		act = function(c2, it)
 			local d = it.data

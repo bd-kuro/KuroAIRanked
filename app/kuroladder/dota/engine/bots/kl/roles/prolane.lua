@@ -26,6 +26,9 @@
 --   offlane PL-RECOVER (recover)     losing lane: clear the wave, pull, hold by our tower until 6 or a gank, then push
 --   all     PL-ITEMS (items)         the early slots by the lane: stronger = boots + an aggressive item, weaker = boots,
 --                                    armour and regen; Quelling Blade for a melee mid (qb)
+--   cores   PL-WAVEFIRST (wavefirst) before 10:00 a core's role intent leaves its wave only with the wave pushed
+--                                    out and 15+ s to the next, or for a rune on its way; seconds away per rule are
+--                                    counted (ctx.stats.plAway, KLL line at 5:00 and 10:00)
 --           PL-SPIKE (spike)         before their spike (both laners at 3 first, or we a level behind both, or a
 --                                    lane item; not a starting item such as Blood Grenade): skip the wave
 --                                    (cores: experience only) or pull it (supports)
@@ -274,7 +277,7 @@ function PL.KeepPull(ctx, key, d, score, why, maxT)
 		m[key] = k
 	end
 	if k == nil then return nil end
-	return { kind = "pull", score = score, src = "role", ttl = 1.5, lanePlay = true, loc = k.data.camp.loc, data = k.data, why = k.why,
+	return { kind = "pull", score = score, src = "role", ttl = 1.5, lanePlay = true, loc = k.data.camp.loc, data = k.data, why = k.why, rule = key,
 		act = function(c2, it)
 			local r = PL.PullAct(c2, it)
 			if not r then it.data.done = true it.till = GameTime() end
@@ -413,7 +416,7 @@ function PL.BigBlock(ctx)
 	if S.foesWithin(ctx, 1100, camp.loc) > 0 or (ctx.me.hpPct or 1) < 0.4 then return nil end
 	if not PL.does(ctx, "bigblock" .. minute, 0.1, U.knob("kl_pl_bigblock_rate", 0.85), 30) then return nil end
 	T.bigBlock[camp.key] = { pid = ctx.pid, minute = minute }
-	return { kind = "custom", score = U.knob("kl_pl_bigblock_score", 0.62), src = "role", ttl = 1.5, lanePlay = true, modeKind = "laning",
+	return { kind = "custom", score = U.knob("kl_pl_bigblock_score", 0.62), src = "role", ttl = 1.5, lanePlay = true, modeKind = "laning", rule = "bigblock",
 		loc = camp.loc, act = function(c2, it)
 			local r = S.BlockAct(c2, it)
 			if r == false then PL.mem(c2).blocked = floor((c2.t or DotaTime()) / 60) end
@@ -483,7 +486,7 @@ function PL.Rune6(ctx)
 	if CC.Risk(ctx, best.loc, 1200) > U.knob("kl_pl_rune6_risk", 0.8) then return nil end
 	if not PL.does(ctx, "rune6" .. at, 0.15, 0.95, 60) then return nil end
 	local fb = CC.GoHold(60)
-	return { kind = "rune", loc = best.loc, score = U.knob("kl_pl_rune6_score", 0.62), src = "role", ttl = 2, lanePlay = true,
+	return { kind = "rune", loc = best.loc, score = U.knob("kl_pl_rune6_score", 0.62), src = "role", ttl = 2, lanePlay = true, rule = "rune6",
 		data = { rune = best.id, at = at, runeKind = "power" }, act = CC.Exec("rune", fb),
 		why = string.format("pos%d rune at 6 %d:%02d", ctx.pos, floor(at / 60), at % 60) }
 end
@@ -789,7 +792,7 @@ function PL.Block(ctx)
 		if not PL.does(ctx, "block", 0.15, 0.95, 600) then m.blockDone = true PL.note(ctx, "noblock", "no creep block (rating)", 60) return nil end
 		m.blockData = { stop = stop, start = U.toward(stop, ctx.base or stop, U.knob("kl_pl_block_from_d", 1700)) }
 	end
-	return { kind = "custom", score = U.knob("kl_pl_block_score", 0.6), src = "role", ttl = 0.6, lanePlay = true, modeKind = "laning",
+	return { kind = "custom", score = U.knob("kl_pl_block_score", 0.6), src = "role", ttl = 0.6, lanePlay = true, modeKind = "laning", rule = "block", atWave = true,
 		data = m.blockData, why = "pos2 creep block",
 		act = function(c2, it)
 			local o, why = PL.BlockOrder(c2, it.data)
@@ -801,9 +804,10 @@ function PL.Block(ctx)
 			return c2.act.move(o.move)
 		end }
 end
--- seconds until the next waves meet (they spawn every 30 s and meet about kl_pl_meet s later)
-function PL.FreeSeconds(t)
-	local meet = U.knob("kl_pl_meet", 18)
+-- seconds until the next waves meet (they spawn every 30 s and meet about kl_pl_meet s later in mid,
+-- kl_pl_meet_side in a side lane)
+function PL.FreeSeconds(t, lane)
+	local meet = (lane == nil or lane == LANE_MID) and U.knob("kl_pl_meet", 18) or U.knob("kl_pl_meet_side", 24)
 	local nextMeet = math.ceil((t - meet) / 30) * 30 + meet
 	if nextMeet <= t then nextMeet = nextMeet + 30 end
 	return nextMeet - t
@@ -835,7 +839,7 @@ function PL.After(ctx)
 	if not PL.on("after") or ctx.pos ~= 2 or not PL.InLane(ctx) then return nil end
 	local t = ctx.t or DotaTime()
 	if t < U.knob("kl_pl_after_from", 150) or not PL.Pushed(ctx) then return nil end
-	local free = PL.FreeSeconds(t)
+	local free = PL.FreeSeconds(t, LANE_MID)
 	if free < U.knob("kl_pl_after_min", 8) then return nil end
 	local win = floor((t + free) / 30)
 	if not PL.does(ctx, "after" .. win, 0.25, 0.95, 30) then return nil end
@@ -846,7 +850,7 @@ function PL.After(ctx)
 	if mid ~= nil and fresh(mid, 5) and ((ctx.me.level or 1) > (mid.level or 1) or rune ~= nil) and (ctx.me.hpPct or 1) > 0.5 and PL.on("pressure") then
 		local tw = towerLoc(ctx, ctx.enemyTeam or GetOpposingTeam(), "TOWER_MID_1")
 		m.after = "pressure"
-		return { kind = "push", lane = LANE_MID, loc = tw and U.toward(tw, ctx.base or tw, 300) or CC.Front(ctx, LANE_MID), score = U.knob("kl_pl_pressure_score", 0.6),
+		return { kind = "push", lane = LANE_MID, rule = "pressure", loc = tw and U.toward(tw, ctx.base or tw, 300) or CC.Front(ctx, LANE_MID), score = U.knob("kl_pl_pressure_score", 0.6),
 			src = "role", ttl = 1.5, lanePlay = true,
 			why = string.format("pos2 pressure: lvl %d vs %d%s", ctx.me.level or 1, mid.level or 1, rune and " rune" or "") }
 	end
@@ -859,7 +863,7 @@ function PL.After(ctx)
 			local route = {}
 			for _, cc in ipairs(camps) do route[#route + 1] = { kind = "camp", loc = cc.loc, camp = cc } end
 			m.after = "camps"
-			return { kind = "farm", loc = c.loc, score = U.knob("kl_pl_camps_score", 0.6), src = "role", ttl = 1.5, lanePlay = true,
+			return { kind = "farm", loc = c.loc, score = U.knob("kl_pl_camps_score", 0.6), src = "role", ttl = 1.5, lanePlay = true, rule = "camps",
 				data = { route = route, camp = c }, why = string.format("pos2 wave pushed: %d camps, %ds free", #camps, floor(free)) }
 		end
 	end
@@ -926,12 +930,17 @@ function PL.NukeStack(ctx)
 		end
 	end
 	if camp == nil or not CC.CampState(ctx, camp) then return nil end
+	-- (C1a) only from the lane: the spot it casts from is by its wave, never a walk into the jungle
+	local front = CC.Front(ctx, LANE_MID) or ctx.me.loc
+	local stand = U.toward(camp.loc, front, max(200, (range or 500) - U.knob("kl_pl_nuke_pad", 80)))
+	if U.dist(stand, front) > U.knob("kl_pl_nuke_lane", 700) then return nil end
 	if not (PL.Pushed(ctx) or #(ctx.creeps.enemy or {}) == 0) then return nil end
 	if S.foesWithin(ctx, 1200) > 0 and not PL.perfect(ctx) and PL.nerve(ctx) < 0.5 then return nil end
 	if not PL.does(ctx, "nstack" .. minute, 0.15, 0.9, 30) then return nil end
 	local castAt = U.knob("kl_pl_nuke_at", 55) + PL.late(ctx, "nstack", 2.5)
-	return { kind = "custom", score = U.knob("kl_pl_nuke_score", 0.62), src = "role", ttl = 1, lanePlay = true, modeKind = "farm", loc = camp.loc,
-		data = { camp = camp, ability = a.name, range = range or 500, minute = minute, castAt = castAt, behavior = a.spec.behavior },
+	return { kind = "custom", score = U.knob("kl_pl_nuke_score", 0.62), src = "role", ttl = 1, lanePlay = true, modeKind = "farm", loc = stand,
+		rule = "nukestack", atWave = true,
+		data = { camp = camp, ability = a.name, range = range or 500, minute = minute, castAt = castAt, behavior = a.spec.behavior, stand = stand },
 		why = "pos2 nuke stack " .. U.short(a.name), act = PL.NukeStackAct }
 end
 function PL.NukeStackAct(ctx, intent)
@@ -940,7 +949,7 @@ function PL.NukeStackAct(ctx, intent)
 	local minute = floor(t / 60)
 	local sec = t - minute * 60
 	if minute ~= d.minute or sec > 58.5 then return false end
-	local stand = U.toward(d.camp.loc, ctx.me.loc, max(200, d.range - U.knob("kl_pl_nuke_pad", 80)))
+	local stand = d.stand or U.toward(d.camp.loc, ctx.me.loc, max(200, d.range - U.knob("kl_pl_nuke_pad", 80)))
 	if sec < d.castAt then
 		if U.dist(ctx.me.loc, stand) > 60 then return ctx.act.move(stand) end
 		return true
@@ -1056,8 +1065,117 @@ function PL.OffPropose(ctx, out)
 		local tw = ctx.towers and ctx.towers.enemy
 		local odds = (ctx.fight and ctx.fight.odds) or 0.5
 		if tw ~= nil and U.valid(tw) and odds >= U.knob("kl_pl_push_odds", 0.45) then
-			out[#out + 1] = { kind = "push", lane = ctx.lane, loc = tw:GetLocation(), score = U.knob("kl_pl_offpush_score", 0.6), src = "role", ttl = 1.5,
+			out[#out + 1] = { kind = "push", lane = ctx.lane, loc = tw:GetLocation(), score = U.knob("kl_pl_offpush_score", 0.6), src = "role", ttl = 1.5, rule = "recoverpush",
 				lanePlay = true, why = "pos3 push their tower after the recovery" }
+		end
+	end
+end
+
+-- ------------------------------------------------------------------------------------------------ the wave first (cores)
+-- (C1a, rootcause-creeps.md) A core's job in the first 10 minutes is its wave. Before kl_pl_wave_until a role intent of
+-- a pos 1-3 that takes it away from its wave (its place more than kl_pl_wave_r from the lane front and from the bot
+-- standing at its creeps) runs only:
+--   * when the wave is pushed out (none of their creeps within 1000, the bot at its lane) and the next waves meet more
+--     than kl_pl_wave_free (15) s from now: the trip may last until then; or
+--   * for a rune within kl_pl_rune_path (600) of its way to the lane front, from the moment it has to leave for it.
+-- Everything else of the role is dropped from the proposals (knob kl_pl_wavefirst 0: as before). Supports are free.
+local function segDist(p, a, b)
+	local abx, aby = b.x - a.x, b.y - a.y
+	local l2 = abx * abx + aby * aby
+	local f = 0
+	if l2 > 1 then f = U.clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / l2, 0, 1) end
+	local px, py = a.x + abx * f, a.y + aby * f
+	return math.sqrt((p.x - px) ^ 2 + (p.y - py) ^ 2)
+end
+PL.SegDist = segDist
+-- the rule name an intent is counted under
+function PL.RuleOf(it)
+	if it == nil then return "?" end
+	return it.rule or ((it.why or ""):match("^pos%d ([%a%d]+)")) or it.kind or "?"
+end
+-- Does this intent leave the wave, and if so may it? Returns ok, why.
+function PL.WaveOk(ctx, it)
+	local t = ctx.t or DotaTime()
+	if (ctx.pos or 5) >= 4 or t >= U.knob("kl_pl_wave_until", 600) or not PL.on("wavefirst") then return true, "free" end
+	if it.src ~= "role" or it.urgent or it.kind == "lane" or it.kind == "fight" or it.kind == "retreat" or it.kind == "heal" then return true, "not a trip" end
+	local front = CC.Front(ctx, ctx.lane)
+	if front == nil then return true, "no front" end
+	local loc = it.loc or (U.isRec(it.target) and it.target.loc) or nil
+	if loc == nil or it.atWave then return true, "at the wave" end
+	local r = U.knob("kl_pl_wave_r", 900)
+	if U.dist(loc, front) <= r then return true, "at the wave" end
+	local m = PL.mem(ctx)
+	m.pass = m.pass or {}
+	local key = PL.RuleOf(it)
+	if m.pass[key] ~= nil and t < m.pass[key] then return true, "trip on" end
+	-- a rune on the way, at its moment
+	if it.kind == "rune" and it.data and it.data.at then
+		local at = it.data.at
+		local travel = U.dist(ctx.me.loc, loc) / max(250, ctx.me.ms or 300)
+		if segDist(loc, ctx.me.loc, front) <= U.knob("kl_pl_rune_path", 600) and t >= at - travel - U.knob("kl_pl_rune_lead_w", 4) then
+			m.pass[key] = at + U.knob("kl_pl_rune_wait_w", 6)
+			return true, "rune on the way"
+		end
+	end
+	-- the wave pushed out, the next one far enough
+	local atLane = U.dist(ctx.me.loc, front) < U.knob("kl_pl_wave_at", 1600)
+	local creeps = false
+	for _, c in ipairs(ctx.creeps.enemy or {}) do
+		if U.valid(c) and U.dist(c:GetLocation(), ctx.me.loc) < 1000 then creeps = true break end
+	end
+	local free = PL.FreeSeconds(t, ctx.lane)
+	if atLane and not creeps and free > U.knob("kl_pl_wave_free", 15) then
+		m.pass[key] = t + free - U.knob("kl_pl_wave_back", 4)
+		return true, "wave pushed"
+	end
+	return false, creeps and "wave here" or (atLane and string.format("next wave in %ds", floor(free)) or "away from the lane")
+end
+-- Drops a core's role intents (from index n0 + 1) that would leave the wave, and counts what was refused.
+function PL.WaveFilter(ctx, out, n0)
+	PL.AwayClock(ctx)
+	if (ctx.pos or 5) >= 4 then return end
+	local m = PL.mem(ctx)
+	local i = (n0 or 0) + 1
+	while i <= #out do
+		local it = out[i]
+		local ok, why = PL.WaveOk(ctx, it)
+		if ok then i = i + 1
+		else
+			table.remove(out, i)
+			m.refused = m.refused or {}
+			local key = PL.RuleOf(it)
+			m.refused[key] = (m.refused[key] or 0) + 1
+			PL.note(ctx, "wf" .. key, "stays at the wave: no " .. key .. " (" .. why .. ")", 20)
+		end
+	end
+end
+-- Seconds away from the wave per rule (the running role intent, the bot more than kl_pl_away_r from its lane front),
+-- for a core before 10:00. Kept in ctx.stats.plAway; a KLL line at 5:00 and 10:00.
+function PL.AwayClock(ctx)
+	if (ctx.pos or 5) >= 4 then return end
+	local m = PL.mem(ctx)
+	local t = ctx.t or DotaTime()
+	local last = m.awayAt
+	m.awayAt = t
+	local st = ctx.stats
+	if st == nil then return end
+	st.plAway = st.plAway or {}
+	if last ~= nil and t > last and t < U.knob("kl_pl_wave_until", 600) + 1 then
+		local dt = min(1, t - last)
+		local it = ctx.mem.intent
+		local front = CC.Front(ctx, ctx.lane)
+		if it ~= nil and it.src == "role" and front ~= nil and U.dist(ctx.me.loc, front) > U.knob("kl_pl_away_r", 1000) then
+			local key = PL.RuleOf(it)
+			st.plAway[key] = (st.plAway[key] or 0) + dt
+		end
+	end
+	for _, mark in ipairs({ 300, 600 }) do
+		if t >= mark and (m.awayMark or 0) < mark then
+			m.awayMark = mark
+			local parts, total = {}, 0
+			for k, v in pairs(st.plAway) do parts[#parts + 1] = string.format("%s=%d", k, floor(v + 0.5)) total = total + v end
+			table.sort(parts)
+			U.note(ctx.bot, string.format("KLL p%d away %d:00 %ds %s", ctx.pos or 0, mark / 60, floor(total + 0.5), table.concat(parts, " ")):sub(1, 99))
 		end
 	end
 end
