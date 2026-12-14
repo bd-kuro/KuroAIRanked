@@ -7,7 +7,7 @@ from ..common import mem
 from ..shell import Page
 from ..theme import C
 from . import page
-from .social_kit import Rows, b, banner, esc, rich
+from .social_kit import HScroll, Rows, b, banner, esc, rich
 
 
 def sure_button(on_sure, revert_ms=4000):
@@ -83,7 +83,7 @@ class DevPage(Page):
                        rich(esc(g.get("opponent")) + race_letter(g.get("opp_race")), wrap=False), (g.get("map") or "", "mute"),
                        W.fmt_dur(g.get("dur")), rich(res, wrap=False), delta,
                        "" if off else sure_button(lambda bt, gid=g.get("id"): self.void(bt, gid))])
-            p.add(t)
+            p.add(HScroll(t))
         else:
             p.add(W.empty("No games found."))
         self.add(p)
@@ -109,7 +109,7 @@ class DevPage(Page):
                 t.add([str(g.get("id")), (W.ago(g.get("ts")), "mute"), g.get("hero_name") or "", W.fmt_dur(g.get("duration")),
                        rich(res, wrap=False), W.signed(g.get("delta") or 0) if rated else "–",
                        sure_button(lambda bt, gid=g.get("id"): self.dvoid(bt, gid), revert_ms=0) if rated else ""])
-            p.add(t)
+            p.add(HScroll(t))
         else:
             p.add(W.empty("No Dota 2 games yet."))
         self.add(p)

@@ -11,7 +11,7 @@ from ..common import mem
 from ..shell import Page
 from ..theme import C
 from . import page
-from .social_kit import FeedItem, Rows, a, ask, b, banner, esc, name_row, rich
+from .social_kit import FeedItem, HScroll, Rows, a, ask, b, banner, esc, name_row, rich
 
 NEWS = dict(founded="founded the clan", joined="joined", left="left", kicked="was kicked", declined="turned the invitation down",
             owner="took over as owner")
@@ -319,7 +319,7 @@ class ClanPage(ClanBase):
                     cells.append(W.hbox(W.Button("Kick", lambda w=pl.get("id"), n=pl.get("name"): self.kick(w, n), kind="ghost"),
                                         W.Button("Make owner", lambda w=pl.get("id"), n=pl.get("name"): self.give(w, n), kind="ghost"), spacing=6))
             t.add(cells, me=bool(pl.get("me")))
-        p.add(t)
+        p.add(HScroll(t))
         self.add(p)
 
         p = W.Panel("Lately")

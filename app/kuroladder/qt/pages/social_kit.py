@@ -307,3 +307,38 @@ def name_row(html, badges=(), page=None, sub_html=None):
     col.addLayout(row)
     col.addWidget(rich(sub_html, page, wrap=False))
     return w
+
+
+class HScroll(QWidget):
+    """Holds a wide table: it scrolls sideways when the window is too narrow (old overflow-x: auto)."""
+
+    def __init__(self, inner):
+        super().__init__()
+        from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout
+        self.inner = inner
+        self.sa = QScrollArea()
+        self.sa.setWidgetResizable(True)
+        self.sa.setFrameShape(QFrame.NoFrame)
+        self.sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.sa.setWidget(inner)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.sa)
+        self.sa.setMinimumWidth(50)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._fit()
+
+    def _fit(self):
+        need = self.inner.minimumSizeHint().width()
+        h = self.inner.sizeHint().height() + (12 if need > self.width() else 0)
+        if self.sa.height() != h:
+            self.sa.setFixedHeight(h)
+            self.setFixedHeight(h)
