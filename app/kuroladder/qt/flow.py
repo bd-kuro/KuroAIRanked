@@ -37,6 +37,16 @@ def start_flow(win, c, fresh=False):
     win.flow.draw()
 
 
+def _attach():
+    """win.start_flow(current, fresh): other pages (the profile scouting report, Learn) hand a found match to the flow."""
+    from .shell import MainWindow
+    if not hasattr(MainWindow, "start_flow"):
+        MainWindow.start_flow = lambda self, c, fresh=False: start_flow(self, c, fresh)
+
+
+_attach()
+
+
 class Pulse(QWidget):
     """The searching mark: a red square turned 45 degrees that breathes (.pulse)."""
 

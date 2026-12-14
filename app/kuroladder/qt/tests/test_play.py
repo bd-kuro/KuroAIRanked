@@ -260,3 +260,18 @@ def test_update_banner(eng, win):
     until(lambda: win.toaster.isVisible() and b.isEnabled(), 20, "update error toast")    # nothing to install here
     assert b.text() == "Update now"
     win.update_info = None
+
+
+def test_window_start_flow_and_learn_memory(eng, win):
+    from kuroladder.qt.common import mem
+    mem(win, "play").update(mode="unranked", custom=dict(style="cheese", race="zerg"))
+    win.go("play")
+    settle(win)
+    cu = win.page.custom
+    assert cu is not None and cu["style"].currentData() == "cheese" and cu["race"].currentData() == "zerg"
+    r = win.api.sync("queue", body=dict(mode="unranked", opts={}))
+    win.start_flow(r["current"], True)
+    assert win.flow is not None
+    until(lambda: win.flow is None, 40, "flow from win.start_flow to finish")
+    mem(win, "play")["mode"] = "ranked"
+    eng.post("dismiss", {})
