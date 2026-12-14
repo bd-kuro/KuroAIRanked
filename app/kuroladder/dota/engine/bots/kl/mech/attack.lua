@@ -451,7 +451,7 @@ function M.LastHit(ctx, plan)
 					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err + U.knob("kl_lh_latency", 0)), me.aps, 3.5,
 						-- (waiting out a near-simultaneous hit is a skill: the margin shrinks with the bot's
 						-- timing error, from all of it at the top to a fifth at 4000 and below)
-						max(0.014, U.knob("kl_lh_margin", 0.08) * U.clamp(1.2 - (P.lhErr or 0) / U.knob("kl_lh_margin_err", 0.07), 0.2, 1) - contest * 0.4))
+						max(0.014, U.knob("kl_lh_margin", 0.07) * U.clamp(1.3 - (P.lhErr or 0) / U.knob("kl_lh_margin_err", 0.07), 0.2, 1) - contest * 0.4))
 					local skip = false
 					if enemy then
 						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true why[c] = "lapse" end
