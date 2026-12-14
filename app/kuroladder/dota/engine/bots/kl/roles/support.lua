@@ -254,11 +254,12 @@ function S.foesWithin(ctx, r, loc)
 	return n
 end
 -- calm enough to leave for a pull, stack, ward walk or shrine
-function S.calm(ctx, hpMin)
+-- (ignoreFoes: the caller judges the enemies near itself, e.g. prolane's pull gate)
+function S.calm(ctx, hpMin, ignoreFoes)
 	local me = ctx.me
 	if me.hpPct < (hpMin or U.knob("sup_calm_hp", 0.45)) then return false end
 	if (me.lastHitByHero or 99) < 3 then return false end
-	if S.foesWithin(ctx, U.knob("sup_calm_r", 1100)) > 0 then return false end
+	if not ignoreFoes and S.foesWithin(ctx, U.knob("sup_calm_r", 1100)) > 0 then return false end
 	return true
 end
 
@@ -409,6 +410,7 @@ end
 -- middle), the camp is ours to pull this minute, the core can be left for ~12 s, and nobody waits at the camp.
 -- Pull at x:15 / x:45 (the standard timings), earlier by the walk, later or earlier by the timing error.
 -- opts.force (prolane PL-SPIKE: a pull before their spike, already decided on the rating): no pullRate roll.
+-- opts.contestGate (prolane PL-PULLGATE): enemy heroes in the lane do not stop it; the caller checks the contest.
 function S.PullPlan(ctx, lane, opts)
 	local t, minute, sec = S.clock(ctx)
 	if t < U.knob("sup_pull_from", 75) or t > U.knob("sup_pull_until", 720) then return nil, "time" end
@@ -435,7 +437,7 @@ function S.PullPlan(ctx, lane, opts)
 	-- the lane: a pull is for a wave that would push out; with the wave already at our tower there is nothing to fix
 	local front = S.front(ctx, lane or ctx.lane)
 	if front < U.knob("sup_pull_front", 0.42) then return nil, "wave home" end
-	if not S.calm(ctx, 0.4) then return nil, "not calm" end
+	if not S.calm(ctx, 0.4, opts and opts.contestGate) then return nil, "not calm" end
 	local core = S.Partner(ctx)
 	if core ~= nil and core.loc ~= nil and core.hpPct ~= nil and core.hpPct < U.knob("sup_pull_core_hp", 0.35) then return nil, "core low" end
 	if S.danger(ctx, camp.loc, 900) * S.C(ctx, "missingCare") > U.knob("sup_pull_risk", 0.6) then return nil, "risky" end

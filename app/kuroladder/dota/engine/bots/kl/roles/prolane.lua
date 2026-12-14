@@ -406,9 +406,9 @@ function PL.CarryPull(ctx)
 	if CC.FrontAmount(ctx, ctx.lane) < U.knob("kl_pl_carrypull_front", 0.45) then return nil end
 	local big = PL.TheirCamp(ctx, ctx.lane, { "large" })
 	if big ~= nil and not PL.SentryIn(ctx, big) and PL.mem(ctx).blocked ~= floor(t / 60) and S.campEmpty(ctx, big) ~= true then return nil end
-	if S.foesWithin(ctx, 1000) > 0 or (ctx.me.hpPct or 1) < 0.45 then return nil end
+	if (ctx.me.hpPct or 1) < 0.45 then return nil end
 	local d, why = PL.PullData(ctx, ctx.lane, "carrypull")
-	if d == nil then return nil end
+	if d == nil or not PL.CanPull(ctx, d) then return nil end
 	if not PL.does(ctx, "cpull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then return nil end
 	return { kind = "pull", score = U.knob("kl_pl_carrypull_score", 0.6), src = "role", ttl = 1.5, lanePlay = true, loc = d.camp.loc,
 		data = d, act = PL.PullAct, why = "pos1 pull: support away" }
@@ -546,7 +546,7 @@ function PL.CanPull(ctx, p)
 	local camp = p.camp
 	for _, v in ipairs(CC.Enemies(ctx)) do
 		if fresh(v, 3) then
-			if U.dist(v.loc, camp.loc) < U.knob("kl_pl_contest_r", 1300) then return false, "contested" end
+			if U.dist(v.loc, camp.loc) < U.knob("kl_pl_contest_r", 1000) then return false, "contested" end
 			if p.to ~= nil and U.dist(v.loc, p.to) < 700 then return false, "contested" end
 		end
 	end
@@ -1003,9 +1003,9 @@ function PL.OffPropose(ctx, out)
 	if not PL.InLane(ctx) then return end
 	local m = PL.mem(ctx)
 	local t = ctx.t or DotaTime()
-	if m.recover and PL.on("recoverpull") and S.foesWithin(ctx, 1000) == 0 then
+	if m.recover and PL.on("recoverpull") then
 		local d = PL.PullData(ctx, ctx.lane, "offpull")
-		if d ~= nil and PL.does(ctx, "opull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then
+		if d ~= nil and PL.CanPull(ctx, d) and PL.does(ctx, "opull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then
 			out[#out + 1] = { kind = "pull", score = U.knob("kl_pl_offpull_score", 0.58), src = "role", ttl = 1.5, lanePlay = true, loc = d.camp.loc,
 				data = d, act = PL.PullAct, why = "pos3 recovery pull" }
 		end

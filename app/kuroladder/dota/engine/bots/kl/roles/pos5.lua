@@ -147,7 +147,7 @@ end
 -- their spike the pull goes whatever the rating's pull roll says, once the spike was noticed).
 function R.Pull(ctx)
 	local force = PL.SpikeSoon(ctx) ~= nil
-	local p, why = S.PullPlan(ctx, ctx.lane, { force = force })
+	local p, why = S.PullPlan(ctx, ctx.lane, { force = force, contestGate = PL.on("pullgate") })
 	if p == nil then return nil, why end
 	local ok, w2 = PL.CanPull(ctx, p)
 	if not ok then return nil, w2 end
