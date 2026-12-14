@@ -901,19 +901,18 @@ T["PL-RECOVER ends when the lane read is no longer lost, and at level 6 on decis
 	P3.Propose(c2, {})
 	check(not PL.mem(c2).recover and PL.mem(c2).pushUntil ~= nil, "level 6 ends it")
 end
-T["PL-LOST1V2 an offlaner alone against two is lost only well under what a 1v2 normally reads"] = function()
-	local function st(odds, allies)
+T["PL-LOST1V2 an offlaner facing two is lost only well under what that normally reads"] = function()
+	local function st(odds, n)
 		reset({ time = 200 })
 		local ctx = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
 		E.enemy(ctx, { loc = V(-6000, 1300, 0) })
-		E.enemy(ctx, { loc = V(-5900, 1400, 0) })
-		if allies then E.ally(ctx, { pos = 4, loc = V(-6200, 700, 0) }) end
+		if n ~= 1 then E.enemy(ctx, { loc = V(-5900, 1400, 0) }) end
 		ctx.fight = E.fight(odds)
 		return (P3.LaneState(ctx))
 	end
-	check(st(0.3, false) == "even", "1v2 at 0.30: normal")
-	check(st(0.15, false) == "lose", "1v2 at 0.15: lost")
-	check(st(0.3, true) == "lose", "2v2 at 0.30: lost")
+	check(st(0.3) == "even", "against two at 0.30: normal for an offlane")
+	check(st(0.18) == "lose", "against two at 0.18: lost")
+	check(st(0.3, 1) == "lose", "one on one at 0.30: lost")
 end
 
 -- ================================================================================================ discipline
