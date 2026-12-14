@@ -82,6 +82,17 @@ function M.Skill(bot)
 	end
 	return U.clamp(s + delta * 0.75, 0, 1)
 end
+-- Nerve: how much risk the bot takes for a creep, 0 (a 3000 player and below) .. 1 (8000). Posture thresholds read
+-- it: a better player stands closer for the same danger, walks further for a contested last hit, and comes back
+-- sooner. (L10/L11: the last-hit ratio was flat across ratings because every posture rule was the same for all.)
+function M.Nerve(bot)
+	local P = M.Profile(bot)
+	if P.perfect then return 1 end
+	return U.clamp(((P.s or 0.5) - 0.375) / 0.625, 0, 1)
+end
+-- a threshold that goes from `lo` (no nerve) to `hi` (full nerve)
+function M.ByNerve(bot, lo, hi) return lo + (hi - lo) * M.Nerve(bot) end
+
 function M.Persona(bot)
 	local S = U.skill()
 	if S and S.Persona and U.knob("persona", 1) == 1 then

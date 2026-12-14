@@ -367,7 +367,7 @@ function M.LastHit(ctx, plan)
 	local best, bestScore, bestKind
 	local prep, prepWait
 	local prepEnemy, prepEnemyWait
-	local reachWalk = (me.melee and U.knob("kl_lh_walk_melee", 450) or U.knob("kl_lh_walk_ranged", 350))
+	local reachWalk = (me.melee and U.knob("kl_lh_walk_melee", 450) or U.knob("kl_lh_walk_ranged", 350)) * Rating.ByNerve(bot, 0.7, 1.15)
 	if plan ~= nil and plan.noWalk then reachWalk = 0 end
 	local denyShare = (plan and plan.deny) or 1
 	-- supports deny one or two creeps in ten minutes in real games at every rank (benchmarks dn10, pos 4 and 5)

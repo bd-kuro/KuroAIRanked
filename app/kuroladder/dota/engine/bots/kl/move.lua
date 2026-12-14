@@ -303,7 +303,7 @@ function M.LaneSpot(ctx, plan, focus)
 	if exposed then
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc then
-				local keep = max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + U.knob("kl_exposed_keep", 150)
+				local keep = max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + U.knob("kl_exposed_keep", 150) * Rating.ByNerve(bot, 1.6, 0.6)
 				local d = U.dist(spot, v.loc)
 				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
 			end

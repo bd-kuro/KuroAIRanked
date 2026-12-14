@@ -348,11 +348,19 @@ function M.lane(ctx, intent)
 			for _, c in ipairs(ctx.creeps.enemy) do
 				if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 500 then aggro = aggro + 1 end
 			end
+			-- (L10 to L12: carries took about five times the hero damage they dealt. With two creeps within 500,
+			-- which a lane always has, a melee hero was never allowed a hit on a hero.) A hero that stands in
+			-- its reach already gets hit between last hits while the bot is healthy; the creeps' answer is a
+			-- price a trade pays.
+			local inReach = d <= U.reach(bot, v.unit) + 40
 			local okAggro = aggro <= 1 or F.odds > 0.65 or (not me.melee and aggro <= 3 and me.hpPct > 0.6)
+				or (inReach and aggro <= 4 and me.hpPct > U.knob("kl_trade_hp", 0.55) and F.odds > 0.45)
 			if plan.freeze and aggro > 0 then okAggro = false end
 			local tw = ctx.towers.enemy
 			local okTower = Threat.Tower(ctx, tw, me.loc) <= (plan.noTower and 0 or 0.39) and (me.melee == false or Threat.Tower(ctx, tw, v.loc) <= (plan.noTower and 0 or 0.39))
-			if okTrade and okAggro and okTower and Rating.Roll(bot, "harass", min(0.95, plan.harass * 1.6), 2.0) then
+			-- (how often: the plan's rate, more with the rating; a hero already in reach is a chance each second)
+			local rate = min(0.95, plan.harass * 1.6 * Rating.ByNerve(bot, 0.8, 1.5) * (inReach and 2 or 1))
+			if okTrade and okAggro and okTower and Rating.Roll(bot, "harass", rate, inReach and 1.0 or 2.0) then
 				if Attack.Hit(ctx, v.unit, { kind = "harass" }) then
 					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
 					return true

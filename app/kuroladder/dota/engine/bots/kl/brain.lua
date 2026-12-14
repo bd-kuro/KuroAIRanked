@@ -214,7 +214,7 @@ local function coreIntents(ctx, out)
 			-- (L11, six games: cores careful 30% of the lane or more averaged 0.47 of their band's last hits,
 			-- those under 20% averaged 0.63.) Careful only on real harm: hit by a hero and under 45%. Not on a
 			-- low read alone. Three seconds at a time.
-			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) then
+			if onMe and me.hpPct < U.knob("kl_lane_careful_hp", 0.45) * Rating.ByNerve(bot, 1.2, 0.8) then
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
@@ -231,12 +231,14 @@ local function coreIntents(ctx, out)
 			local B = Fight.BurstNear(ctx)
 			-- (review 6: on a 2.5 s timer Sven went out and back in ten times in 70 s.) Exposed from under 1.1x
 			-- until over 1.2x, or until nobody who counts has been near for 2.5 s.
-			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) then
+			-- (by nerve: a 3000 player backs off with 1.4x their burst in hand, an 8000 player at 0.95x)
+			local nerveK = Rating.ByNerve(bot, 1.27, 0.86)
+			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) * nerveK then
 				m.exposedOn, m.exposedSeen = true, GameTime()
 			elseif m.exposedOn then
 				if B.n > 0 then
 					m.exposedSeen = GameTime()
-					if me.hp > B.burst * U.knob("kl_exposed_off", 1.2) then m.exposedOn = false end
+					if me.hp > B.burst * U.knob("kl_exposed_off", 1.2) * nerveK then m.exposedOn = false end
 				elseif GameTime() - (m.exposedSeen or 0) > U.knob("kl_exposed_s", 2.5) then m.exposedOn = false end
 			end
 			-- Return guard (review 8: Nyx walked back in 3 to 4 s after a retreat at about 230 health and died that
@@ -247,7 +249,7 @@ local function coreIntents(ctx, out)
 				-- (L11a: at 50% and 1.2x it held offlaners back for most of the lane.) Until 40% health and the
 				-- burst it ran from; 20 s at most.
 				local salve = bot:HasModifier("modifier_flask_healing")
-				if (me.hpPct > U.knob("kl_guard_hp", 0.4) and me.hp > (G.burst or 0)) or GameTime() - G.at > U.knob("kl_guard_max_s", 20) then
+				if (me.hpPct > U.knob("kl_guard_hp", 0.4) * Rating.ByNerve(bot, 1.25, 0.8) and me.hp > (G.burst or 0) * Rating.ByNerve(bot, 1.2, 0.85)) or GameTime() - G.at > U.knob("kl_guard_max_s", 20) then
 					if me.hpPct < 0.4 and not salve then G.home = true else m.guard = nil end
 				else
 					m.exposedOn, m.exposedSeen = true, GameTime()
