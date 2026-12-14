@@ -173,3 +173,32 @@ def test_arena_support_takes_the_power_rune_in_the_cycle(runtime):
         return kinds.rune == true, S.dist(hero._loc, Vector(1200, -1300, 0)), hero.klStats and hero.klStats.errors or 0""")
     took, d, errors = out
     assert took and d < 250 and errors == 0, out
+
+
+@pytest.mark.parametrize("runtime", [r[0] for r in RUNTIMES])
+def test_arena_carry_takes_the_rune_at_six(runtime):
+    """PL-RUNE6 through the whole loop: a level 6 carry walks to the near power rune for 6:00 when their mid is seen far
+    from it (our mid shows him), and stays in lane when their mid is not in sight."""
+    def run(seen):
+        a, kh = _arena(runtime, perfect=True)
+        return a.run("""
+            local seen = ...
+            S.W.time = 350
+            S.W.front[LANE_MID] = Vector(0, 0, 0)
+            hero = S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 0, loc = { 2200, -2600 }, pos = 1, lane = LANE_BOT,
+                hp = 900, dmg = 70, range = 150, ap = 0.4, spa = 1.6, level = 6 })
+            S.hero({ name = "npc_dota_hero_dragon_knight", team = TEAM_DIRE, pid = 5, loc = { 1500, 1500 }, pos = 2, level = 6, script = function() end })
+            if seen then
+                S.hero({ name = "npc_dota_hero_lina", team = TEAM_RADIANT, pid = 1, loc = { 900, 900 }, pos = 2, level = 6, script = function() end })
+            end
+            local kinds = {}
+            while S.W.time < 361 do
+                S.frame(1 / 30, brain_think)
+                local it = hero.klMem.intent
+                if it then kinds[it.kind] = true end
+            end
+            return kinds.rune == true, S.dist(hero._loc, Vector(1200, -1300, 0)), hero.klStats and hero.klStats.errors or 0""", seen)
+    took, d, errors = run(True)
+    assert took and d < 300 and errors == 0, (took, d, errors)
+    took2, d2, errors2 = run(False)
+    assert not took2 and errors2 == 0, (took2, d2, errors2)

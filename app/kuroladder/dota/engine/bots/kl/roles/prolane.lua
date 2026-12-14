@@ -390,7 +390,7 @@ end
 function PL.BigBlock(ctx)
 	if not PL.on("bigblock") or PL.PUSHERS[ctx.name or ""] then return nil end
 	local t = ctx.t or DotaTime()
-	if t < U.knob("kl_pl_block_from", 50) or t > laneEnd(ctx) then return nil end
+	if t < U.knob("kl_pl_bigblock_from", 50) or t > laneEnd(ctx) then return nil end
 	local minute = floor(t / 60)
 	local sec = t - minute * 60
 	if sec < U.knob("kl_pl_bigblock_s", 53) or sec > 59.4 then return nil end
@@ -404,9 +404,9 @@ function PL.BigBlock(ctx)
 	if d > U.knob("kl_pl_bigblock_r", 1500) or d / max(200, ctx.me.ms or 300) > 60 - sec - 0.3 then return nil end
 	if t >= 60 and S.campEmpty(ctx, camp) ~= true then return nil end
 	if S.foesWithin(ctx, 1100, camp.loc) > 0 or (ctx.me.hpPct or 1) < 0.4 then return nil end
-	if not PL.does(ctx, "bigblock" .. minute, 0.1, U.knob("kl_pl_block_rate", 0.85), 30) then return nil end
+	if not PL.does(ctx, "bigblock" .. minute, 0.1, U.knob("kl_pl_bigblock_rate", 0.85), 30) then return nil end
 	T.bigBlock[camp.key] = { pid = ctx.pid, minute = minute }
-	return { kind = "custom", score = U.knob("kl_pl_bigblock_score", 0.58), src = "role", ttl = 1.5, lanePlay = true, modeKind = "laning",
+	return { kind = "custom", score = U.knob("kl_pl_bigblock_score", 0.62), src = "role", ttl = 1.5, lanePlay = true, modeKind = "laning",
 		loc = camp.loc, act = function(c2, it)
 			local r = S.BlockAct(c2, it)
 			if r == false then PL.mem(c2).blocked = floor((c2.t or DotaTime()) / 60) end
@@ -601,7 +601,7 @@ function PL.SentryBig(ctx)
 	if not S.calm(ctx, 0.4) or S.danger(ctx, camp.loc, 1000) > 0.5 then return nil end
 	if not PL.does(ctx, "senbig" .. floor(t / 60), 0.15, 0.95, 60) then return nil end
 	T.senBig = { key = camp.key, at = t, pid = ctx.pid }
-	return { loc = camp.loc, item = item, toggle = toggle, kind = "sen", obj = "bigcamp", score = U.knob("kl_pl_sentry_score", 0.57) }
+	return { loc = camp.loc, item = item, toggle = toggle, kind = "sen", obj = "bigcamp", score = U.knob("kl_pl_sentry_score", 0.62) }
 end
 -- PL-MATCH: "stay" while their support is in our lane, "free" once it has gone (seen far, or long unseen after
 -- laning with us), nil when unknown.
@@ -839,7 +839,7 @@ function PL.After(ctx)
 	if mid ~= nil and fresh(mid, 5) and ((ctx.me.level or 1) > (mid.level or 1) or rune ~= nil) and (ctx.me.hpPct or 1) > 0.5 and PL.on("pressure") then
 		local tw = towerLoc(ctx, ctx.enemyTeam or GetOpposingTeam(), "TOWER_MID_1")
 		m.after = "pressure"
-		return { kind = "push", lane = LANE_MID, loc = tw and U.toward(tw, ctx.base or tw, 300) or CC.Front(ctx, LANE_MID), score = U.knob("kl_pl_pressure_score", 0.57),
+		return { kind = "push", lane = LANE_MID, loc = tw and U.toward(tw, ctx.base or tw, 300) or CC.Front(ctx, LANE_MID), score = U.knob("kl_pl_pressure_score", 0.6),
 			src = "role", ttl = 1.5, lanePlay = true,
 			why = string.format("pos2 pressure: lvl %d vs %d%s", ctx.me.level or 1, mid.level or 1, rune and " rune" or "") }
 	end
@@ -852,7 +852,7 @@ function PL.After(ctx)
 			local route = {}
 			for _, cc in ipairs(camps) do route[#route + 1] = { kind = "camp", loc = cc.loc, camp = cc } end
 			m.after = "camps"
-			return { kind = "farm", loc = c.loc, score = U.knob("kl_pl_camps_score", 0.55), src = "role", ttl = 1.5, lanePlay = true,
+			return { kind = "farm", loc = c.loc, score = U.knob("kl_pl_camps_score", 0.6), src = "role", ttl = 1.5, lanePlay = true,
 				data = { route = route, camp = c }, why = string.format("pos2 wave pushed: %d camps, %ds free", #camps, floor(free)) }
 		end
 	end
@@ -923,7 +923,7 @@ function PL.NukeStack(ctx)
 	if S.foesWithin(ctx, 1200) > 0 and not PL.perfect(ctx) and PL.nerve(ctx) < 0.5 then return nil end
 	if not PL.does(ctx, "nstack" .. minute, 0.15, 0.9, 30) then return nil end
 	local castAt = U.knob("kl_pl_nuke_at", 55) + PL.late(ctx, "nstack", 2.5)
-	return { kind = "custom", score = U.knob("kl_pl_nuke_score", 0.58), src = "role", ttl = 1, lanePlay = true, modeKind = "farm", loc = camp.loc,
+	return { kind = "custom", score = U.knob("kl_pl_nuke_score", 0.62), src = "role", ttl = 1, lanePlay = true, modeKind = "farm", loc = camp.loc,
 		data = { camp = camp, ability = a.name, range = range or 500, minute = minute, castAt = castAt, behavior = a.spec.behavior },
 		why = "pos2 nuke stack " .. U.short(a.name), act = PL.NukeStackAct }
 end
@@ -1049,7 +1049,7 @@ function PL.OffPropose(ctx, out)
 		local tw = ctx.towers and ctx.towers.enemy
 		local odds = (ctx.fight and ctx.fight.odds) or 0.5
 		if tw ~= nil and U.valid(tw) and odds >= U.knob("kl_pl_push_odds", 0.45) then
-			out[#out + 1] = { kind = "push", lane = ctx.lane, loc = tw:GetLocation(), score = U.knob("kl_pl_offpush_score", 0.57), src = "role", ttl = 1.5,
+			out[#out + 1] = { kind = "push", lane = ctx.lane, loc = tw:GetLocation(), score = U.knob("kl_pl_offpush_score", 0.6), src = "role", ttl = 1.5,
 				lanePlay = true, why = "pos3 push their tower after the recovery" }
 		end
 	end
