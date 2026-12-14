@@ -236,9 +236,10 @@ local function baseDps(loc, enemy)
 		TOWER_IDS = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3, TOWER_MID_1, TOWER_MID_2, TOWER_MID_3, TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3,
 			TOWER_BASE_1, TOWER_BASE_2 }
 	end
-	local dps = 0
+	local dps, seen = 0, {}
 	for _, id in ipairs(TOWER_IDS) do
 		local tw = GetTower(team, id)
+		if tw ~= nil then seen[tw] = true end
 		-- (a building is known where it stands whether or not it is in sight; GetTower gives only standing ones)
 		if tw ~= nil and not tw:IsNull() and tw:IsAlive() and U.dist(tw:GetLocation(), loc) < U.knob("kl_tower_fight_r", 850) then
 			dps = dps + tw:GetAttackDamage() / max(0.3, tw:GetSecondsPerAttack()) * 0.8
@@ -246,11 +247,18 @@ local function baseDps(loc, enemy)
 	end
 	local f = M.Fountain(team)
 	if f ~= nil and U.dist(f, loc) < U.knob("kl_fountain_r", 1500) then dps = dps + U.knob("kl_fountain_dps", 1000) end
-	return dps
+	return dps, seen
 end
 function M.BaseDps(ctx, loc, enemy)
-	local ok, v = pcall(baseDps, loc, enemy)
-	if ok and type(v) == "number" then return v end
+	local ok, v, seen = pcall(baseDps, loc, enemy)
+	if ok and type(v) == "number" then
+		-- (and the nearest tower the bot sees, if the building list did not have it)
+		local tw = enemy and ctx.towers.enemy or ctx.towers.ally
+		if tw ~= nil and not (seen and seen[tw]) and U.valid(tw) and U.dist(tw:GetLocation(), loc) < U.knob("kl_tower_fight_r", 850) then
+			v = v + tw:GetAttackDamage() / max(0.3, tw:GetSecondsPerAttack()) * 0.8
+		end
+		return v
+	end
 	-- (a world without the building list: the nearest tower the bot sees, as before)
 	local tw = enemy and ctx.towers.enemy or ctx.towers.ally
 	if tw ~= nil and U.valid(tw) and U.dist(tw:GetLocation(), loc) < 850 then return tw:GetAttackDamage() / max(0.3, tw:GetSecondsPerAttack()) * 0.8 end
