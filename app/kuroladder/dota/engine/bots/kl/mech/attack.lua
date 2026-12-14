@@ -419,7 +419,10 @@ function M.LastHit(ctx, plan)
 					-- under 0.5 all day.) Only creeps right under a hero's nose, and only when the bot is hurt.
 					if v.live and v.loc and U.dist(v.loc, c:GetLocation()) < (v.range or 150) + 100 and ctx.fight.odds < 0.35 and me.hpPct < 0.6 then allowed = false end
 				end
-				if allowed and U.dist(me.loc, c:GetLocation()) > U.reach(bot, c) + 350 * plan.lastHit then allowed = false end
+				-- (review 13: the pos 3 "lane lost" plan stands 450 back (standOff) with lastHit 0.5, so its own
+				-- spot was outside reach + 175 and Omniknight took no creep for nine minutes.) The plan's own
+				-- stand-off is inside the allowance.
+				if allowed and U.dist(me.loc, c:GetLocation()) > U.reach(bot, c) + 350 * plan.lastHit + (plan.standOff or 0) then allowed = false end
 			end
 			if allowed and enemy and supShare ~= nil and not Rating.Roll(bot, "suplh" .. idOf(c), supShare, 10) then allowed = false end
 			if allowed and take ~= nil then
@@ -512,6 +515,21 @@ function M.LastHit(ctx, plan)
 	-- a deny or a prime hit must not cost the last hit that comes before the next swing would be ready
 	if best ~= nil and bestKind ~= "lh" and prepEnemyWait ~= nil and prepEnemyWait < me.aps + 0.35 then
 		best = nil
+	end
+	-- prime bookkeeping (review 13: nothing showed whether priming works): issued / then got / then lost
+	do
+		local m = ctx.mem
+		if m.primeC ~= nil and not U.seen(m.primeC) then
+			if bot:GetLastHits() > (m.primeLh or 0) and GameTime() - (m.primeGone or GameTime()) < 0.5 then stats.prime_got = (stats.prime_got or 0) + 1
+			else stats.prime_lost = (stats.prime_lost or 0) + 1 end
+			m.primeC = nil
+		elseif m.primeC ~= nil then
+			m.primeLh, m.primeGone = bot:GetLastHits(), GameTime()
+		end
+		if best ~= nil and bestKind == "prime" and m.primeC ~= best and not (s.target == best and not s.fired) then
+			stats.prime = (stats.prime or 0) + 1
+			m.primeC, m.primeLh, m.primeGone = best, bot:GetLastHits(), GameTime()
+		end
 	end
 	if best ~= nil then
 		if M.InBackswing(ctx) then return "swing" end

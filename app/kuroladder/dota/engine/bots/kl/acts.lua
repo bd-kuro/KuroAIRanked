@@ -645,6 +645,12 @@ function M.heal(ctx, intent)
 	-- at the fountain by the game's own measure: there
 	local okD, df = pcall(ctx.bot.DistanceFromFountain, ctx.bot)
 	if okD and type(df) == "number" and df < 350 then return false end
+	-- (review 13: a heal trip was a walk, 35 s from a tier-1 tower; Shadow Fiend walked 11 000 units four times.)
+	-- Far from home with nobody near: the scroll, as a player would.
+	if f ~= nil and U.dist(ctx.me.loc, f) > U.knob("kl_tp_home_min", 5000) and U.knob("kl_tp_home", 1) == 1 then
+		local res = Tp.Use(ctx, f, "home")
+		if res == "cast" then return true end
+	end
 	if f ~= nil and U.dist(ctx.me.loc, f) > 300 then return Move.Retreat(ctx, f) end
 	return false
 end

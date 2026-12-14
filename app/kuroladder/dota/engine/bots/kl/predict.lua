@@ -214,6 +214,43 @@ function M.Timeline(bot, target, horizon, except)
 			end
 		end
 	end
+	-- A tower's NEXT target (review 13: priming fired only once the tower was already on the creep; 20 creeps died
+	-- to towers at a core's feet). A tower in range that is shooting another creep will turn to the creep of that
+	-- side nearest to it when the one it has is dead: if that is this creep, its shots are counted from then.
+	for a, rec in pairs(T.att) do
+		if rec.at == t and U.valid(a) and a:IsTower() and rec.target ~= nil and rec.target ~= target and U.valid(rec.target)
+			and not rec.target:IsHero() and rec.target:GetTeam() == target:GetTeam() then
+			local al = a:GetLocation()
+			local range = a:GetAttackRange() + U.hull(a) + U.hull(target)
+			local dT = U.dist(al, tl)
+			if dT <= range then
+				-- is `target` the nearest other creep of its side to the tower?
+				local nearest = true
+				local okN, list = pcall(a.GetNearbyLaneCreeps, a, 900, true)
+				if okN and type(list) == "table" then
+					for _, c in ipairs(list) do
+						if c ~= target and c ~= rec.target and U.valid(c) and c:GetTeam() == target:GetTeam() and U.dist(c:GetLocation(), al) < dT - 10 then nearest = false break end
+					end
+				end
+				if nearest then
+					local spa = max(0.3, a:GetSecondsPerAttack())
+					local dmgX = physical(rec.target, a:GetAttackDamage())
+					local shots = math.ceil(max(1, rec.target:GetHealth()) / max(1, dmgX))
+					local first = (rec.last > 0 and t - rec.last < spa) and (rec.last + spa) or (t + a:GetAttackPoint())
+					local speed = projSpeed(a)
+					local fly = speed > 0 and max(0, dT - U.hull(target)) / speed or 0
+					local dmg = physical(target, a:GetAttackDamage())
+					local fire = first + shots * spa
+					local guard = 0
+					while fire + fly <= stop and guard < 6 do
+						ev[#ev + 1] = { fire + fly, dmg }
+						fire = fire + spa
+						guard = guard + 1
+					end
+				end
+			end
+		end
+	end
 	table.sort(ev, function(x, y) return x[1] < y[1] end)
 	T.cache[key] = { ev = ev, h = horizon, ex = except }
 	return ev

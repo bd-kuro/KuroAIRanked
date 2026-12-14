@@ -27,7 +27,7 @@ function M.Line(ctx, minute)
 	local function pct(k) return math.floor(100 * n("t_" .. k) / tot + 0.5) end
 	local err = n("tryErrN") > 0 and math.floor(1000 * n("tryErrSum") / n("tryErrN") + 0.5) or 0
 	return string.format("KLS %d pos=%d lh=%d dn=%d seen=%d tried=%d miss=%d den=%d/%d hit=%d casts=%d fights=%d left=%d sw=%d tp=%d near=%d"
-		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d stuck=%d aw=%d/%d/%d/%d",
+		.. " try=%d/%d/%d/%d/%d dtry=%d/%d/%d/%d/%d err=%d bias=%d lead=%d t=%d/%d/%d/%d/%d/%d/%d ln=%d/%d/%d/%d/%d/%d/%d/%d ns=%d/%d/%d/%d/%d/%d/%d laps=%d dr=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d stuck=%d aw=%d/%d/%d/%d pr=%d/%d/%d un=%d/%d",
 		minute, ctx.pos or 0, bot:GetLastHits(), bot:GetDenies(), s.lhSeen, s.lhTried, s.lhMiss, s.denySeen, s.denyTried, s.harass, s.casts,
 		s.fightsJoined, s.left, n("switches"), s.tps, n("creepsNear"),
 		n("lh_got"), n("lh_early"), n("lh_late"), n("lh_lost"), n("lh_dropped"),
@@ -50,7 +50,10 @@ function M.Line(ctx, minute)
 		-- (L9: Jugg had 22 "other".) ... a spell or item cast replaced the order / a move did / stunned, disarmed or hexed
 		n("drop_cast"), n("drop_move"), n("drop_stun"), n("drop_disarm"), n("drop_hex"), n("stuck"),
 		-- aw = seconds off the wave for safety, by rule: exposed / careful / retreat / walked out of the creeps
-		n("away_exposed"), n("away_careful"), n("away_retreat"), n("away_drag"))
+		n("away_exposed"), n("away_careful"), n("away_retreat"), n("away_drag"),
+		-- pr = priming hits issued / then got / then lost; un = enemy creeps that died within 700 of the living bot /
+		-- of those not taken by it (the number to drive to zero; why: ns= and try=)
+		n("prime"), n("prime_got"), n("prime_lost"), n("died700"), math.max(0, n("died700") - bot:GetLastHits()))
 end
 -- Where the time goes and how many enemy creeps died within 900 of the bot (once a frame, also while dead).
 function M.Clock(bot, ctx, kind, dt)
@@ -76,11 +79,25 @@ function M.Clock(bot, ctx, kind, dt)
 			end
 		end
 	end
-	local now = {}
+	-- within 700: died there (KLS un= sets the bot's last hits against it)
+	local p7 = m.near700
+	if p7 ~= nil then
+		local died = 0
+		for c in pairs(p7) do if c:IsNull() or not c:IsAlive() then died = died + 1 end end
+		if died > 0 then
+			s.died700 = (s.died700 or 0) + died
+		end
+	end
+	local now, now7 = {}, {}
 	for _, c in ipairs(ctx.creeps.enemy) do
-		if U.seen(c) and U.dist(c:GetLocation(), ctx.me.loc) < 900 then now[c] = true end
+		if U.seen(c) then
+			local d = U.dist(c:GetLocation(), ctx.me.loc)
+			if d < 900 then now[c] = true end
+			if d < 700 then now7[c] = true end
+		end
 	end
 	m.nearCreeps = now
+	m.near700 = now7
 end
 
 function M.Tick(ctx)
