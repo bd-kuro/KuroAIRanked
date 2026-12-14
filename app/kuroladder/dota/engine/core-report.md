@@ -785,3 +785,52 @@ from the combat log).
 - Earlier arena tables are not comparable: bots healed at a point 950 from the arena's fountain and one side's
   tower could fall, after which the wave camped its base.
 - Taken/dealt is still about 5 for the carry (gate 2). Peel does not show in this number here.
+
+
+# Addendum 12: L13 (posture by rating, trades, first pro-carry rules)
+
+## What changed
+1. **Posture follows the rating** through one number, nerve (0 at 3000 and below, 1 at 8000): when a bot counts
+   itself exposed (1.4x their burst in hand at the bottom, 0.95x at the top), when it turns careful, when the return
+   guard lets go, how far outside a disable's range it stands, how far it walks for a last hit, how often it trades.
+2. **Why carries dealt so little.** A hit on a hero was allowed only with at most one enemy creep within 500 (or
+   odds over 0.65). A lane always has more, so a melee carry never right-clicked a hero between last hits. Now a
+   hero already in its reach is hit while the bot is over 55% health at even odds or better, with up to four
+   creeps near, on a roll each second.
+3. **Pro carry notes, lane items done:** level-up windows (2, 3, 6 with their laners a level behind, 25 s) and
+   punish-when-ahead raise the trade rate; re-aggro (even or losing lane, wave on their half: an attack order on
+   an enemy hero from outside its spell range, then the walk back with the creeps on it).
+4. **Meepo:** `builds.lua` accepts an ultimate level table (3/10/17 built in; a row's own `ultLv`).
+
+## Arena, 2v2, 4 seeds, 10 min at 6000 (L12 -> L13)
+| | Sven | Wraith King |
+|---|---|---|
+| hero damage taken / dealt | 3200 / 590 -> 3070 / 1160 | 3000 / 930 -> 4000 / 1260 |
+| last hits | 24 -> 26 | 20 -> 18 |
+| deaths | 0.0 -> 0.0 | 0.0 -> 0.5 |
+| heal share | 12% -> 15% | 10% -> 17% |
+
+- Carry taken/dealt 5.4 -> 2.6 (gate 2).
+
+## The rating gate is not met
+- Mirror, 4 seeds, Sven's last hits at 3000 / 4500 / 6000 / 7500: **20.8 / 18.0 / 21.2 / 26.5** (both cores together
+  18.8 / 19.9 / 19.5 / 28.8). Measured before the trade and re-aggro changes. The test exists and is marked slow
+  (`KL_SLOW=1`), expected to fail.
+- Where it goes, same runs: creeps that died near 55 / 54 / 54 / 54; judged takeable 42 / 41 / 43 / 42; tried
+  32 / 32 / 37 / 39; got 21 / 18 / 21 / 27. Tries per chance rise with rating (76% -> 93%). Chances per creep (77%)
+  and hits per try (57 to 68%) do not.
+- **A shared cap.** With perfect hands (`kl_perfect`) the 2v2 cores still land only 63 to 73% of their tries: 2 to 5
+  "early" (the hit landed and left the creep on a few health; another creep finished it), 2 to 8 "late" (the enemy
+  denied or killed it first), 1 to 2.5 lost. That is the prediction and the contest, not the rating's timing error
+  (0.065 s at 6000 is about 3 health of creep damage). Every rating pays it, and in a mirror the better opponent
+  also takes more. Raising it means work in the prediction (which incoming hits are counted before the bot's own
+  lands) and is not in this build.
+
+## Not done (from the two pro note files)
+- Carry: camps (keep small / block big, carry pulls when the support is away), the level-6 last hit on purpose and
+  the rune, starting items check against the builds data, farming under the tower in a weak lane (the role's
+  freeze rule is the nearest thing).
+- Support: the whole lane loop (harass their support on an edge, aggro-then-pull, hit the small camp, body-block,
+  sentry the big camp), stacking and rune from 5:00, matching the enemy 5, TP to a caught ally. Pull, stack, ward
+  and rune executors exist in the role layer; none of these rules is checked or wired by this build. Kill securing
+  is only the L12 rule (a support goes for a kill only with a core within 900).

@@ -1434,7 +1434,8 @@ def test_exposed_hero_stands_outside_the_disablers_cast_range(kind):
         end)
     """)
     assert r["n"] == 1 and r["burst"] > 100 and r["lr"] >= 500, dict(r)
-    assert r["before"] < r["lr"] and r["after"] >= max(660, r["lr"]) + 140, dict(r)
+    # (the margin outside the range follows the rating: 90 at the top, which this bot is)
+    assert r["before"] < r["lr"] and r["after"] >= max(660, r["lr"]) + 80, dict(r)
 
 
 def test_a_tower_that_has_the_bot_is_left_by_its_leash(kind):

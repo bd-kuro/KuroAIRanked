@@ -20,6 +20,7 @@ do
 	if okP and type(P) == "table" then Pickup = P end
 end
 local M = {}
+M.FOUNTAIN = {}
 local max, min = math.max, math.min
 
 local function opt(path)
@@ -94,12 +95,7 @@ function M.Context(bot)
 		if a ~= nil and b ~= nil then
 			ctx.base, ctx.enemyBase = a:GetLocation(), b:GetLocation()
 			ctx.fountain = U.toward(ctx.base, ctx.enemyBase, -1100)
-			-- (L11c/d: heal walks fired the watchdog 31 and 41 times a game. The point above is a guess behind
-			-- the Ancient; the home shop is where the fountain is.)
-			if rawget(_G, "SHOP_HOME") ~= nil and rawget(_G, "GetShopLocation") ~= nil then
-				local okS, sl = pcall(GetShopLocation, ctx.team, SHOP_HOME)
-				if okS and sl ~= nil and type(sl.x) == "number" and (sl.x ~= 0 or sl.y ~= 0) then ctx.fountain = sl end
-			end
+			ctx.fountainGuess = true
 		end
 	end
 	rawset(ctx, "fight", nil) rawset(ctx, "danger", nil) rawset(ctx, "safe", nil) rawset(ctx, "avoidTower", nil)
@@ -118,6 +114,32 @@ function M.Context(bot)
 	ctx.view = World.View(bot, W, P)
 	local me = ctx.me
 	me.loc = bot:GetLocation()
+	-- Where the fountain is. (L12a, from the replay: Disruptor and Shadow Fiend on heal trips stopped at (5344, 6816),
+	-- 1800 short of the Dire fountain at (7152, 6592), and stood there for 80 s on their own regeneration while the
+	-- watchdog fired every 2 s. Neither the guess behind the Ancient nor the home shop's place is the fountain.)
+	-- The game tells every bot its distance from its fountain: of the candidates, the one whose distance from the
+	-- bot agrees with that is the fountain. Settled once per team, when the bot is far enough for it to tell.
+	if ctx.fountainGuess and ctx.base ~= nil then
+		local F = M.FOUNTAIN[ctx.team]
+		if F == nil then
+			local okD, df = pcall(bot.DistanceFromFountain, bot)
+			local here = bot:GetLocation()
+			if okD and type(df) == "number" and df > 1500 and here ~= nil then
+				local cands = { ctx.team == TEAM_RADIANT and Vector(-7456, -6938, 0) or Vector(7152, 6592, 0), ctx.fountain }
+				if rawget(_G, "SHOP_HOME") ~= nil and rawget(_G, "GetShopLocation") ~= nil then
+					local okS, sl = pcall(GetShopLocation, ctx.team, SHOP_HOME)
+					if okS and sl ~= nil and type(sl.x) == "number" then cands[#cands + 1] = sl end
+				end
+				local best, be
+				for _, c in ipairs(cands) do
+					local e = math.abs(U.dist(here, c) - df)
+					if be == nil or e < be then best, be = c, e end
+				end
+				if best ~= nil and be < 700 then F = best M.FOUNTAIN[ctx.team] = F end
+			end
+		end
+		if F ~= nil then ctx.fountain, ctx.fountainGuess = F, false end
+	end
 	me.hp, me.maxHp = bot:GetHealth(), bot:GetMaxHealth()
 	me.hpPct = me.maxHp > 0 and me.hp / me.maxHp or 0
 	me.mana, me.maxMana = bot:GetMana(), bot:GetMaxMana()
@@ -633,7 +655,9 @@ function M.Act(bot)
 		if want == nil and (kind == "retreat" or kind == "heal") and ctx.fountain ~= nil and U.dist(ctx.me.loc, ctx.fountain) > 1200 then
 			want = ctx.fountain
 		end
-		local free = not (ctx.me.rooted or bot:IsChanneling() or ctx.me.disarmed or Attack.LiveSwing(ctx) == true)
+		-- (and not inside a cast point: the 5v5 arena caught the watchdog's move cutting a cast)
+		local free = not (ctx.me.rooted or bot:IsChanneling() or ctx.me.disarmed or Attack.LiveSwing(ctx) == true or ctx.me.casting
+			or (m.casting ~= nil and t < m.casting.till and m.casting.till - m.casting.at < 2))
 		if want ~= nil and free then
 			for _, c in ipairs(ctx.creeps.enemy) do
 				if U.seen(c) and U.dist(c:GetLocation(), ctx.me.loc) < 150 then free = false break end

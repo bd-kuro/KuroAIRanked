@@ -6,6 +6,14 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 14 (L13: posture by rating, pro carry notes).** `Rating.Nerve(bot)` (0 at 3000 and below .. 1 at 8000)
+  and `Rating.ByNerve(bot, cautious, bold)`: the exposed line (x1.27 .. x0.86), careful health (x1.2 .. x0.8),
+  guard release, exposed keep-out distance (x1.6 .. x0.6), last-hit walk distance (x0.7 .. x1.15), harass rate
+  (x0.8 .. x1.5) and re-aggro use (0.15 .. 0.9) read it. Role and hero layers may use it for their own thresholds.
+  Lane plan gains `plan.window` ("level" / "ahead") when the core raises `plan.harass` to 0.45. KLS is unchanged;
+  `stats.reaggro` counts re-aggro orders. `Builds.ValidOrder(order, ult, ultLv)` and `Builds.ULT_LV` (Meepo 3/10/17;
+  a data row may carry `ultLv`). Knobs: `kl_trade_hp` 0.55, `kl_lvl_window` 25, `kl_punish_odds` 0.62,
+  `kl_window_harass` 0.45, `kl_reaggro` 1, `kl_reaggro_cd` 9, `kl_reaggro_odds` 0.58, `kl_reaggro_hp` 0.6.
 - **13 Dec, rev 13 (after L11a-i).** `ctx.fountain` is the home shop's place (`GetShopLocation(team, SHOP_HOME)`), the
   guess behind the Ancient only as a fallback; a heal trip is over at `DistanceFromFountain() < 350`.
   `Move.Retreat` orders the goal itself when no enemy hero is within 1200 (the game's pathfinder walks it).
