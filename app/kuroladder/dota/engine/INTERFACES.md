@@ -6,6 +6,15 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 9 (after L7, reviews 3 and 4).** `KLS ln=` has eight numbers: dist/careful/overrun/safe/empty/travel/
+  **prewave/gap** (shares of lane time; empty = travel + prewave + gap; only `gap` is a positioning number). `t=` order
+  is lane/fight/retreat/heal/base/other/dead. New memory fields other layers may read: `ctx.mem.hitBy[pid]` (time an
+  enemy hero last hit the bot), `ctx.mem.regenDue` (a salve is on the courier until then; set by own/shop).
+  `Move.FarCreeps(ctx)` = centre of visible enemy lane creeps out to 1600. A melee hero's `plan.harass` is no longer
+  zeroed in careful posture above 40% health. Knobs: `kl_answer_odds` 0.5, `kl_hit_mem` 3, `kl_hit_keep` 180,
+  `kl_hit_kite` 1, `kl_melee_trade_hp` 0.4, `kl_wait_tower` 1000, `kl_wait_back` 600, `kl_regen_wait` 40,
+  `kl_heal_turn` 4000, `kl_heal_after_run` 0.3. takeover2 (f81dde5) merged: own/inv, own/glyph, own/pickup, upkeep
+  every frame.
 - **13 Dec, rev 8 (after L6).** `KLS` gains `ns=notlane/plan/far/lapse/walk/wait/other` (creeps that died near and
   were never judged takeable, by reason). A fractional `plan.lastHit` now skips only creeps within a hero's reach
   + 100 when the read is under 0.35 and the bot under 60% health. No shape changes.
