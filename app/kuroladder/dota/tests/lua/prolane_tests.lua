@@ -146,7 +146,8 @@ T["PL-CARRYPULL the support away: the carry pulls our small camp at x:15"] = fun
 	local ctx = carry({ time = 128, front = 0.6, big = false, loc = V(3300, -6100, 0) })
 	E.ally(ctx, { pos = 5, loc = V(-3000, 3000, 0) })
 	local it = PL.CarryPull(ctx)
-	check(it ~= nil and it.kind == "pull" and it.lanePlay and it.act == PL.PullAct, "pulls")
+	check(it ~= nil and it.kind == "pull" and it.lanePlay, "pulls")
+	check(PL.CarryPull(ctx).data == it.data, "the same pull next tick")
 	check(math.abs(it.data.hitAt - 135) < 0.01, "at 2:15, got " .. tostring(it.data.hitAt))
 	-- the support right there: its job
 	local c2 = carry({ time = 128, front = 0.6, big = false, loc = V(3300, -6100, 0) })

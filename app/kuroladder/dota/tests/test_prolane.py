@@ -80,3 +80,96 @@ def test_role_files_compile(runtime):
         assert "goto " not in src and "//" not in src.replace("://", ""), "%s: Lua 5.1 only" % rel
 
 
+
+
+# ------------------------------------------------------------------------------------------------ through the brain
+# The rules inside the real engine loop (brain.lua, acts.lua) in the core's physical arena (lua/kl_sim.lua), with the
+# map API the supports' arena tests use (camps, lane paths, lane fronts).
+def _arena(kind, **kw):
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "lua"))
+    import kl_harness as kh
+    from test_roles_sup_arena import SUP_API
+    a = kh.Arena(kind, **kw)
+    a.run(SUP_API)
+    a.run(r"""
+rawset(_G, "RUNE_POWERUP_1", 0) rawset(_G, "RUNE_POWERUP_2", 1) rawset(_G, "RUNE_STATUS_MISSING", 2)
+local spots = { [0] = Vector(-1600, 1100, 0), [1] = Vector(1200, -1300, 0) }
+rawset(_G, "GetRuneSpawnLocation", function(id) return spots[id] end)
+rawset(_G, "GetRuneStatus", function(id) return 0 end)
+""")
+    return a, kh
+
+
+@pytest.mark.parametrize("runtime", [r[0] for r in RUNTIMES])
+def test_arena_carry_pulls_when_the_support_is_away(runtime):
+    """PL-CARRYPULL through the whole loop (the lane cap lets a `lanePlay` intent through): no pos 5 in the game, the
+    carry hits its small camp at 2:15 and leads it toward the lane."""
+    a, kh = _arena(runtime, perfect=True)
+    out = a.run("""
+        S.W.time = 127
+        SUP_CAMPS = { { type = "small", team = TEAM_RADIANT, location = Vector(3100, -5300, 0) } }
+        hero = S.hero({ name = "npc_dota_hero_sven", team = TEAM_RADIANT, pid = 0, loc = { 3300, -6150 }, pos = 1, lane = LANE_BOT,
+            hp = 700, dmg = 60, range = 150, ap = 0.4, spa = 1.6, level = 3, facing = 90 })
+        local n = S.neutral({ loc = { 3100, -5300 }, hp = 400 })
+        local hitAt, pulled
+        S.run(13, brain_think, 1/30, function()
+            if hitAt == nil and n._hp < 400 then hitAt = S.W.time end
+            local it = hero.klMem.intent
+            if it and it.kind == "pull" then pulled = true end
+            return false
+        end)
+        return hitAt or -1, pulled == true, hero.klStats and hero.klStats.errors or 0""")
+    t_hit, pulled, errors = out
+    assert pulled and errors == 0, out
+    assert 134.8 <= t_hit <= 137.0, out
+
+
+@pytest.mark.parametrize("runtime", [r[0] for r in RUNTIMES])
+def test_arena_mid_blocks_the_first_wave(runtime):
+    """PL-BLOCK through the whole loop: from 0:00 the mid stays just in front of our lead creep on its way up."""
+    a, kh = _arena(runtime, perfect=True)
+    out = a.run("""
+        S.W.time = 0
+        S.W.front[LANE_MID] = Vector(0, 0, 0)
+        -- (the arena has no unit collision: a blocked creep does not slow down, so the hero is given the pace to stay
+        -- in front of it; what is tested is where the block puts the hero)
+        hero = S.hero({ name = "npc_dota_hero_viper", team = TEAM_RADIANT, pid = 0, loc = { -3900, -3600 }, hp = 700, mana = 400, dmg = 55, range = 550,
+            ap = 0.35, spa = 1.5, pos = 2, level = 1, ms = 345 })
+        local c = S.creep({ team = TEAM_RADIANT, loc = { -4200, -4200 }, goal = Vector(4000, 4000, 0) })
+        local ahead, near, n, blocking = 0, 0, 0, false
+        S.run(8, brain_think, 1/30, function()
+            local it = hero.klMem.intent
+            if it and it.why == "pos2 creep block" then blocking = true end
+            if S.W.time > 3 then
+                n = n + 1
+                local h, cl = hero._loc, c._loc
+                if (h.x + h.y) > (cl.x + cl.y) then ahead = ahead + 1 end
+                if S.dist(h, cl) < 260 then near = near + 1 end
+            end
+            return false
+        end)
+        return blocking, ahead / n, near / n, hero.klStats and hero.klStats.errors or 0""")
+    blocking, ahead, near, errors = out
+    assert blocking and errors == 0, out
+    assert ahead > 0.9 and near > 0.8, out
+
+
+@pytest.mark.parametrize("runtime", [r[0] for r in RUNTIMES])
+def test_arena_support_takes_the_power_rune_in_the_cycle(runtime):
+    """PL-CYCLE through the whole loop: at 5:55 the pos 5 walks to the near power-rune spot for 6:00."""
+    a, kh = _arena(runtime, perfect=True)
+    out = a.run("""
+        S.W.time = 352
+        SUP_FRONT = 0.3
+        hero = S.hero({ name = "npc_dota_hero_vengefulspirit", team = TEAM_RADIANT, pid = 0, loc = { 1500, -2500 }, pos = 5, lane = LANE_BOT,
+            range = 400, ap = 0.33, spa = 1.7, projSpeed = 1500, hp = 600, level = 6, facing = 90 })
+        local kinds = {}
+        while S.W.time < 361 do
+            S.frame(1 / 30, brain_think)
+            local it = hero.klMem.intent
+            if it then kinds[it.kind] = true end
+        end
+        return kinds.rune == true, S.dist(hero._loc, Vector(1200, -1300, 0)), hero.klStats and hero.klStats.errors or 0""")
+    took, d, errors = out
+    assert took and d < 250 and errors == 0, out

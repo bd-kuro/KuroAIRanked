@@ -450,7 +450,8 @@ function S.PullAct(ctx, intent)
 	local d = intent.data
 	local t = ctx.t or DotaTime()
 	local act = ctx.act
-	local wait = U.toward(d.camp.loc, d.to, U.knob("sup_pull_wait", 350))
+	-- (a melee hero waits closer: it has to reach the camp in the half second it has)
+	local wait = U.toward(d.camp.loc, d.to, min(U.knob("sup_pull_wait", 350), (ctx.me.range or 150) + U.knob("sup_pull_wait_pad", 120)))
 	if d.hit == nil then
 		if t < d.hitAt then
 			if U.dist(ctx.me.loc, wait) > 80 then act.safeMove(wait) return true end

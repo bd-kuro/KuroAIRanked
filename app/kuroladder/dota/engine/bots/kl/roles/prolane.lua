@@ -261,6 +261,26 @@ function PL.PullData(ctx, lane, key)
 	return { camp = camp, to = pc.to, hitAt = window + PL.late(ctx, key or "pull", 2.5), minute = spawnMinute }, "pull"
 end
 
+-- A pull a core runs (carry, offlaner) is kept across decision ticks so the executor keeps its place (waiting, hit,
+-- leading, finishing): the same data is proposed again until the executor ends it or `maxT` passes.
+function PL.KeepPull(ctx, key, d, score, why, maxT)
+	local m = PL.mem(ctx)
+	local t = GameTime()
+	local k = m[key]
+	if k ~= nil and (k.data.done or t > k.untilT) then m[key] = nil k = nil end
+	if k == nil and d ~= nil then
+		k = { data = d, untilT = t + (maxT or 25), why = why }
+		m[key] = k
+	end
+	if k == nil then return nil end
+	return { kind = "pull", score = score, src = "role", ttl = 1.5, lanePlay = true, loc = k.data.camp.loc, data = k.data, why = k.why,
+		act = function(c2, it)
+			local r = PL.PullAct(c2, it)
+			if not r then it.data.done = true it.till = GameTime() end
+			return r
+		end }
+end
+
 -- ------------------------------------------------------------------------------------------------ spikes (all)
 -- PL-SPIKE: their lane is about to spike (both laners reach 3 before ours, or a lane item seen on one of them):
 -- act before it happens for one wave. Returns why or nil.
@@ -398,6 +418,8 @@ end
 function PL.CarryPull(ctx)
 	if not PL.on("carrypull") or not PL.InLane(ctx) then return nil end
 	local t = ctx.t or DotaTime()
+	local run = PL.KeepPull(ctx, "carryPull", nil, U.knob("kl_pl_carrypull_score", 0.6))
+	if run ~= nil then return run end
 	if t < U.knob("sup_pull_from", 75) then return nil end
 	local sup = S.allyByPos(ctx, 5)
 	local front = CC.Front(ctx, ctx.lane)
@@ -410,8 +432,7 @@ function PL.CarryPull(ctx)
 	local d, why = PL.PullData(ctx, ctx.lane, "carrypull")
 	if d == nil or not PL.CanPull(ctx, d) then return nil end
 	if not PL.does(ctx, "cpull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then return nil end
-	return { kind = "pull", score = U.knob("kl_pl_carrypull_score", 0.6), src = "role", ttl = 1.5, lanePlay = true, loc = d.camp.loc,
-		data = d, act = PL.PullAct, why = "pos1 pull: support away" }
+	return PL.KeepPull(ctx, "carryPull", d, U.knob("kl_pl_carrypull_score", 0.6), "pos1 pull: support away")
 end
 local function runeSpots()
 	local out = {}
@@ -508,7 +529,18 @@ function PL.PullAct(ctx, intent)
 			d.aggroDone = true
 		end
 	end
-	local r = S.PullAct(ctx, intent)
+	local r
+	local Acts = CC.mod("/kl/acts")
+	if (ctx.pos or 5) <= 3 and Acts and Acts.pull then
+		-- a core: the core's pull executor (it waits for its own swing to land before leading; the support layer's
+		-- leads as soon as the order is given, which a melee carry walking in cannot afford)
+		d.core = d.core or { camp = d.camp, to = d.to, hitAt = d.hitAt - floor(d.hitAt / 30) * 30, leadTime = U.knob("kl_pl_lead_s", 5) }
+		if t > d.hitAt + 4 and d.core.pulled == nil then return false end
+		r = Acts.pull(ctx, { loc = d.camp.loc, data = d.core })
+		if d.core.pulled ~= nil then d.hit = d.core.pulled end
+	else
+		r = S.PullAct(ctx, intent)
+	end
 	if r == false and d.hit and d.stage == nil and PL.on("pullhit") and (ctx.me.hpPct or 1) > 0.4 then
 		d.stage = "finish"
 		d.finishUntil = t + U.knob("kl_pl_pullhit_s", 10)
@@ -1004,11 +1036,14 @@ function PL.OffPropose(ctx, out)
 	local m = PL.mem(ctx)
 	local t = ctx.t or DotaTime()
 	if m.recover and PL.on("recoverpull") then
-		local d = PL.PullData(ctx, ctx.lane, "offpull")
-		if d ~= nil and PL.CanPull(ctx, d) and PL.does(ctx, "opull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then
-			out[#out + 1] = { kind = "pull", score = U.knob("kl_pl_offpull_score", 0.58), src = "role", ttl = 1.5, lanePlay = true, loc = d.camp.loc,
-				data = d, act = PL.PullAct, why = "pos3 recovery pull" }
+		local run = PL.KeepPull(ctx, "offPull", nil, U.knob("kl_pl_offpull_score", 0.6))
+		if run == nil then
+			local d = PL.PullData(ctx, ctx.lane, "offpull")
+			if d ~= nil and PL.CanPull(ctx, d) and PL.does(ctx, "opull" .. d.minute .. floor(d.hitAt), 0.1, 0.9, 30) then
+				run = PL.KeepPull(ctx, "offPull", d, U.knob("kl_pl_offpull_score", 0.6), "pos3 recovery pull")
+			end
 		end
+		if run ~= nil then out[#out + 1] = run end
 	end
 	if m.pushUntil ~= nil and t < m.pushUntil and (ctx.me.hpPct or 1) > 0.5 then
 		local tw = ctx.towers and ctx.towers.enemy
