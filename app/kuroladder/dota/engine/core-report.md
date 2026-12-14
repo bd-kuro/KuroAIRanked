@@ -851,3 +851,43 @@ from the combat log).
   sentry the big camp), stacking and rune from 5:00, matching the enemy 5, TP to a caught ally. Pull, stack, ward
   and rune executors exist in the role layer; none of these rules is checked or wired by this build. Kill securing
   is only the L12 rule (a support goes for a kill only with a core within 900).
+
+
+# Addendum 13: L14 (the shared cap on last hits, zone step-out, trade guards)
+
+## The cap, from the arena's own log of predicted against real hits
+With perfect hands the 2v2 cores landed 63 to 73% of their tries. Three causes, all in the prediction:
+1. **Landing with the volley.** The bot swung at the first moment its hit would land after the creeps' hits, two
+   hundredths after. Hits in the same frame resolve in an order it does not control: the volley took the creep
+   ("late"), or the bot's hit came first and left it alive ("early"). Now a hit counts as landed before the bot's
+   own only if it lands 0.07 s earlier; a hit that lands with the bot's own is waited out for a frame or two unless
+   it would kill the creep anyway (then it is a race and the bot goes).
+2. **A swing counted twice.** A creep seen exactly at its attack point has already dealt its damage that frame; it
+   was counted again as "lands now", so the bot hit creeps with 18 to 54 more health than it thought. Such a hit is
+   now unsure: not leaned on for a "go", still counted against the creep's life.
+3. **Tries 1.5 s ahead.** With the attack still cooling, a "go" was a forecast a full attack time out; a third of
+   those creeps died to something else and were booked as lost tries. No try opens with more than 0.3 s to cool.
+
+| perfect hands, 2v2, 8 min, 4 seeds | before | now |
+|---|---|---|
+| tries landed | 63 to 73% | 79 to 87% (mean 84.5%) |
+| early + late per game (both cores) | 19 | 4 to 6 |
+
+- **Not 90%.** What is left is 4 to 10 "lost" a game: races against the other side's hero (also perfect hands in the
+  mirror) and tower shots.
+- The margin is a skill: full at the top, 0.35 of it by the bot's timing error at 4000 and below.
+
+## Rating gate (mirror, 4 seeds, 10 min), Sven's last hits at 3000 / 4500 / 6000 / 7500
+- L13: 20.8 / 18.0 / 21.2 / 26.5. L14: **21.5 / 27.5 / 25.0 / 41.5** (an earlier L14 setting gave 24.2 / 24.8 / 27.2 /
+  39.0). The top is now clearly above the rest; 4500 and 6000 are within the spread of four seeds (3 to 5 last
+  hits). Strictly rising: not met.
+- At 6000: Sven 25 last hits, Wraith King 23, deaths 0.0 / 0.8, hero damage taken / dealt 2740 / 890 (3.1).
+
+## Also in L14
+- **Ground areas** (Firestorm, Nethertoxin, ...): the game lists them as avoidance zones; a bot standing in an
+  enemy's steps out by the nearest edge + 100 after its reaction time, unless it is in a fight it is winning.
+  Not tested against a real zone (the arena has none): L14 is the test. If the game does not list a spell as an
+  avoidance zone, nothing happens for that spell.
+- **Trade guards:** a core trades only above half health, hits the hero in reach with the least health, and not
+  when more enemy heroes than friends are within reach + 300 unless the read is clearly its way.
+- Not looked at: the ten `stuck lane act:held` lines in L13a.

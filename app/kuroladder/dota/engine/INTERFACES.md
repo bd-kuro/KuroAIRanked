@@ -6,6 +6,14 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **14 Dec, rev 15 (L14: hit prediction).** `Predict.Window(bot, target, dmg, delay, cooldown, horizon, margin)`: a hit
+  counts as landed before the bot's own only if it lands `margin` earlier; `res.near` = waiting out a hit that lands
+  with its own; timeline events may carry a third field `true` (a swing seen exactly at its attack point: unsure
+  whether its damage is in the health already). No try is opened while the attack has more than 0.3 s to cool.
+  `M.Threatened` also returns `{ kind = "zone", loc, radius, dist, ability, src }` (enemy ground areas from the game's
+  avoidance zones); a hero's `Dodge(ctx, th)` hook sees it first, else the bot steps out. `stats.zoneOut`.
+  Knobs: `kl_lh_margin` 0.07 (x1 at the top .. x0.35 by timing error), `kl_lh_margin_err` 0.1, `kl_lh_latency` 0,
+  `kl_lh_max_cd` 0.3, `kl_pred_now` 0.02, `kl_zone_out` 100, `kl_zone_stay_odds` 0.6, `kl_trade_min_hp` 0.5.
 - **13 Dec, rev 14 (L13: posture by rating, pro carry notes).** `Rating.Nerve(bot)` (0 at 3000 and below .. 1 at 8000)
   and `Rating.ByNerve(bot, cautious, bold)`: the exposed line (x1.27 .. x0.86), careful health (x1.2 .. x0.8),
   guard release, exposed keep-out distance (x1.6 .. x0.6), last-hit walk distance (x0.7 .. x1.15), harass rate
