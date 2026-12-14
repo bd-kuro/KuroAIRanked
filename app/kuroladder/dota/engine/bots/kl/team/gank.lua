@@ -163,6 +163,10 @@ function M.Scan(ctx, S, plan)
 		local fromObj = objLoc ~= nil and U.dist(v.loc, objLoc) or 0
 		local ok = d < reach and not (skipFar and fromObj > knob("obj_gank_far", 5000))
 		d = d + knob("obj_gank_w", 1.0) * focus * fromObj
+		-- (prolane PL-WIN) play through the lane that is winning: a target by our core that is ahead counts nearer,
+		-- one in a lane we have lost farther (knob kl_pl_wingank)
+		local okW, PLm = pcall(require, GetScriptDirectory() .. "/kl/roles/prolane")
+		if okW and type(PLm) == "table" and PLm.WinBonus then d = d - knob("gank_win_d", 5000) * PLm.WinBonus(ctx, v) end
 		if ok and d < bestD and not nearTheirTower(S, v.loc, towerR) then
 			local others = 0
 			for _, w in ipairs(foes) do
