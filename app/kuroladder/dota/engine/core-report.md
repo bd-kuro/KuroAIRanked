@@ -1009,6 +1009,7 @@ Arena, 2v2 with towers, 4 seeds, 10 min. One four-seed run moves by about 3 poin
 | arena: heroes carry a TP scroll | 75% (37 + 38) / 19% / 6% | not run |
 | 2. health economy on trades, salve from 70% | 72% (38 + 34) / 23% / 6% | 51% (45 + 6) / 43% / 6% |
 | arena: a salve use back every 90 s | 74% (37 + 37) / 20% / 6% | not run |
+| go-home line 22 to 30% (was 25 to 35%), prolane 9dd153f merged | 78% (40 + 38) / 16% / 5% | Sven 28 last hits, away 12%, deaths 0.5 |
 | gate | 85% / - / 5% | |
 
 - **Step 1** moved creeps from last hits to denies and nothing from "creeps": more denies are the other side's last
@@ -1039,3 +1040,8 @@ takes. Getting to 85% needs one of: the budget not switching the stand-back rule
 change that moves it within the spread of four seeds.
 
 ## Step 4 (budget: sideways instead of off; role rules booking): not done.
+
+## After the table: the go-home line
+The 25 to 35% line of L17 sent a 6000 Sven home often enough to fail the death gate's away bound (23% away, 4700
+hero damage taken); at 22 to 30% he is away 12% with 0.5 deaths. The last row of the table is with that and prolane
+9dd153f merged (no conflicts).
