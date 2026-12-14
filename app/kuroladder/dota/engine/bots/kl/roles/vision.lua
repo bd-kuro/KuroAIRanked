@@ -268,7 +268,17 @@ function V.WardAct(ctx, intent)
 		S.note(ctx, "plant" .. d.kind, string.format("%s at (%d,%d)%s", d.kind, floor(d.loc.x), floor(d.loc.y), d.obj and (" for " .. d.obj) or ""), 2)
 		return false
 	end
-	if d.tries > 30 then return false end
+	-- (review 15, late.lua LT-WARDCAST: Shadow Shaman held a ward order about 50 s.) In cast range and still not down
+	-- after ward_cast_s: the spot cannot take a ward now (cliff, another ward, the order refused). Given up and marked
+	-- for the team, like a spot it cannot walk to.
+	d.inAt = d.inAt or t
+	if d.tries > 30 or (t - d.inAt > U.knob("ward_cast_s", 4) and U.knob("kl_lt_wardcast", 1) == 1) then
+		local T = S.team(ctx)
+		T.badWard = T.badWard or {}
+		T.badWard[math.floor(d.loc.x) .. ":" .. math.floor(d.loc.y)] = t + U.knob("ward_bad_s", 180)
+		S.note(ctx, "wardcast", string.format("gives up the ward at (%d,%d): it will not go down", floor(d.loc.x), floor(d.loc.y)), 10)
+		return false
+	end
 	return true
 end
 
