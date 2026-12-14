@@ -161,7 +161,7 @@ class FriendsPage(Page):
             p.add(W.label("Play a normal 1v1 custom game against a friend in StarCraft II (Battle.net, skins and all). StarCraft II saves "
                           "the replay for both of you. Each of your apps finds it and reports it, and once both have, the shared ladder "
                           "rates it for both players like any ranked game.", muted=True))
-            p.add(W.label("You must be friends here (friend codes), and both of you need KuroLadder open at some point within two days "
+            p.add(W.label("You must be friends here (friend codes), and both of you need the app open at some point within two days "
                           "of the game. If you disagree about who won, the game is not counted.", muted=True, small=True))
             waiting = d.get("waiting") or []
             if waiting:
@@ -184,7 +184,7 @@ class FriendsPage(Page):
         if box is not None:
             self.add(box)
         self.add(W.sub("Play your friends in normal StarCraft II (a Battle.net custom game works, skins and all). StarCraft II saves the "
-                       "replay by itself, and KuroLadder picks it up within a minute. Friend games are ranked: they move your ladder MMR "
+                       "replay by itself, and the app picks it up within a minute. Friend games are ranked: they move your ladder MMR "
                        "and league exactly like a ladder game."))
         if not d.get("folder_found"):
             self.add(banner("Your StarCraft II replay folder was not found, so friend games can't be picked up on this PC."))
@@ -216,7 +216,7 @@ class FriendsPage(Page):
         q.add(W.field("Their StarCraft II name, exactly as it shows in game", self.fname))
         self.fmmr = W.line_edit("e.g. 2950", width=150)
         self.fmmr.setValidator(QIntValidator(0, 7500))
-        q.add(W.field("Their KuroLadder MMR, if they have told you", self.fmmr))
+        q.add(W.field("Their MMR here, if they have told you", self.fmmr))
         self.fleague = W.combo(LEAGUE_OPTS, "unsure", width=170)
         q.add(W.field("Otherwise, roughly what league are they?", self.fleague))
         self.fadd = W.Button("Add friend", self.add_friend, kind="red")
@@ -251,7 +251,7 @@ class FriendsPage(Page):
                   fail=lambda e: (self.toast(e), self.load()))
 
     def set_mmr(self, fid):
-        v = ask_text(self, "Their current KuroLadder MMR:")
+        v = ask_text(self, "Their current MMR here:")
         try:
             n = float(v) if v else 0
         except ValueError:

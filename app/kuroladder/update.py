@@ -93,7 +93,7 @@ def apply(restart=True):
         root = os.path.realpath(app_root())
         names = [n for n in z.namelist() if not n.endswith("/")]
         if "app/kuroladder/core.py" not in names:
-            raise ValueError("The update file is not a KuroLadder update.")
+            raise ValueError("The update file is not an update for this app.")
         for n in names:
             dest = os.path.realpath(os.path.join(root, n))
             if ".." in n.replace("\\", "/").split("/") or not n.startswith(ALLOWED_TOP) or not dest.startswith(root + os.sep):

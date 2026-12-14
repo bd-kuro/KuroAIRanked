@@ -19,7 +19,7 @@ GAMES = dict(
     dota=dict(key="dota", api="dota_social", chat="dchat", friends="dfriends", prof="dbot/", title="Dota 2", party=True),
     sc2=dict(key="sc2", api="sc2_social", chat="chat", friends="bfriends", prof="profile/", title="StarCraft II", party=False),
 )
-SMART_TIP = ("On: your whispers to bots, with the thread's last lines, are sent to the KuroLadder service, where a text model "
+SMART_TIP = ("On: your whispers to bots, with the thread's last lines, are sent to the ladder service, where a text model "
              "writes the bot's answer. Needs a shared ladder account. Off: the bot answers with written lines, and nothing you "
              "type leaves this PC.")
 
@@ -144,7 +144,7 @@ class ChatPage(Page, DotaGate):
         head = W.hbox(W.h1(f"{G['title']} chat"), None,
                       text_button("Bot friends" if sc2 else "Friends", len(incoming), lambda: self.go(G["friends"])))
         self.add(head)
-        smart = ("Smart replies are on: what you whisper a bot is sent to the KuroLadder service, where a text model writes the "
+        smart = ("Smart replies are on: what you whisper a bot is sent to the ladder service, where a text model writes the "
                  "bot's reply (switch it off in any whisper thread). What you type in General stays on this PC") if v.get("smart") else \
             "Smart replies are off: bots answer whispers with written lines, and nothing you type leaves this PC"
         self.add(W.sub(f"Everyone here is a bot from your {G['title']} ladder. Their one-liners are scripted from their mood and "
@@ -354,7 +354,7 @@ class ChatPage(Page, DotaGate):
 
     def _smart(self, on):
         self.post(self.G["api"], dict(what="smart", text="on" if on else "off", channel=self.channel),
-                  ok=lambda r: self.toast("Smart replies on: your whispers to bots are sent to the KuroLadder service to write their replies."
+                  ok=lambda r: self.toast("Smart replies on: your whispers to bots are sent to the ladder service to write their replies."
                                           if on else "Smart replies off: bots answer with written lines, and nothing you type leaves this PC."))
 
     def closing(self):
