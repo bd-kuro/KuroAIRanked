@@ -445,7 +445,11 @@ function M.LastHit(ctx, plan)
 					for _, v in ipairs(ctx.foes) do
 						if v.live and v.loc and U.dist(v.loc, c:GetLocation()) <= (v.range or 150) + 120 then contest = U.knob("kl_contest_lead", 0.05) break end
 					end
-					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err + contest), me.aps, 3.5)
+					-- (+ the two frames between the order and the swing beginning, which the delay left out; and a
+					-- hit has to land kl_lh_margin before the bot's own to be counted as landed)
+					-- (a contested creep is taken on a thinner margin, not on a longer pretended delay)
+					local w = Predict.Window(bot, c, dmg, max(0.02, delay + err + U.knob("kl_lh_latency", 0)), me.aps, 3.5,
+						max(0.02, U.knob("kl_lh_margin", 0.07) - contest * 0.4))
 					local skip = false
 					if enemy then
 						if Rating.Roll(bot, "lhl" .. id, P.lhLapse, 8) then skip = true why[c] = "lapse" end

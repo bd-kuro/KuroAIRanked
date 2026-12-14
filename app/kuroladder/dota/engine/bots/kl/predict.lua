@@ -182,10 +182,18 @@ function M.Timeline(bot, target, horizon, except)
 			local d = U.dist(a:GetLocation(), tl)
 			if d <= U.reach(a, target) + 60 then
 				local fire
+				local unsureNow = false
 				if rec.cyc ~= nil then
 					-- from its animation: before the attack point the hit is (ap - cycle) of an attack away, after it
 					-- the next one is the rest of this cycle plus the wind-up
-					if rec.cyc < ap then fire = t + (ap - rec.cyc) * spa else fire = t + (1 - rec.cyc + ap) * spa end
+					-- (a swing seen exactly at its attack point has already dealt its damage this frame: counting
+					-- it again as "lands now" made the bot hit creeps that had 18 to 54 more health than it thought)
+					-- it again as "lands now" made the bot hit creeps that had 18 to 54 more health than it thought;
+					-- not counting it at all made it wait for hits that were still to come.) Such a hit is marked
+					-- unsure: Window does not lean on it for a "go" but counts it against the creep's life.
+					if rec.cyc < ap and (ap - rec.cyc) * spa > U.knob("kl_pred_now", 0.02) then fire = t + (ap - rec.cyc) * spa
+					elseif rec.cyc < ap then fire = t unsureNow = true
+					else fire = t + (1 - rec.cyc + ap) * spa end
 				elseif rec.last > 0 and t - rec.last < spa then fire = rec.last + spa      -- its rhythm on this target
 				else fire = max(t, rec.since + ap) end                                -- just turned on it: first swing
 				local speed = projSpeed(a)
@@ -199,7 +207,7 @@ function M.Timeline(bot, target, horizon, except)
 				if a:IsHero() then repeats = (rec.last > 0 and t - rec.last < spa and t - rec.since > spa * 0.9) and 2 or 1 end
 				local guard = 0
 				while fire + fly <= stop and guard < repeats do
-					ev[#ev + 1] = { fire + fly, dmg }
+					ev[#ev + 1] = { fire + fly, dmg, (unsureNow and guard == 0 and fly == 0) or nil }
 					fire = fire + spa
 					guard = guard + 1
 				end
@@ -228,21 +236,61 @@ end
 --   wait   seconds until the swing should start (nil = no window in sight)
 --   prime  no window will open by waiting (one hit takes it from above dmg to dead), but a hit now makes one
 --   hp     its health when the hit would land, dies = seconds until it dies without the bot (nil = not in sight)
-function M.Window(bot, target, dmg, delay, cooldown, horizon)
+-- `margin` (seconds): a hit counts as landed before the bot's own only if it lands at least that much earlier.
+-- (L13, perfect hands in the 2v2 arena: cores landed 63 to 73% of their tries. The plan was to land two hundredths
+-- after the creeps' volley; hits that land in the same frame as the bot's are resolved in an order it does not
+-- control, so the volley took the creep ("late") or the bot's hit came first and left it alive ("early").)
+function M.Window(bot, target, dmg, delay, cooldown, horizon, margin)
 	local t = GameTime()
 	horizon = horizon or 2.5
+	margin = margin or 0
 	local ev = M.Timeline(bot, target, horizon + delay, bot)
 	local hp0 = target:GetHealth()
 	local land = t + delay
 	local hp, i = hp0, 1
-	while i <= #ev and ev[i][1] <= land do hp = hp - ev[i][2] i = i + 1 end
+	local unsure = 0
+	while i <= #ev and ev[i][1] <= land - margin do
+		if ev[i][3] then unsure = unsure + ev[i][2] else hp = hp - ev[i][2] end
+		i = i + 1
+	end
 	local res = { hp = hp, go = false, lost = false, prime = false }
+	-- (a hit that may or may not be in the health already: if it decides the matter, look again next frame)
+	if unsure > 0 and hp > 0 and (hp - unsure <= 0 or (hp > dmg and hp - unsure <= dmg)) then
+		res.wait = 0
+		res.near = true
+		return res
+	end
 	if hp <= 0 then
 		res.lost = true
 		res.dies = 0
 		return res
 	end
-	if hp <= dmg then res.go = true return res end
+	if hp <= dmg then
+		-- in hand already. If other hits land within `margin` of the bot's own and will not kill it, a frame or two
+		-- of waiting lets them land first and the hit is then sure; if they would kill it, it is a race: go.
+		if margin > 0 then
+			local hl, k, close = hp, i, false
+			while k <= #ev and ev[k][1] <= land + margin do hl = hl - ev[k][2] k = k + 1 close = true end
+			if close and hl > 0 then
+				res.wait = max(0, ev[k - 1][1] + margin - land)
+				res.near = true
+				return res
+			end
+		end
+		res.go = true
+		return res
+	end
+	if margin > 0 then
+		-- hits too close to the bot's own to call: if they take it from above `dmg` to dead, there is no window
+		local hl, k = hp, i
+		while k <= #ev and ev[k][1] <= land do hl = hl - ev[k][2] k = k + 1 end
+		if hl <= 0 then
+			res.lost = true
+			res.dies = 0
+			-- (a hit now may still open one for the next swing: left to the prime rule below on a later frame)
+			return res
+		end
+	end
 	-- walk on through the hits to come
 	local h = hp
 	for j = i, #ev do
@@ -261,12 +309,12 @@ function M.Window(bot, target, dmg, delay, cooldown, horizon)
 					if h2 > 0 and h2 <= dmg then res.prime = true end
 				end
 			else
-				res.wait = max(0, ev[j - 1] and (ev[j - 1][1] - land) or 0)
+				res.wait = max(0, ev[j - 1] and (ev[j - 1][1] + margin - land) or 0)
 			end
 			return res
 		end
 		if h <= dmg then
-			res.wait = max(0, ev[j][1] - land)
+			res.wait = max(0, ev[j][1] + margin - land)
 			return res
 		end
 	end
