@@ -737,3 +737,51 @@ from the combat log).
   re-issued move.
 - `test_gate_the_lane_comes_first` single-seed floors loosened again (creeps near 15 -> 8; each core 3 last hits ->
   10 between the two cores).
+
+
+# Addendum 11: after L11a-i, the L12 build
+
+## What changed
+1. **Heal walk (`KLW stuck heal act:held`, 41 to 52 a game).** Two causes, both in the core, neither the tango/salve
+   hold. (a) `Move.Retreat` walked home as a chain of 500-unit steps on the straight line; a step that ends on a
+   cliff or in trees is a point the game's pathfinder cannot reach, the bot stops, and the L11 watchdog re-issued
+   the same step. Now, with no enemy hero within 1200, the order is the goal itself. (b) The "fountain" was a guess
+   1100 behind the Ancient; it is now the home shop's place, and the trip ends by `DistanceFromFountain`. The
+   watchdog on a heal or retreat orders the fountain itself and keeps the walk direct for 10 s. "act:held" was the
+   move-spam guard's return, not a hold. Not proven in a real game yet.
+2. **Careful share.** Careful only on real harm (hit by a hero and under 45%), not on a low read; every hold 3 s
+   (was 6 to 8). The damage budget needs under 60% health, is 18 to 32% of max health by aggression, lasts 5 s and
+   ends when the hero that hit the bot is gone. The return guard releases at 40% health and the burst it ran from,
+   20 s at most. An exposed or careful core still takes a last hit that is due, unless they can take all that is
+   left outright.
+3. **buildaudit 78945e5 merged.**
+4. **Salve.** No trip home starts or goes on while a salve runs (unless under 12%). The core itself never teleports
+   home; "tp" in the trace is always to the lane. Tangos are bought again in lane (cores, under 80%, none left, no
+   salve, every 100 s at most), brought at once.
+5. **Support kills.** A pos 4/5 goes for a lane kill only at kill chance 0.85 with a core of its own within 900.
+6. **Peel finished.** The support stands between its core and the hero on him (above half health, not exposed) and
+   uses a disable of its own on that hero at even odds or better.
+
+## Rating and last hits (the flat 0.58 / 0.60 / 0.57)
+- The rating does scale the hands: last-hit timing error 0.16 s -> 0.022 s, chance a killable creep is not
+  contested 0.30 -> 0.015, reaction 0.65 s -> 0.20 s, attention lapses 2.2 -> 0.08 a minute. No floor or cap is
+  shared between ratings; 8000 = the top of every curve.
+- In the arena mirror (both sides the same rating, 4 seeds, 10 min) Sven's last hits were 19 / 22 / 35 / 19 at
+  3000 / 4500 / 6000 / 7500: not monotone. Tries per chance and hits per try move little; what moves is how many
+  creeps die near the bot and are ever judged takeable (`near` -> `seen`), which is set by the posture rules
+  (exposed, careful, guard, tower). Those rules are the same at every rating, and a better opponent punishes more.
+- So the flat ratio is real, and it is not the hands: the loss is in presence, which rating does not touch yet.
+  Making the posture thresholds follow the rating (a better player stands closer for the same risk) is the next
+  step; it is not in this build.
+
+## Arena (with the home shop and fountain regen now modelled, towers that stand), 2v2, 4 seeds, 10 min at 6000
+| | Sven | Wraith King |
+|---|---|---|
+| deaths | 0.0 | 0.0 |
+| last hits | 24 | 20 |
+| heal share | 12% | 10% |
+| hero damage taken / dealt | 3200 / 590 | 3000 / 930 |
+
+- Earlier arena tables are not comparable: bots healed at a point 950 from the arena's fountain and one side's
+  tower could fall, after which the wave camped its base.
+- Taken/dealt is still about 5 for the carry (gate 2). Peel does not show in this number here.

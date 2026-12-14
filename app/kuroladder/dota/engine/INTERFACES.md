@@ -6,6 +6,13 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 13 (after L11a-i).** `ctx.fountain` is the home shop's place (`GetShopLocation(team, SHOP_HOME)`), the
+  guess behind the Ancient only as a fallback; a heal trip is over at `DistanceFromFountain() < 350`.
+  `Move.Retreat` orders the goal itself when no enemy hero is within 1200 (the game's pathfinder walks it).
+  `mem.killable` (they can take what is left outright); a careful or exposed core still takes a last hit that is
+  due unless killable. buildaudit 78945e5 merged (skill orders). Knobs: `kl_lane_focus_s` 3, `kl_lane_after_run_s` 3,
+  `kl_guard_hp` 0.4, `kl_guard_max_s` 20, `kl_budget` 0.18 (+0.14 x aggression), `kl_budget_s` 5, `kl_budget_hp` 0.6,
+  `kl_lane_kill_sup` 0.85, `kl_tango_rebuy` 100, `kl_peel_hold` 2.5, `kl_peel_hp` 0.5, `kl_peel_disable_odds` 0.5.
 - **13 Dec, rev 12 (after L10a-e, reviews 7 to 9).** Watchdog redefined: stuck = somewhere to go more than 200 away
   (an executor move in the last 2 s, or the fountain on a retreat/heal) and under 60 moved in `kl_stuck_s`; it
   re-issues the move and clears cast/combo state only. `KLS dr=` has twelve numbers: intent/replan/swap/reach/slow/
