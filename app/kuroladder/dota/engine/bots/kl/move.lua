@@ -24,6 +24,36 @@ end
 
 function M.To(ctx, loc) return Attack.Move(ctx, loc) end
 
+-- A neutral camp on the way (reviews 4 and 5: walks home and back pulled camps; Sven took 246 from them): the next
+-- leg passes the neutral creeps it sees at kl_neutral_gap (500) or more, on the side the bot is already on.
+-- Returns the leg's end, or nil when the straight way is clear.
+function M.RoundNeutrals(ctx, me, goal)
+	local list = ctx.creeps and ctx.creeps.neutral
+	if list == nil or #list == 0 then return nil end
+	local dx, dy, l = U.dir(me, goal)
+	if l < 200 then return nil end
+	local gap = U.knob("kl_neutral_gap", 500)
+	local best, bestAlong, bestSide
+	for _, c in ipairs(list) do
+		if U.seen(c) then
+			local cl = c:GetLocation()
+			local rx, ry = cl.x - me.x, cl.y - me.y
+			local along = rx * dx + ry * dy
+			local side = rx * -dy + ry * dx             -- > 0: the creep is on the left of the way
+			if along > -100 and along < math.min(l, 900) and math.abs(side) < gap and (best == nil or along < bestAlong) then
+				best, bestAlong, bestSide = cl, along, side
+			end
+		end
+	end
+	if best == nil then return nil end
+	local s = bestSide > 0 and -1 or 1                  -- pass on the other side from the creep
+	local px, py = -dy * s, dx * s
+	local via = Vector(best.x + px * (gap + 60), best.y + py * (gap + 60), 0)
+	local vx, vy, vl = U.dir(me, via)
+	if vl < 60 then return nil end
+	return Vector(me.x + vx * math.min(vl, 450), me.y + vy * math.min(vl, 450), 0)
+end
+
 -- Walk somewhere without passing under an enemy tower: the next leg of the walk is bent around the tower's range.
 function M.SafeTo(ctx, loc)
 	local me = ctx.me.loc
@@ -41,22 +71,7 @@ function M.SafeTo(ctx, loc)
 			loc = U.dist2(a, loc) < U.dist2(b, loc) and a or b
 		end
 	end
-	-- and round a neutral camp in the way (walking through pulls it)
-	for _, c in ipairs(ctx.creeps.neutral or {}) do
-		if U.seen(c) then
-			local cl = c:GetLocation()
-			local dx, dy, l = U.dir(me, loc)
-			local ex, ey, el = U.dir(me, cl)
-			if l > 300 and el < 650 and ex * dx + ey * dy > 0.2 then
-				local side = (ex * -dy + ey * dx) > 0 and -1 or 1
-				local w = (650 - el) / 650 * 1.3
-				local gx, gy = dx - dy * side * w, dy + dx * side * w
-				local gl = math.sqrt(gx * gx + gy * gy)
-				loc = Vector(me.x + gx / gl * 450, me.y + gy / gl * 450, 0)
-				break
-			end
-		end
-	end
+	loc = M.RoundNeutrals(ctx, me, loc) or loc
 	return Attack.Move(ctx, loc)
 end
 
@@ -92,17 +107,9 @@ function M.Retreat(ctx, to)
 			end
 		end
 	end
-	-- (review 4: Sven's walks home went through neutral camps and pulled them.) Round the neutrals it sees ahead.
-	for _, c in ipairs(ctx.creeps.neutral or {}) do
-		if U.seen(c) then
-			local ex, ey, el = U.dir(me, c:GetLocation())
-			if el < 650 and ex * dx + ey * dy > 0.2 then
-				local w = (650 - el) / 650
-				-- sideways, on the side the camp is not
-				local side = (ex * -dy + ey * dx) > 0 and -1 or 1
-				px, py = px + (-dy * side) * w * 1.3, py + (dx * side) * w * 1.3
-			end
-		end
+	do
+		local via = M.RoundNeutrals(ctx, me, goal)
+		if via ~= nil then return Attack.Move(ctx, via) end
 	end
 	local gx, gy = dx + px * 0.9, dy + py * 0.9
 	local gl = math.sqrt(gx * gx + gy * gy)
@@ -119,7 +126,9 @@ function M.LeaveTower(ctx)
 	local hit = tw:GetAttackTarget() == ctx.bot or ctx.bot:WasRecentlyDamagedByTower(0.6)
 	if not hit and Threat.Tower(ctx, tw, ctx.me.loc) < 0.4 then return false end
 	local tl = tw:GetLocation()
-	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + 120
+	-- (review 5: a tower keeps a target it has until that is about 250 past its range; at + 120 Axe took 1263
+	-- tower damage before 10:00.) Shot at: out to range + 250. Not shot at yet: + 120 is enough.
+	local range = tw:GetAttackRange() + U.hull(tw) + ctx.me.hull + (hit and U.knob("kl_tower_leash", 270) or 120)
 	if U.dist(ctx.me.loc, tl) > range then return false end
 	local out = U.toward(tl, ctx.base or ctx.me.loc, range + 40)
 	-- the shortest way out if the base side is far
@@ -251,7 +260,7 @@ function M.LaneSpot(ctx, plan, focus)
 	if exposed then
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc then
-				local keep = max(v.range or 150, U.knob("kl_exposed_cast", 600)) + U.knob("kl_exposed_keep", 250)
+				local keep = max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + U.knob("kl_exposed_keep", 150)
 				local d = U.dist(spot, v.loc)
 				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
 			end

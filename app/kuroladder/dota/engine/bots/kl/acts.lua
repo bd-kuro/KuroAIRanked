@@ -167,7 +167,8 @@ function M.lane(ctx, intent)
 		local d = U.dist(me.loc, front)
 		if d > 1500 then
 			local tw = ctx.towers.ally
-			if d > U.knob("kl_tp_min", 3500) and DotaTime() > 0 then
+			-- (review 5: Jugg teleported to the front at 15% health and Sven at 31%; both died within ten seconds)
+			if d > U.knob("kl_tp_min", 3500) and DotaTime() > 0 and me.hpPct > U.knob("kl_safe_hp", 0.5) then
 				local res = Tp.Use(ctx, Move.OutOfTower(ctx, U.toward(front, ctx.base or front, 600)), "lane")
 				if res == "cast" then return true end
 			end
@@ -229,7 +230,7 @@ function M.lane(ctx, intent)
 		plan.harass = 0
 		local safe = true
 		for _, v in ipairs(ctx.foes) do
-			if v.live and v.loc and U.dist(v.loc, me.loc) < max((v.range or 150), 600) + 200 then safe = false end
+			if v.live and v.loc and U.dist(v.loc, me.loc) < max((v.range or 150) + 60, (v.power and v.power.lockRange) or 0) + 150 then safe = false end
 		end
 		if not safe and not Attack.Busy(ctx) then
 			local spot = Move.LaneSpot(ctx, plan, nil)
@@ -255,7 +256,7 @@ function M.lane(ctx, intent)
 	-- harass: a free hit on a hero in reach, when the trade is not a losing one and it does not cost a last hit
 	-- answer: a hero that has just hit the bot and stands in reach gets hit back when the trade is at least even
 	-- (review 4). Not a roll on the harass rate: a player who is hit knows it.
-	if not soon and me.hpPct >= U.knob("kl_melee_trade_hp", 0.4) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil
+	if not soon and ctx.mem.try == nil and not exposed and me.hpPct >= U.knob("kl_melee_trade_hp", 0.4) and Attack.Cooldown(ctx) <= 0.1 and ctx.mem.hitBy ~= nil
 		and ctx.fight ~= nil and ctx.fight.odds >= U.knob("kl_answer_odds", 0.5) and not plan.freeze then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 120 or 140))
 		local at = v ~= nil and v.pid ~= nil and ctx.mem.hitBy[v.pid] or nil
@@ -269,7 +270,7 @@ function M.lane(ctx, intent)
 			end
 		end
 	end
-	if not soon and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
+	if not soon and ctx.mem.try == nil and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
 		if v ~= nil then
 			local F = ctx.fight

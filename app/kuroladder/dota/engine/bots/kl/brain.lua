@@ -209,23 +209,21 @@ local function coreIntents(ctx, out)
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
-		-- (L8: about 20 kills by 10:00, the safe-lane carries died four times each. The enemy goes on a hero under
-		-- 55% health once its kill chance is 0.7; the hero stood there until it did.) Exposed = under 60% health
-		-- with heroes in sight who can take what is left within a stun and three seconds. An exposed hero stands
-		-- out of everyone's reach (Move.LaneSpot), does not walk in, and goes home early if it has nothing to
-		-- heal with.
-		if inLane and not F.shouldFight and me.hpPct < U.knob("kl_exposed_hp", 0.6) then
-			local pot = 0
-			for _, v in ipairs(ctx.foes) do
-				if v.live and v.loc and U.dist(v.loc, me.loc) < U.knob("kl_exposed_radius", 1500) then
-					local pw = v.power
-					if pw ~= nil then pot = pot + (pw.burst or 0) + (pw.dps or 0) * (3 + math.min(2, pw.lock or 0))
-					else pot = pot + 100 + 50 * (v.level or 1) + 150 end
-				end
-			end
-			if pot > me.hp * U.knob("kl_exposed", 0.7) then
+		-- (L8: 20 deaths by 10:30. Review 5: six of them were bots that stayed or came back at low health with
+		-- stunners in sight; `dying` waits for the first stun, which is too late.) What the heroes seen in the
+		-- last five seconds can do at once (Fight.BurstNear) against the health that is left:
+		--   under 1.1x: exposed. Out of the longest disable's range + 150 (Move.LaneSpot), no walking in.
+		--   under 0.8x and they are coming: back to the tower; home if under half health, regen or not.
+		if inLane and not F.shouldFight then
+			local B = Fight.BurstNear(ctx)
+			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) then
 				m.exposed = GameTime() + U.knob("kl_exposed_s", 2.5)
 				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 3)
+				if me.hp < B.burst * U.knob("kl_burst_leave", 0.8) and B.approaching then
+					out[#out + 1] = { kind = "retreat", score = 0.78, src = "core", ttl = 2, urgent = me.hpPct < 0.3,
+						why = string.format("burst %.0f", B.burst) }
+					if me.hpPct < U.knob("kl_burst_home_hp", 0.5) then m.healing = true end
+				end
 			end
 		end
 		-- focused in lane = stand well back for a while (the lane executor's careful spot), not a walk to the tower
@@ -248,7 +246,6 @@ local function coreIntents(ctx, out)
 	-- Home at 22% health; or at 35% when it has just had to run for its life and has nothing to heal with.
 	local healFrom = U.knob("kl_heal_hp", 0.22) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
 	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.3)) end
-	if m.exposed ~= nil and GameTime() < m.exposed then healFrom = math.max(healFrom, U.knob("kl_heal_exposed", 0.4)) end
 	-- something to heal with in the bag, or a salve on the courier's way (own/shop sets regenDue)
 	local function hasRegen()
 		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
@@ -260,9 +257,10 @@ local function coreIntents(ctx, out)
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
 		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false
-		-- (L7/review 3: trips home are the biggest loss.) The salve arrived on the way home and the base is still
-		-- far: turn round and use it.
-		elseif me.hpPct >= U.knob("kl_heal_hard", 0.15) and (F.seen or 0) == 0 and ctx.fountain ~= nil
+		-- (review 5: the old rule turned a heal trip round at 15% health once a salve was on its way, and the lane
+		-- executor teleported the bot to the front: Jugg at 109 health, dead in seven seconds.) Round only when
+		-- the regen is there and it is above half health and 1.5x what they can do at once.
+		elseif me.hpPct > U.knob("kl_safe_hp", 0.5) and me.hp > 1.5 * Fight.BurstNear(ctx).burst and (F.seen or 0) == 0 and ctx.fountain ~= nil
 			and U.dist(me.loc, ctx.fountain) > U.knob("kl_heal_turn", 4000) and hasRegen() then
 			m.healing = false
 			m.laneCareful = GameTime() + 6
@@ -270,12 +268,18 @@ local function coreIntents(ctx, out)
 	elseif me.hpPct < healFrom and not F.shouldFight then
 		-- (L3: cores spent 16 to 20% of the lane walking home and back.) With something to heal with in the bag the
 		-- bot stays, careful, and uses it; it walks home only without any, or when nearly dead.
-		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) then m.healing = true else m.laneCareful = GameTime() + 6 end
+		-- (and not with regen either when what is left is less than they can take at once)
+		if not hasRegen() or me.hpPct < U.knob("kl_heal_hard", 0.15) or me.hp < 0.8 * Fight.BurstNear(ctx).burst then m.healing = true
+		else m.laneCareful = GameTime() + 6 end
 	end
 	if m.healing then
 		out[#out + 1] = { kind = "heal", score = (F.seen or 0) > 0 and 0.8 or 0.72, src = "core", ttl = 2, why = string.format("hp %.0f%%", me.hpPct * 100) }
 	end
-	if (F.seen or 0) == 0 and ctx.danger > U.knob("kl_danger_back", 1.1) then
+	-- (L8: Jugg left his creeps 19 times for a danger nobody was there to deal; each time cost a planned last hit.)
+	-- In lane only a danger that has held for two seconds.
+	local dangerOn = (F.seen or 0) == 0 and ctx.danger > U.knob("kl_danger_back", 1.1)
+	if not dangerOn then m.dangerSince = nil elseif m.dangerSince == nil then m.dangerSince = GameTime() end
+	if dangerOn and (not inLane or GameTime() - m.dangerSince >= U.knob("kl_danger_hold", 2)) then
 		out[#out + 1] = { kind = "retreat", score = 0.6, src = "core", ttl = 1, why = string.format("danger %.1f", ctx.danger) }
 	end
 	-- fight
@@ -288,7 +292,8 @@ local function coreIntents(ctx, out)
 			local hurt = tg.hp ~= nil and tg.maxHp ~= nil and tg.maxHp > 0 and tg.hp / tg.maxHp < U.knob("kl_lane_kill_hp", 0.55)
 			if kc >= U.knob("kl_lane_kill", 0.7) and F.odds > 0.5 and hurt then
 				out[#out + 1] = { kind = "fight", score = 0.58 + 0.3 * kc, src = "core", ttl = 1.5, target = F.target, why = string.format("kill %.2f", kc) }
-			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.65 and U.dist(me.loc, tg.loc) < me.range + 250 then
+			-- (not while a planned last hit is on its way: the answer waits for it)
+			elseif F.shouldFight and me.lastHitByHero < 1.0 and F.odds > 0.65 and U.dist(me.loc, tg.loc) < me.range + 250 and m.try == nil then
 				out[#out + 1] = { kind = "fight", score = 0.62, src = "core", ttl = 1.2, target = F.target, why = "answer" }
 			end
 		elseif F.shouldFight or kc > 0.7 then

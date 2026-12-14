@@ -21,13 +21,28 @@ local function armorMult(a) return 1 - 0.06 * a / (1 + 0.06 * math.abs(a)) end
 
 -- Spell damage and disable a hero is assumed to have, from the data tables at the levels its hero level allows;
 -- without tables, from its level alone. `cds` (ability -> ready time) removes what is known to be cooling down.
+-- Passives the read has to count (review 5: Sniper answered Viper three times and Sven took Axe at full health;
+-- Counter Helix alone did 420). Damage a passive deals per second to a hero that stands and fights its owner, as
+-- a share of its `damage` row; other passives with a damage row count a quarter. And passives that make their
+-- owner harder to kill.
+local PASSIVE_DPS = { axe_counter_helix = 0.6, viper_corrosive_skin = 1.0, bristleback_quill_spray = 0.33 }
+local PASSIVE_EHP = { bristleback_bristleback = 1.25, spectre_dispersion = 1.15, huskar_berserkers_blood = 1.15 }
 local function kitOf(name, level, cds, manaPct)
 	local burst, lock = 0, 0
+	local pdps, ehpMul, lockRange = 0, 1, 0
 	local hd = HeroData[name]
 	local t = GameTime()
 	if hd ~= nil and hd.abilities ~= nil then
 		for _, ab in ipairs(hd.abilities) do
 			local row = Data[ab]
+			if row ~= nil and row.behavior == "passive" and not row.ult then
+				local pts = level - ((level >= 18 and 3) or (level >= 12 and 2) or (level >= 6 and 1) or 0)
+				local each = pts / 3
+				local al, share = min(4, max(1, math.floor(each + 0.5))), min(1, each)
+				local d = Cast.AtLevel(row.damage, al)
+				if type(d) == "number" and d > 0 then pdps = pdps + d * (PASSIVE_DPS[ab] or 0.25) * share end
+				if PASSIVE_EHP[ab] then ehpMul = ehpMul * (1 + (PASSIVE_EHP[ab] - 1) * share) end
+			end
 			if row ~= nil and row.behavior ~= "passive" and not (cds and cds[ab] and t < cds[ab]) then
 				-- the skill points a hero of this level has, spread over its three basic spells (review 1: every
 				-- basic spell at level 1 from hero level 1 made a level-1 lane read as lost). Below one point per
@@ -48,7 +63,11 @@ local function kitOf(name, level, cds, manaPct)
 					if e then
 						local l = Cast.AtLevel(e.stun, al) or Cast.AtLevel(e.hex, al) or Cast.AtLevel(e.root, al) or Cast.AtLevel(e.taunt, al)
 							or Cast.AtLevel(e.sleep, al) or Cast.AtLevel(e.fear, al)
-						if l then lock = lock + l * share end
+						if l then
+							lock = lock + l * share
+							local cr = Cast.AtLevel(row.castRange, al)
+							if type(cr) == "number" and cr > lockRange then lockRange = cr end
+						end
 					end
 				end
 			end
@@ -64,7 +83,7 @@ local function kitOf(name, level, cds, manaPct)
 		end
 	end
 	if manaPct ~= nil and manaPct < 0.25 then burst, lock = burst * manaPct / 0.25, lock * manaPct / 0.25 end
-	return burst * 0.75, lock                      -- magic resistance of an average target
+	return burst * 0.75, lock, pdps, ehpMul, lockRange      -- (0.75: magic resistance of an average target)
 end
 
 -- One hero's part in a fight. rec: an A record (ally), a view record (enemy), or ctx itself for the bot (rec.me).
@@ -81,7 +100,9 @@ function M.Power(ctx, rec)
 		p.ehp = hp * (0.55 / armorMult(armor) + 0.45 / (1 - min(0.9, rec.magicRes or 0.25)))
 		p.dps = (rec.dmg or (45 + 4 * (rec.level or 1))) / max(0.3, rec.aps or 1.5)
 		local manaPct = (rec.maxMana and rec.maxMana > 0) and (rec.mana or 0) / rec.maxMana or nil
-		p.burst, p.lock = kitOf(rec.name, rec.level or 1, rec.cds, manaPct)
+		local pd, em, lr
+		p.burst, p.lock, pd, em, lr = kitOf(rec.name, rec.level or 1, rec.cds, manaPct)
+		p.dps, p.ehp, p.lockRange = p.dps + (pd or 0), p.ehp * (em or 1), lr or 0
 		if rec.stunned then p.dps, p.burst, p.lock = p.dps * 0.3, p.burst * 0.3, p.lock * 0.3 end
 		return p
 	end
@@ -103,12 +124,66 @@ function M.Power(ctx, rec)
 			end
 		end
 		p.burst, p.lock = burst * 0.75, lock
+		for slot = 0, 5 do
+			local ab = u:GetAbilityInSlot(slot)
+			if ab ~= nil and ab:GetLevel() > 0 and ab:IsPassive() then
+				local name = ab:GetName()
+				local row = Data[name]
+				local d = row and Cast.AtLevel(row.damage, ab:GetLevel())
+				if type(d) == "number" and d > 0 then p.dps = p.dps + d * (PASSIVE_DPS[name] or 0.25) end
+				if PASSIVE_EHP[name] then p.ehp = p.ehp * PASSIVE_EHP[name] end
+			end
+		end
 	else
 		local manaPct = u:GetMaxMana() > 0 and u:GetMana() / u:GetMaxMana() or 1
-		p.burst, p.lock = kitOf(u:GetUnitName(), u:GetLevel(), nil, manaPct)
+		local pd, em, lr
+		p.burst, p.lock, pd, em, lr = kitOf(u:GetUnitName(), u:GetLevel(), nil, manaPct)
+		p.dps, p.ehp, p.lockRange = p.dps + (pd or 0), p.ehp * (em or 1), lr or 0
 	end
 	if u:IsStunned() or u:IsHexed() then p.dps, p.burst = p.dps * 0.3, p.burst * 0.3 end
 	return p
+end
+
+-- What the enemy heroes the bot has seen in the last five seconds can do to it at once: their spells, and their
+-- attacks for as long as their disables hold it plus a second. Counted: those within their disable's cast range
+-- (or attack reach) + 400. Read with the bot's own reading error. Also: the longest disable range among them, and
+-- whether any of them is coming closer. Once a frame.
+function M.BurstNear(ctx)
+	local m = ctx.mem
+	local t = GameTime()
+	local B = m.burstNear
+	if B ~= nil and B.at == t then return B end
+	B = { at = t, burst = 0, far = 0, n = 0, approaching = false }
+	local spells, dps, lock = 0, 0, 0
+	local prev = m.burstD or {}
+	local nowD = {}
+	local me = ctx.me
+	for _, v in ipairs(ctx.foes or {}) do
+		local fresh = v.live or (v.at ~= nil and t - v.at < U.knob("kl_burst_mem", 5) and t >= v.at)
+		if fresh and v.loc ~= nil and v.alive ~= false then
+			local okP, p = pcall(M.Power, ctx, v)
+			if okP and type(p) == "table" then
+				local d = U.dist(v.loc, me.loc)
+				local r = max((v.range or 150) + 60, p.lockRange or 0)
+				if d <= r + U.knob("kl_burst_reach", 400) then
+					spells, dps, lock = spells + (p.burst or 0), dps + (p.dps or 0), lock + (p.lock or 0)
+					B.n = B.n + 1
+					if (p.lock or 0) > 0.3 then B.far = max(B.far, r) end
+					if v.pid ~= nil then
+						nowD[v.pid] = d
+						local was = prev[v.pid]
+						if v.live and ((was ~= nil and d < was - 4) or d <= r + 150) then B.approaching = true end
+					end
+				end
+			end
+		end
+	end
+	m.burstD = nowD
+	local burst = spells + dps * (1 + min(4, lock))
+	if not ctx.P.perfect then burst = burst * max(0.4, 1 + 0.4 * (ctx.P.readSd or 0) * Rating.Noise(ctx.bot, "burst", 4) - 0.3 * (ctx.P.bias or 0)) end
+	B.burst = burst
+	m.burstNear = B
+	return B
 end
 
 local function addSide(side, p, w)

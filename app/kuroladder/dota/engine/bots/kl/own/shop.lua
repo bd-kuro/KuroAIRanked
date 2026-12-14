@@ -162,7 +162,7 @@ local function supportBuy(ctx, gold)
 		local target = bagCount(ctx, name) + (w.n or 1)
 		local last = m.supBuyAt[name]
 		if okTeam and Inv.Count(ctx, name) < target and stock(name) > 0 and gold >= cost(name)
-			and (last == nil or t - last > U.knob("kl_sup_rebuy", 3) or t < last) then
+			and (last == nil or t - last > U.knob("kl_sup_rebuy", 45) or t < last) then
 			m.supBuyAt[name] = t
 			if buy(ctx, ctx.bot, name, w.why) then
 				local key = (name == "item_ward_observer" and "obsBought") or (name == "item_ward_sentry" and "senBought") or "supBought"
