@@ -6,6 +6,15 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **13 Dec, rev 10 (after L8, review 5).** `KLS` gains `dr=intent/replan/swap/reach/slow/time/other` (dropped last-hit
+  tries by reason). `Fight.BurstNear(ctx)` = `{ burst, far, n, approaching }`: what the heroes seen in the last 5 s
+  can do to the bot at once, and the longest disable range among them. `Fight.Power` now returns `lockRange` and
+  counts passives (damage rows of passive abilities into `dps`, Bristleback-type passives into `ehp`).
+  `ctx.mem.exposed` (time until which the bot is exposed), `plan.exposed` for hero `Lane` hooks.
+  `Move.RoundNeutrals(ctx, from, goal)`. Core lane end is 10:00 for every position (`kl_lane_end`). Knobs:
+  `kl_exposed` 1.1, `kl_burst_leave` 0.8, `kl_burst_home_hp` 0.5, `kl_safe_hp` 0.5, `kl_burst_mem` 5,
+  `kl_burst_reach` 400, `kl_exposed_keep` 150, `kl_tower_leash` 270, `kl_danger_hold` 2, `kl_creep_run_hp` 0.3,
+  `kl_neutral_gap` 500, `kl_sup_rebuy` 45 (was 3).
 - **13 Dec, rev 9 (after L7, reviews 3 and 4).** `KLS ln=` has eight numbers: dist/careful/overrun/safe/empty/travel/
   **prewave/gap** (shares of lane time; empty = travel + prewave + gap; only `gap` is a positioning number). `t=` order
   is lane/fight/retreat/heal/base/other/dead. New memory fields other layers may read: `ctx.mem.hitBy[pid]` (time an

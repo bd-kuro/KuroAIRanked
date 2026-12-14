@@ -611,3 +611,44 @@ from the combat log).
 1. Sven: `t=` heal and dead shares, hero damage taken against dealt, `hit=`.
 2. `ln=` gap for Sven, Axe and Sniper (the positioning number), travel beside it.
 3. Whether a salve reaches a hurt core in lane (courier trips right after a flask purchase).
+
+
+# Addendum 8: after L8 (review 5), the L9 build
+
+## What changed
+1. **A. Stay or leave by what they can do at once.** `Fight.BurstNear`: heroes seen in the last 5 s within their
+   disable's cast range (or attack reach) + 400; their spells plus their attacks for the length of their disables
+   plus a second; read with the bot's reading error. In lane: health under 1.1x = exposed (outside the longest
+   disable + 150, no walking in for melee, no harass); under 0.8x with them approaching = back to the tower, and
+   home if under half health, regen or not. A heal trip turns round, and the lane executor teleports to the front,
+   only above half health (and 1.5x the burst for the turn). The 15% turn-round rule is gone. The read liking a
+   fight no longer switches these rules off unless the bot is in the fight intent with over 35% health.
+2. **B. Passives in the read.** Passive abilities' damage rows count into a hero's damage per second (Counter Helix
+   0.6x, Corrosive Skin 1x, others 0.25x) and Bristleback-type passives into its effective health. From herodata.
+3. **C. Tower.** A bot the tower is shooting leaves to range + 270 (was + 120).
+4. **Dropped last hits.** `dr=` gives the reason for each. No hit on a hero (answer, harass, or the "answer" fight
+   intent) while a try is open. In lane a "danger" retreat needs the danger to hold 2 s.
+5. **Small.** Support items are rebought at most every 45 s (was 3 s: the five sentries). Walks pass neutral creeps
+   in sight at 500 or more (a real detour; the L8 version only leaned). Hurt under 30% and hit by creeps or a
+   tower with no hero near: out. Every position's core lane ends at 10:00 (supports' ended at 8:00 and they fought
+   on odds alone from then; that is where many of L8's late kills came from).
+6. **Not done:** dodging ground spells such as Nethertoxin (later fix).
+
+## Arena, 2v2, 4 seeds, 10 min at 6000 (5e66c91 -> now)
+| hero | deaths | last hits | heal share |
+|---|---|---|---|
+| Sven | 1.5 -> 0.0 | 25 -> 32 | 14% -> 15% |
+| Wraith King | 3.0 -> 0.5 | 20 -> 15 | 13% -> 20% |
+| Viper (pos 4) | 1.5 -> 0.2 | | 3% -> 8% |
+
+- Gate `test_gate_stunner_lane_deaths` (2 seeds: at most 4 deaths in all, the carry at most once) passes. It is a
+  death count, not the reviewer's exact wording (no death under 25% that begins with a stun from a hero seen 3 s
+  earlier): the arena does not log which stun began a death.
+- The price is time at home: the offlaner against two stuns is home 20% of the time and loses 5 last hits.
+- Review 4's damage gate is still not met (xfail).
+- The arena drops about one try in five minutes; it does not reproduce L8's 12. `dr=` in L9 will say which reason it is.
+
+## For L9
+1. Deaths before 10:00 and each dead hero's last `KLI` lines: `burst N` retreats should come before the stun.
+2. `dr=` for Jugg, Axe, BB.
+3. Heal share of the cores: it will be up; the question is whether deaths fall by more.

@@ -1373,3 +1373,92 @@ def test_gate_melee_carry_in_a_2v2_lane():
         taken, dealt, lh = taken + sven["taken"], dealt + sven["dealt"], lh + sven["lh"]
         away, total = away + sven["heal"] + sven["dead"], total + 600
     assert taken <= 2 * dealt and away / total <= 0.12 and lh / 2 >= 0.75 * 47, (taken, dealt, away / total, lh / 2)
+
+
+# ---------------------------------------------------------------------------------------------- review 5 (L8)
+def test_the_fight_read_counts_passives(kind):
+    """Review 5 B: Counter Helix and Corrosive Skin deal damage the read did not see; Bristleback's passive makes
+    him harder to kill."""
+    a = lane(kind)
+    r = a.run(r"""
+        local Fight = require("bots/kl/fight")
+        return S.as(hero, function()
+            local ctx = Brain.Context(hero)
+            local function P(name) return Fight.Power(ctx, { enemy = true, name = "npc_dota_hero_" .. name, level = 5, hp = 800, dmg = 60, aps = 1.5 }) end
+            local plain, axe, viper, bb = P("no_such_hero"), P("axe"), P("viper"), P("bristleback")
+            return { plain = plain.dps, axe = axe.dps, viper = viper.dps, bbEhp = bb.ehp, plainEhp = plain.ehp, axeLock = axe.lockRange or 0 }
+        end)
+    """)
+    assert r["axe"] > r["plain"] + 30 and r["viper"] > r["plain"] + 5, dict(r)
+    assert r["bbEhp"] > r["plainEhp"] * 1.1, dict(r)
+
+
+def test_exposed_hero_stands_outside_the_disablers_cast_range(kind):
+    """Review 5 A: with less health than the heroes in sight can take at once, the lane spot is outside the
+    longest disable's cast range + 150 and the bot's intent is not to walk in; at full health against one weak
+    hero it stands at the creeps."""
+    a = lane(kind, melee=True, name="npc_dota_hero_sven", loc=[-200, -200])
+    r = a.run(r"""
+        local Move = require("bots/kl/move")
+        local Fight = require("bots/kl/fight")
+        local U = require("bots/kl/util")
+        local e = S.hero({ name = "npc_dota_hero_lion", team = TEAM_DIRE, pid = 5, loc = { 300, 300 }, range = 600, pos = 4, level = 5, script = function() end })
+        for i = 1, 3 do
+            S.creep({ team = TEAM_DIRE, loc = { i * 20, 0 }, still = true })
+            S.creep({ team = TEAM_RADIANT, loc = { -100 + i * 20, -100 }, still = true })
+        end
+        S.step(0.1)
+        return S.as(hero, function()
+            local ctx = Brain.Context(hero)
+            local B = Fight.BurstNear(ctx)
+            local s0 = Move.LaneSpot(ctx, { posture = "farm" }, nil)
+            ctx.mem.exposed = GameTime() + 2
+            local s1 = Move.LaneSpot(ctx, { posture = "farm" }, nil)
+            local lr = ctx.foes[1].power and ctx.foes[1].power.lockRange or 0
+            return { burst = B.burst, n = B.n, far = B.far, before = U.dist(s0, e._loc), after = U.dist(s1, e._loc), lr = lr }
+        end)
+    """)
+    assert r["n"] == 1 and r["burst"] > 100 and r["lr"] >= 500, dict(r)
+    assert r["before"] < r["lr"] and r["after"] >= max(660, r["lr"]) + 140, dict(r)
+
+
+def test_a_tower_that_has_the_bot_is_left_by_its_leash(kind):
+    """Review 5 C: a tower keeps a target until it is about 250 past its range. A bot the tower is shooting walks
+    out past range + 250; at range + 150 it is still leaving."""
+    a = lane(kind, loc=[0, 0])
+    r = a.run(r"""
+        local Move = require("bots/kl/move")
+        local U = require("bots/kl/util")
+        local tw = S.tower({ team = TEAM_DIRE, loc = { 900, 0 } })
+        S.step(0.1)
+        return S.as(hero, function()
+            local range = tw:GetAttackRange() + U.hull(tw) + hero:GetBoundingRadius()
+            hero._loc = Vector(900 - range - 150, 0, 0)
+            hero._hitByTower = GameTime()
+            local ctx = Brain.Context(hero)
+            local leaving = Move.LeaveTower(ctx)
+            hero._loc = Vector(900 - range - 300, 0, 0)
+            ctx = Brain.Context(hero)
+            ctx.me.loc = hero._loc
+            return { leaving = leaving, far = Move.LeaveTower(ctx) }
+        end)
+    """)
+    assert r["leaving"] is True and r["far"] is False, dict(r)
+
+
+def test_gate_stunner_lane_deaths():
+    """Review 5 gate (arena form): the 2v2 with a stun on every hero's side, ten minutes at 6000, two seeds. At
+    5e66c91 the four heroes died 6 times a game on average (Sven 1.5, Wraith King 3.0, Viper 1.5); now under one.
+    The gate: at most 4 deaths over both games and the carry at most once."""
+    deaths = sven = 0
+    for seed in range(2):
+        a = kh.Arena("luajit21", mmr=6000, lineup_id="seed%d" % seed)
+        a.run(kh.WAVES)
+        a.run(LANE2)
+        r = a.run("return lane2({ minutes = ... })", 10)
+        for b in r["bots"].values():
+            b = dict(b)
+            deaths += b["deaths"]
+            if "sven" in b["name"]:
+                sven += b["deaths"]
+    assert deaths <= 4 and sven <= 1, (deaths, sven)
