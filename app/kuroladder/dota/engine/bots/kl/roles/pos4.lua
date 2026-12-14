@@ -6,6 +6,8 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local S = require(GetScriptDirectory() .. "/kl/roles/support")
 local V = require(GetScriptDirectory() .. "/kl/roles/vision")
+local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
+local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
 local R = {}
 R.pos = 4
 local max, min, floor, exp = math.max, math.min, math.floor, math.exp
@@ -63,6 +65,8 @@ function R.GankPlan(ctx)
 	local me = ctx.me
 	if me.hpPct < U.knob("gank_hp", 0.55) or (me.manaPct or 1) < U.knob("gank_mana", 0.3) then return nil, "low" end
 	if not R.CanLeave(ctx) then return nil, "lane needs me" end
+	-- (prolane PL-MATCH) their support is still in our lane: so are we
+	if PL.Match(ctx) == "stay" then return nil, "match their support" end
 	local now = GameTime()
 	local ms = max(200, me.ms or 300)
 	local best, bv, bkc
@@ -80,6 +84,7 @@ function R.GankPlan(ctx)
 					if ok then for _, e in ipairs(list) do if e[1] ~= v then others = others + (e[2] or 0) end end end
 				end
 				local val = kc - U.knob("gank_others_w", 0.25) * others * S.C(ctx, "missingCare") - walk / U.knob("gank_walk_cost", 90) - age * 0.02
+				val = val + PL.WinBonus(ctx, v)            -- (prolane PL-WIN) the lane that is winning
 				if bv == nil or val > bv then best, bv, bkc = v, val, kc end
 			end
 		end
@@ -163,6 +168,12 @@ function R.Propose(ctx, out)
 	if dust ~= nil then out[#out + 1] = S.intent(ctx, "dust", 0.8, dust.why, S.CastAct, { order = dust }, 0.4) end
 	local smoke = R.TeamSmoke(ctx)
 	if smoke ~= nil then out[#out + 1] = S.intent(ctx, "smoke", 0.78, "team smoke", S.CastAct, { order = smoke }, 0.4) end
+	-- (prolane PL-TP) an ally caught far away: TP in
+	if U.every(m, "pltp", 0.5) then
+		local tp = PL.TpSave(ctx)
+		if tp ~= nil then out[#out + 1] = tp end
+	end
+	PL.Itemize(ctx)
 	local k = S.Task(ctx)
 	if k ~= nil then
 		out[#out + 1] = S.TaskIntent(ctx, k)
@@ -193,6 +204,25 @@ function R.NewTask(ctx, out)
 			return
 		end
 	end
+	-- (prolane PL-PULLGATE, pull4) the pos 4 pulls our camp by its lane too, when nobody can contest it
+	if laning and PL.on("pull4") and U.every(m, "pull", 0.5) then
+		local force = PL.SpikeSoon(ctx) ~= nil
+		local p, why = S.PullPlan(ctx, ctx.lane, { force = force })
+		if p ~= nil and PL.CanPull(ctx, p) then
+			S.StartTask(ctx, "pull", U.knob("sup_pull_score", 0.6), "pull " .. tostring(p.camp.type) .. (force and " (their spike)" or ""), PL.PullAct, p, 30)
+			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
+			return
+		end
+	end
+	-- (prolane PL-SENTRY) a sentry in their big pull camp
+	if laning and U.every(m, "senbig", 1.0) then
+		local w = PL.SentryBig(ctx)
+		if w ~= nil then
+			S.StartTask(ctx, "ward", w.score, "sentry their big camp", V.WardAct, w, 35)
+			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
+			return
+		end
+	end
 	-- block their pull camp (we lane against their safe lane)
 	if laning and U.every(m, "block", 1.0) then
 		local b = S.BlockPlan(ctx)
@@ -204,10 +234,24 @@ function R.NewTask(ctx, out)
 	end
 	if U.every(m, "stack", 1.0) then
 		local opts = { rate = laning and U.knob("sup4_stack_lane", 0.6) or U.knob("sup4_stack_mid", 0.8), enemyCamps = (t > 1200) }
+		if laning then opts = PL.CycleStackOpts(ctx, opts) end
 		local st = S.StackPlan(ctx, opts)
 		if st ~= nil then
-			S.StartTask(ctx, "stack", U.knob("sup_stack_score", 0.55), "stack " .. tostring(st.camp.type), S.StackAct, st, 35)
+			local sc = (opts.cycle and U.knob("kl_pl_cycle_stack_score", 0.62)) or U.knob("sup_stack_score", 0.55)
+			S.StartTask(ctx, "stack", sc, "stack " .. tostring(st.camp.type) .. (opts.cycle and " (cycle)" or ""), S.StackAct, st, 35)
 			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
+			return
+		end
+	end
+	-- (prolane PL-CYCLE) the power rune after the stack
+	if U.every(m, "cyrune", 0.5) then
+		local r = PL.CycleRune(ctx)
+		if r ~= nil then
+			S.StartTask(ctx, "rune", U.knob("kl_pl_cycle_rune_score", 0.62), string.format("rune %d:%02d", floor(r.at / 60), r.at % 60),
+				PL.RuneAct, { rune = r.rune, at = r.at, runeKind = "power", loc = r.loc }, 25)
+			local it = S.TaskIntent(ctx, S.Task(ctx))
+			it.loc = r.loc
+			out[#out + 1] = it
 			return
 		end
 	end
@@ -248,7 +292,7 @@ function R.Lane(ctx)
 	local plan = S.LanePlan(ctx, S.Partner(ctx))
 	-- the offlane support plays the lane harder than the pos 5: it is there to make the enemy carry's life hard
 	plan.harass = U.clamp(plan.harass + U.knob("sup4_harass_add", 0.1), 0, 0.95)
-	return plan
+	return PL.SupportLane(ctx, plan)
 end
 
 function R.FarmRoute(ctx) return S.FarmRoute(ctx) end

@@ -565,7 +565,10 @@ function M.Decide(bot)
 		local cap = U.knob("kl_lane_cap", 0.45)
 		for i = nCore + 1, #out do
 			local it = out[i]
+			-- (prolane) `lanePlay`: a lane move a role makes on purpose (a pull, a camp block, the rune at 6, the mid's
+			-- after-push choice); knob kl_lane_play 0 caps those too.
 			local free = it.urgent or (it.kind == "rune" and ctx.pos == 2) or (ctx.pos >= 4 and it.src ~= "team")
+				or (it.lanePlay == true and it.src == "role" and U.knob("kl_lane_play", 1) == 1)
 			if not free and (it.score or 0) > cap then
 				it.capped = it.score
 				it.score = cap

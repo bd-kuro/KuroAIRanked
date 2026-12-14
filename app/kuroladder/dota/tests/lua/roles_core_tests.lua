@@ -551,6 +551,7 @@ local function gankFight()
 end
 T["P2-GANK a side-lane kill after level 6"] = function()
 	local ctx = midCtx2({ time = 500, level = 7 })
+	E.C.KuroKnobs.kl_pl_rotate = 0          -- the rotation gate (prolane PL-AFTER) has its own tests
 	E.ally(ctx, { pos = 1, loc = V(2800, -6000, 0) })
 	local v = E.enemy(ctx, { loc = V(3000, -6200, 0), name = "npc_dota_hero_lion" })
 	gankFight()
@@ -562,11 +563,13 @@ T["P2-GANK a side-lane kill after level 6"] = function()
 end
 T["P2-SPIKE no window before 6 without a rune or an item; a haste rune opens it"] = function()
 	local ctx = midCtx2({ time = 300, level = 4 })
+	E.C.KuroKnobs.kl_pl_rotate = 0          -- prolane: no rotation before 6 at all (PL-AFTER tests)
 	E.ally(ctx, { pos = 1, loc = V(2800, -6000, 0) })
 	E.enemy(ctx, { loc = V(3000, -6200, 0) })
 	gankFight()
 	local none = P2.GankIntent(ctx)
 	local ctx2 = midCtx2({ time = 300, level = 4, mods = { modifier_rune_haste = true } })
+	E.C.KuroKnobs.kl_pl_rotate = 0
 	E.ally(ctx2, { pos = 1, loc = V(2800, -6000, 0) })
 	E.enemy(ctx2, { loc = V(3000, -6200, 0) })
 	local it = P2.GankIntent(ctx2)

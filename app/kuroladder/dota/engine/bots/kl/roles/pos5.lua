@@ -6,6 +6,8 @@
 local U = require(GetScriptDirectory() .. "/kl/util")
 local S = require(GetScriptDirectory() .. "/kl/roles/support")
 local V = require(GetScriptDirectory() .. "/kl/roles/vision")
+local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
+local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
 local R = {}
 R.pos = 5
 local max, min = math.max, math.min
@@ -22,6 +24,12 @@ function R.Propose(ctx, out)
 	end
 	local dust = S.Dust(ctx)
 	if dust ~= nil then out[#out + 1] = S.intent(ctx, "dust", 0.8, dust.why, S.CastAct, { order = dust }, 0.4) end
+	-- (prolane PL-TP) an ally caught far away: TP in
+	if U.every(m, "pltp", 0.5) then
+		local tp = PL.TpSave(ctx)
+		if tp ~= nil then out[#out + 1] = tp end
+	end
+	PL.Itemize(ctx)
 	local k = S.Task(ctx)
 	if k ~= nil then
 		out[#out + 1] = S.TaskIntent(ctx, k)
@@ -43,10 +51,19 @@ function R.NewTask(ctx, out)
 	end
 	-- the pull (laning, in our safe lane)
 	if laning and U.every(m, "pull", 0.5) then
-		local p, why = S.PullPlan(ctx, ctx.lane)
+		local p, why = R.Pull(ctx)
 		m.lastPull = why
 		if p ~= nil then
-			S.StartTask(ctx, "pull", U.knob("sup_pull_score", 0.6), "pull " .. tostring(p.camp.type), S.PullAct, p, 25)
+			S.StartTask(ctx, "pull", U.knob("sup_pull_score", 0.6), "pull " .. tostring(p.camp.type) .. (p.force and " (their spike)" or ""), PL.PullAct, p, 30)
+			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
+			return
+		end
+	end
+	-- (prolane PL-SENTRY) a sentry in their big pull camp
+	if laning and U.every(m, "senbig", 1.0) then
+		local w = PL.SentryBig(ctx)
+		if w ~= nil then
+			S.StartTask(ctx, "ward", w.score, "sentry their big camp", V.WardAct, w, 35)
 			out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
 			return
 		end
@@ -86,14 +103,21 @@ function R.NewTask(ctx, out)
 			opts.near = ctx.me.loc
 			if S.front(ctx, ctx.lane) < U.knob("sup_stack_front", 0.5) then opts = nil end
 		end
+		if laning then opts = PL.CycleStackOpts(ctx, opts) end
 		if opts ~= nil then
 			local st = S.StackPlan(ctx, opts)
 			if st ~= nil then
-				S.StartTask(ctx, "stack", U.knob("sup_stack_score", 0.55), "stack " .. tostring(st.camp.type), S.StackAct, st, 35)
+				local sc = (opts.cycle and U.knob("kl_pl_cycle_stack_score", 0.62)) or U.knob("sup_stack_score", 0.55)
+				S.StartTask(ctx, "stack", sc, "stack " .. tostring(st.camp.type) .. (opts.cycle and " (cycle)" or ""), S.StackAct, st, 35)
 				out[#out + 1] = S.TaskIntent(ctx, S.Task(ctx))
 				return
 			end
 		end
+	end
+	-- (prolane PL-CYCLE) the power rune after the stack
+	if U.every(m, "cyrune", 0.5) then
+		local r = R.CycleRune(ctx)
+		if r ~= nil then out[#out + 1] = r return end
 	end
 	-- the shrine and the lotuses on our side
 	if U.every(m, "shrine", 2.0) then
@@ -119,6 +143,28 @@ function R.NewTask(ctx, out)
 	end
 end
 
+-- The pull: the support layer's plan, gated by prolane (PL-PULLGATE: nobody of theirs can contest; PL-SPIKE: before
+-- their spike the pull goes whatever the rating's pull roll says, once the spike was noticed).
+function R.Pull(ctx)
+	local force = PL.SpikeSoon(ctx) ~= nil
+	local p, why = S.PullPlan(ctx, ctx.lane, { force = force })
+	if p == nil then return nil, why end
+	local ok, w2 = PL.CanPull(ctx, p)
+	if not ok then return nil, w2 end
+	p.force = force
+	return p, why
+end
+-- the rune trip of the 5:00 cycle as a task
+function R.CycleRune(ctx)
+	local r = PL.CycleRune(ctx)
+	if r == nil then return nil end
+	S.StartTask(ctx, "rune", U.knob("kl_pl_cycle_rune_score", 0.62), string.format("rune %d:%02d", math.floor(r.at / 60), r.at % 60),
+		PL.RuneAct, { rune = r.rune, at = r.at, runeKind = "power", loc = r.loc }, 25)
+	local it = S.TaskIntent(ctx, S.Task(ctx))
+	it.loc = r.loc
+	return it
+end
+
 -- the core furthest from help, when it is out farming a lane: the support stands behind it
 function R.Escort(ctx)
 	local best, bv
@@ -141,7 +187,7 @@ function R.Escort(ctx)
 end
 
 function R.Lane(ctx)
-	return S.LanePlan(ctx, S.Partner(ctx))
+	return PL.SupportLane(ctx, S.LanePlan(ctx, S.Partner(ctx)))
 end
 
 function R.FarmRoute(ctx) return S.FarmRoute(ctx) end
@@ -149,7 +195,9 @@ function R.FarmRoute(ctx) return S.FarmRoute(ctx) end
 function R.Weights(ctx)
 	local t = ctx.t or DotaTime()
 	local sac = S.C(ctx, "sacrifice")
-	return { lane = 1, farm = 1 - 0.5 * sac, fight = 1, push = 0.85, defend = 1.1, rune = (t < 60) and 1.2 or 0.8, gank = 0.7, roshan = 1,
+	local rune = (t < 60) and 1.2 or 0.8
+	if PL.on("cycle") and t >= U.knob("kl_pl_cycle_from", 300) and t <= U.knob("kl_pl_cycle_until", 900) then rune = 1 end
+	return { lane = 1, farm = 1 - 0.5 * sac, fight = 1, push = 0.85, defend = 1.1, rune = rune, gank = 0.7, roshan = 1,
 		base = U.knob("sup_base_w", 0.85) }
 end
 

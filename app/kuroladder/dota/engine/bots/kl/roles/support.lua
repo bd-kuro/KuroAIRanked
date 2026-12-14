@@ -408,7 +408,8 @@ end
 -- When the pull is worth doing: in lane, our wave would otherwise push out (the meeting point is at or past the
 -- middle), the camp is ours to pull this minute, the core can be left for ~12 s, and nobody waits at the camp.
 -- Pull at x:15 / x:45 (the standard timings), earlier by the walk, later or earlier by the timing error.
-function S.PullPlan(ctx, lane)
+-- opts.force (prolane PL-SPIKE: a pull before their spike, already decided on the rating): no pullRate roll.
+function S.PullPlan(ctx, lane, opts)
 	local t, minute, sec = S.clock(ctx)
 	if t < U.knob("sup_pull_from", 75) or t > U.knob("sup_pull_until", 720) then return nil, "time" end
 	local pc = S.PullCamp(ctx, lane or ctx.lane)
@@ -438,7 +439,7 @@ function S.PullPlan(ctx, lane)
 	local core = S.Partner(ctx)
 	if core ~= nil and core.loc ~= nil and core.hpPct ~= nil and core.hpPct < U.knob("sup_pull_core_hp", 0.35) then return nil, "core low" end
 	if S.danger(ctx, camp.loc, 900) * S.C(ctx, "missingCare") > U.knob("sup_pull_risk", 0.6) then return nil, "risky" end
-	if not S.roll(ctx, "pull" .. spawnMinute .. half, S.C(ctx, "pullRate"), 25) then return nil, "skipped" end
+	if not (opts and opts.force) and not S.roll(ctx, "pull" .. spawnMinute .. half, S.C(ctx, "pullRate"), 25) then return nil, "skipped" end
 	local err = S.noise(ctx, "pullT", 30) * S.C(ctx, "timeErr")
 	return { camp = camp, to = pc.to, hitAt = window + err, minute = spawnMinute, front = front }, "pull"
 end
@@ -977,7 +978,7 @@ end
 
 -- Intent kinds the core knows (they get its mode name, situation and the role's weight); the rest are "custom"
 -- with the mode name they report (INTERFACES rev 2, item 7).
-local KINDS = { ward = true, deward = true, pull = true, stack = true, gank = true }
+local KINDS = { ward = true, deward = true, pull = true, stack = true, gank = true, rune = true }
 local MODEKIND = { save = "attack", dust = "attack", smoke = "roam", block = "farm", shrine = "rune", lotus = "rune" }
 function S.intent(ctx, label, score, why, act, data, ttl)
 	local kind = KINDS[label] and label or "custom"

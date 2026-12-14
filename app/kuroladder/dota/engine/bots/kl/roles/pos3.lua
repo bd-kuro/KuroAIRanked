@@ -8,6 +8,7 @@
 -- P3-SPACE P3-FIGHT P3-INIT P3-TORMENTOR P3-OUTPOST
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
+local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
 local R = {}
 R.pos = 3
 local max, min = math.max, math.min
@@ -51,7 +52,8 @@ function R.Lane(ctx)
 		plan = { posture = "trade", lastHit = 0.9, deny = 0.8, harass = 0.4, equilibrium = "hold", standOff = 0 }
 	end
 	plan.harass = plan.harass * (0.6 + 0.8 * (ctx.P.aggr or 0.5))
-	return plan
+	-- (prolane) PL-RECOVER, PL-SPIKE
+	return PL.OffLane(ctx, plan, st)
 end
 
 -- the enemy tower in this lane is close to where the waves meet: the lane is frozen on their side
@@ -258,7 +260,10 @@ function R.Propose(ctx, out)
 		end
 		local p = pullIntent(ctx)
 		if p ~= nil then out[#out + 1] = p end
+		-- (prolane) PL-RECOVER: the recovery pull, then the push after 6 or a gank
+		PL.OffPropose(ctx, out)
 	end
+	PL.Itemize(ctx)
 	local s = shrineIntent(ctx)
 	if s ~= nil then out[#out + 1] = s end
 	local l = lotusIntent(ctx)
