@@ -26,7 +26,8 @@
 --   offlane PL-RECOVER (recover)     losing lane: clear the wave, pull, hold by our tower until 6 or a gank, then push
 --   all     PL-ITEMS (items)         the early slots by the lane: stronger = boots + an aggressive item, weaker = boots,
 --                                    armour and regen; Quelling Blade for a melee mid (qb)
---           PL-SPIKE (spike)         before their spike (both laners at 3 first, or a known item): skip the wave
+--           PL-SPIKE (spike)         before their spike (both laners at 3 first, or we a level behind both, or a
+--                                    lane item; not a starting item such as Blood Grenade): skip the wave
 --                                    (cores: experience only) or pull it (supports)
 -- Rating: every rule goes through PL.does (a held roll from kl_pl_lo at nerve 0 to kl_pl_hi at nerve 1) and PL.late
 -- (seconds late, 0 at nerve 1); nerve is the core's Rating.Nerve (INTERFACES rev 14). kl_perfect: always, on time.
@@ -133,7 +134,7 @@ end
 
 local function armorMul(a) a = a or 0 return 1 - (0.06 * a) / (1 + 0.06 * abs(a)) end
 local SPIKE_ITEMS = { item_orb_of_venom = 0.12, item_orb_of_corrosion = 0.15, item_blight_stone = 0.06, item_phase_boots = 0.1,
-	item_blood_grenade = 0.08, item_urn_of_shadows = 0.08, item_maelstrom = 0.15, item_power_treads = 0.06, item_wind_lace = 0.03 }
+	item_urn_of_shadows = 0.08, item_maelstrom = 0.15, item_power_treads = 0.06, item_wind_lace = 0.03 }
 PL.SPIKE_ITEMS = SPIKE_ITEMS
 -- Stat and item edge of this bot against one enemy as last seen: log of (damage x health) against theirs, the
 -- level gap, and the lane items seen on it. > 0: stronger.
@@ -302,7 +303,7 @@ function PL.SpikeSoon(ctx)
 	end
 	local why
 	if #foes >= 2 and lo >= 3 and mine < 3 then why = "both at 3"
-	elseif #foes >= 2 and lo == 2 and mine <= 2 and t > U.knob("kl_pl_spike_l2", 140) then why = "both nearly 3"
+	elseif #foes >= 2 and lo >= 2 and mine <= 1 and t > U.knob("kl_pl_spike_l2", 140) then why = "a level behind both"
 	elseif item ~= nil and not (m.spikeSeen and m.spikeSeen[item]) then why = item:gsub("item_", "") end
 	if why == nil then return nil end
 	if item ~= nil then m.spikeSeen = m.spikeSeen or {} m.spikeSeen[item] = true end
@@ -357,6 +358,12 @@ function PL.NearSix(ctx)
 	if not PL.on("lvl6") then return false end
 	if (ctx.me.level or 1) ~= 5 then return false end
 	local need = CC.call(ctx.bot, "GetXPNeededToLevel")
+	-- (review 12) once per game: what the API answers, so a real game tells a missed roll from a nil
+	local m = PL.mem(ctx)
+	if not m.xpNoted then
+		m.xpNoted = true
+		PL.note(ctx, "xp", "level 5: GetXPNeededToLevel = " .. tostring(need), 1)
+	end
 	if type(need) ~= "number" or need > U.knob("kl_pl_six_xp", 160) then return false end
 	local t = ctx.t or DotaTime()
 	local kind, at = CC.NextRune(t, 0)
@@ -1009,7 +1016,7 @@ function PL.OffState(ctx, st)
 		return "recover"
 	end
 	if m.pushUntil ~= nil and t < m.pushUntil then return "push" end
-	if m.loseT > U.knob("kl_pl_recover_s", 15) and (ctx.me.level or 1) < 6 and PL.does(ctx, "recover", 0.2, 0.95, 30) then
+	if t >= U.knob("kl_pl_recover_from", 180) and m.loseT > U.knob("kl_pl_recover_s", 15) and (ctx.me.level or 1) < 6 and PL.does(ctx, "recover", 0.2, 0.95, 30) then
 		m.recover = true
 		PL.note(ctx, "recover", "lane can't be won: recovery plan", 30)
 		return "recover"
