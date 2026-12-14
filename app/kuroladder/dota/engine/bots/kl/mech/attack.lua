@@ -83,6 +83,7 @@ function M.Committed(ctx)
 			s.animAt = max(t, s.ready) + U.turnTime(ctx.bot, tl, ctx.turnRate) * 1.5
 			s.heldAt = t
 		elseif t > s.startedAt + 3 then
+			ctx.mem.dropWhy = "reach"
 			M.Drop(ctx)
 			return false
 		else
@@ -96,6 +97,7 @@ function M.Committed(ctx)
 			return false
 		end
 		if t <= s.animAt + ctx.me.ap + 0.8 then return true end      -- still in reach: a slow turn, the swing is on its way
+		ctx.mem.dropWhy = "slow"
 		M.Drop(ctx)
 		return false
 	end
@@ -181,6 +183,7 @@ function M.TryOpen(ctx, target, kind)
 	local m = ctx.mem
 	if m.try ~= nil then
 		if m.try.target == target and m.try.kind == kind then return end      -- the same try, ordered again
+		m.dropWhy = "swap"
 		M.TryClose(ctx, "dropped")
 	end
 	if kind == "lh" then ctx.stats.lhTried = ctx.stats.lhTried + 1 else ctx.stats.denyTried = ctx.stats.denyTried + 1 end
@@ -196,6 +199,13 @@ function M.TryClose(ctx, outcome, diedAt, unsure)
 	local st = ctx.stats
 	local key = (tr.kind == "deny" and "dn_" or "lh_") .. outcome
 	st[key] = (st[key] or 0) + 1
+	-- why a planned hit was given up: the intent changed / the plan no longer held / another target took the order /
+	-- never got in reach / the swing never came / four seconds passed / other
+	if outcome == "dropped" then
+		local w = m.dropWhy or "other"
+		st["drop_" .. w] = (st["drop_" .. w] or 0) + 1
+	end
+	m.dropWhy = nil
 	if (outcome == "late" or outcome == "lost") and diedAt ~= nil then
 		st.tryErrN = (st.tryErrN or 0) + 1
 		st.tryErrSum = (st.tryErrSum or 0) + (tr.land - diedAt)
@@ -246,7 +256,14 @@ function M.TryStep(ctx)
 		if t - tr.diedAt > 0.25 then return M.TryClose(ctx, "lost", tr.diedAt) end
 		return
 	end
-	if not mine or t - tr.at > 4 then return M.TryClose(ctx, "dropped") end
+	if not mine or t - tr.at > 4 then
+		if mine then m.dropWhy = "time"
+		elseif m.dropWhy == nil then
+			local k = ctx.intent and ctx.intent.kind or "?"
+			m.dropWhy = (k ~= "lane") and "intent" or (s.target ~= nil and "swap" or "other")
+		end
+		return M.TryClose(ctx, "dropped")
+	end
 end
 -- A swing ordered by something else (an attack-modifier spell cast on the target): take it as ours.
 function M.Note(ctx, target, kind)
@@ -435,6 +452,7 @@ function M.LastHit(ctx, plan)
 	-- walking up to a creep that is no longer there to take: drop it (the caller's next move replaces the order)
 	if s.target ~= nil and not s.fired and (s.kind == "lh" or s.kind == "deny" or s.kind == "prime") then
 		if M.Committed(ctx) then return "swing" end
+		ctx.mem.dropWhy = "replan"
 		M.Drop(ctx)
 	end
 	if prepEnemy ~= nil then return "prep", prepEnemy, prepEnemyWait end

@@ -176,7 +176,8 @@ local function laneEnd(ctx)
 		local ok, v = pcall(S.LaneEnd, ctx.bot)
 		if ok and type(v) == "number" then return v end
 	end
-	return (ctx.pos <= 3) and 600 or 480
+	-- (L8: the supports' lane ended at 8:00 and they fought on odds alone from then on. Will's rule: ten minutes.)
+	return U.knob("kl_lane_end", 600)
 end
 
 -- The core's own intents.
@@ -208,6 +209,25 @@ local function coreIntents(ctx, out)
 				m.laneCareful = GameTime() + U.knob("kl_lane_careful_s", 3)
 			end
 		end
+		-- (L8: about 20 kills by 10:00, the safe-lane carries died four times each. The enemy goes on a hero under
+		-- 55% health once its kill chance is 0.7; the hero stood there until it did.) Exposed = under 60% health
+		-- with heroes in sight who can take what is left within a stun and three seconds. An exposed hero stands
+		-- out of everyone's reach (Move.LaneSpot), does not walk in, and goes home early if it has nothing to
+		-- heal with.
+		if inLane and not F.shouldFight and me.hpPct < U.knob("kl_exposed_hp", 0.6) then
+			local pot = 0
+			for _, v in ipairs(ctx.foes) do
+				if v.live and v.loc and U.dist(v.loc, me.loc) < U.knob("kl_exposed_radius", 1500) then
+					local pw = v.power
+					if pw ~= nil then pot = pot + (pw.burst or 0) + (pw.dps or 0) * (3 + math.min(2, pw.lock or 0))
+					else pot = pot + 100 + 50 * (v.level or 1) + 150 end
+				end
+			end
+			if pot > me.hp * U.knob("kl_exposed", 0.7) then
+				m.exposed = GameTime() + U.knob("kl_exposed_s", 2.5)
+				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 3)
+			end
+		end
 		-- focused in lane = stand well back for a while (the lane executor's careful spot), not a walk to the tower
 		if inLane and focused then
 			m.laneCareful = GameTime() + U.knob("kl_lane_focus_s", 6)
@@ -228,6 +248,7 @@ local function coreIntents(ctx, out)
 	-- Home at 22% health; or at 35% when it has just had to run for its life and has nothing to heal with.
 	local healFrom = U.knob("kl_heal_hp", 0.22) + 0.1 * (1 - (P.aggr or 0.5)) - 0.05
 	if m.ranAt ~= nil and GameTime() - m.ranAt < 10 and GameTime() >= m.ranAt then healFrom = math.max(healFrom, U.knob("kl_heal_after_run", 0.3)) end
+	if m.exposed ~= nil and GameTime() < m.exposed then healFrom = math.max(healFrom, U.knob("kl_heal_exposed", 0.4)) end
 	-- something to heal with in the bag, or a salve on the courier's way (own/shop sets regenDue)
 	local function hasRegen()
 		for _, n in ipairs({ "item_flask", "item_tango", "item_bottle", "item_faerie_fire", "item_magic_wand", "item_magic_stick" }) do
@@ -357,7 +378,7 @@ function M.Decide(bot)
 	m.decAt = t
 	if not bot:IsAlive() then
 		m.modeKind, m.intent, m.combo, m.healing = nil, nil, nil, false
-		if m.try ~= nil and m.ctx ~= nil then pcall(Attack.TryClose, m.ctx, "dropped") end
+		if m.try ~= nil and m.ctx ~= nil then m.dropWhy = "dead" pcall(Attack.TryClose, m.ctx, "dropped") end
 		Stats.Clock(bot, nil, "dead", m.deadAt and (t - m.deadAt) or 0)
 		if m.ctx ~= nil then pcall(Stats.Tick, m.ctx) end          -- (review 4: a dead bot printed its minute line late)
 		m.deadAt = t

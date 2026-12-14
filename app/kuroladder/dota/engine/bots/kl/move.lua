@@ -245,6 +245,24 @@ function M.LaneSpot(ctx, plan, focus)
 			end
 		end
 	end
+	-- exposed (brain: they can kill what is left of it): out of the reach of every hero it sees, by more than a
+	-- step, and no clamp back to the creeps
+	local exposed = ctx.mem.exposed ~= nil and GameTime() < ctx.mem.exposed
+	if exposed then
+		for _, v in ipairs(ctx.foes) do
+			if v.live and v.loc then
+				local keep = max(v.range or 150, U.knob("kl_exposed_cast", 600)) + U.knob("kl_exposed_keep", 250)
+				local d = U.dist(spot, v.loc)
+				if d < keep then spot = U.away(spot, v.loc, keep - d) pushed = true end
+			end
+		end
+		-- and not forward of where it stands now, toward them
+		if base ~= nil and U.dist(spot, base) > U.dist(me.loc, base) + 150 then
+			for _, v in ipairs(ctx.foes) do
+				if v.live and v.loc and U.dist(spot, v.loc) < U.dist(me.loc, v.loc) and U.dist(me.loc, v.loc) < 1100 then spot = me.loc break end
+			end
+		end
+	end
 	if careful then
 		for _, v in ipairs(ctx.foes) do
 			if v.live and v.loc then
