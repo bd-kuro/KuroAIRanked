@@ -206,7 +206,9 @@ function M.lane(ctx, intent)
 		if back and (ctx.pos or 1) <= 3 then
 			-- (arena at 6000: forcing a hurt 1v2 offlaner back onto the wave cost him a death more per lane;
 			-- the role's stand-back is only overridden while the bot has over 60% of its health)
-			if Brain.AwayOver(ctx) and not ctx.mem.killable and me.hpPct > U.knob("kl_away_role_hp", 0.6) then
+			-- (knob kl_away_role, OFF: with it on, four seeds at 6000 gave the offlaner 2.2 deaths against 1.5 and
+			-- the carry 19% away against 12%. The role's seconds are booked and shown either way.)
+			if U.knob("kl_away_role", 0) == 1 and Brain.AwayOver(ctx) and not ctx.mem.killable and me.hpPct > U.knob("kl_away_role_hp", 0.6) then
 				if plan.posture == "safe" then plan.posture = "farm" end
 				plan.standOff = 0
 				if plan.lastHit ~= nil and plan.lastHit < 1 then plan.lastHit = 1 end
@@ -264,7 +266,7 @@ function M.lane(ctx, intent)
 	plan.overrun = (nA == 0 and nE >= 3) or (nA <= 1 and nE >= 5)
 	local exposed = ctx.mem.exposed ~= nil and GameTime() < ctx.mem.exposed
 	plan.exposed = exposed
-	plan.noWalk = plan.overrun and me.melee and not (require(GetScriptDirectory() .. "/kl/brain").AwayOver(ctx) and not ctx.mem.killable) and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
+	plan.noWalk = plan.overrun and me.melee and not (U.knob("kl_away_role", 0) == 1 and require(GetScriptDirectory() .. "/kl/brain").AwayOver(ctx) and not ctx.mem.killable) and Threat.Tower(ctx, ctx.towers.ally, me.loc) == 0 and not (ctx.towers.ally ~= nil and U.dist(ctx.towers.ally:GetLocation(), me.loc) < 900)
 	-- the wave has turned on the bot: two or more creeps hitting it is a trade no last hit pays for. Walk out of
 	-- their reach (they let go and go back to the creeps), unless it is healthy and only two are on it.
 	local onMe = 0
