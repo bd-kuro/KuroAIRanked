@@ -3,8 +3,8 @@
   "name": "kuroladder",
   "main": "src/index.js",
   "compatibility_date": "2025-11-01",
-  // No database id on purpose: Cloudflare creates the database on the first deploy.
-  "d1_databases": [{ "binding": "DB" }],
+  // The shared ladder's database, pinned by id so a renamed Worker keeps the same data (RENAME.md).
+  "d1_databases": [{ "binding": "DB", "database_name": "kuroladder-db", "database_id": "2cb810b1-f733-4b94-95a1-9ad140e40057" }],
   // Workers AI writes the bot conversations for general chat (src/convos.js). Without it the service works as before.
   "ai": { "binding": "AI" },
   "triggers": { "crons": ["* * * * *"] },
