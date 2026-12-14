@@ -93,7 +93,12 @@ local function apiShots(target, t)
 			local okD, dmg = pcall(c.GetAttackDamage, c)
 			if okS and okD and type(speed) == "number" and speed > 0 and type(dmg) == "number" then
 				local d = max(0, U.dist(p.location, tl) - U.hull(target))
-				out[#out + 1] = { land = t + d / speed, dmg = physical(target, dmg), from = c }
+				local launch = nil
+				if c:IsTower() then
+					local okL, cl = pcall(c.GetLocation, c)
+					if okL and cl ~= nil then launch = t - U.dist(cl, p.location) / speed end
+				end
+				out[#out + 1] = { land = t + d / speed, dmg = physical(target, dmg), from = c, launch = launch }
 			end
 		end
 	end
@@ -157,7 +162,7 @@ function M.Timeline(bot, target, horizon, except)
 	if T.cacheAt ~= t then T.cache = setmetatable({}, { __mode = "k" }) T.cacheAt = t end
 	local key = target
 	local have = T.cache[key]
-	if have ~= nil and have.h >= horizon and have.ex == except then return have.ev end
+	if have ~= nil and have.h >= horizon and have.ex == except and have.inner == (T.inNext or false) then return have.ev end
 	local ev = {}
 	local stop = t + horizon
 	local api = apiShots(target, t)
@@ -167,6 +172,13 @@ function M.Timeline(bot, target, horizon, except)
 		for i = 1, #api do
 			local s = api[i]
 			if s.land <= stop and s.from ~= except then ev[#ev + 1] = { s.land, s.dmg } end
+			-- A tower's rhythm from its own projectile (review 14: in the T19 replay a tower's last-attack time is
+			-- not its launch moment, so "last + seconds per attack" put its next shot in the wrong place). The shot
+			-- in the air says when it left: now minus the way it has come over its speed.
+			if s.launch ~= nil and U.knob("kl_tower_phase", 1) == 1 then
+				local rec = T.att[s.from]
+				if rec ~= nil and (rec.launch == nil or s.launch > rec.launch + 0.3) then rec.launch = s.launch end
+			end
 		end
 	else
 		for i = 1, #T.shots do
@@ -194,6 +206,11 @@ function M.Timeline(bot, target, horizon, except)
 					if rec.cyc < ap and (ap - rec.cyc) * spa > U.knob("kl_pred_now", 0.02) then fire = t + (ap - rec.cyc) * spa
 					elseif rec.cyc < ap then fire = t unsureNow = true
 					else fire = t + (1 - rec.cyc + ap) * spa end
+				elseif rec.launch ~= nil and a:IsTower() and t - rec.launch < spa * 2.5 then
+					-- a tower: from the launches its projectiles showed (not its reported last-attack time); on a
+					-- target it has just turned to, its swing begins then and the shot leaves one attack point later
+					fire = max(rec.launch + spa, rec.since + ap)
+					while fire < t - 0.02 do fire = fire + spa end
 				elseif rec.last > 0 and t - rec.last < spa then fire = rec.last + spa      -- its rhythm on this target
 				else fire = max(t, rec.since + ap) end                                -- just turned on it: first swing
 				local speed = projSpeed(a)
@@ -214,45 +231,75 @@ function M.Timeline(bot, target, horizon, except)
 			end
 		end
 	end
-	-- A tower's NEXT target (review 13: priming fired only once the tower was already on the creep; 20 creeps died
-	-- to towers at a core's feet). A tower in range that is shooting another creep will turn to the creep of that
-	-- side nearest to it when the one it has is dead: if that is this creep, its shots are counted from then.
-	for a, rec in pairs(T.att) do
-		if rec.at == t and U.valid(a) and a:IsTower() and rec.target ~= nil and rec.target ~= target and U.valid(rec.target)
-			and not rec.target:IsHero() and rec.target:GetTeam() == target:GetTeam() then
-			local al = a:GetLocation()
-			local range = a:GetAttackRange() + U.hull(a) + U.hull(target)
-			local dT = U.dist(al, tl)
-			if dT <= range then
-				-- is `target` the nearest other creep of its side to the tower?
-				local nearest = true
-				local okN, list = pcall(a.GetNearbyLaneCreeps, a, 900, true)
-				if okN and type(list) == "table" then
-					for _, c in ipairs(list) do
-						if c ~= target and c ~= rec.target and U.valid(c) and c:GetTeam() == target:GetTeam() and U.dist(c:GetLocation(), al) < dT - 10 then nearest = false break end
+	-- A tower's NEXT target (review 13: priming fired only once the tower was already on the creep; review 14: in 18
+	-- of 24 real tower kills that needed a prime the core never hit that creep). A tower in range that is shooting
+	-- another unit of this creep's side turns, when that one dies, to the next by the game's order: a unit attacking
+	-- the tower, then one attacking an ally of the tower, then the nearest (T19: 90% of switches went to the nearest
+	-- enemy creep, every switch came after the old target died). If that is this creep, the tower's shots are counted
+	-- from the moment its present target dies by its own timeline (all the damage on it, not the tower's alone).
+	if U.knob("kl_tower_next", 1) == 1 and not T.inNext then
+		for a, rec in pairs(T.att) do
+			if rec.at == t and U.valid(a) and a:IsTower() and rec.target ~= nil and rec.target ~= target and U.valid(rec.target)
+				and rec.target:GetTeam() == target:GetTeam() and a:GetTeam() ~= target:GetTeam() then
+				local al = a:GetLocation()
+				local reachOf = function(u) return a:GetAttackRange() + U.hull(a) + U.hull(u) end
+				local dT = U.dist(al, tl)
+				if dT <= reachOf(target) then
+					local function class(u)
+						local okT, tg = pcall(u.GetAttackTarget, u)
+						if not okT or tg == nil then return 3 end
+						if tg == a then return 1 end
+						if tg:GetTeam() == a:GetTeam() then return 2 end
+						return 3
 					end
-				end
-				if nearest then
-					local spa = max(0.3, a:GetSecondsPerAttack())
-					local dmgX = physical(rec.target, a:GetAttackDamage())
-					local shots = math.ceil(max(1, rec.target:GetHealth()) / max(1, dmgX))
-					local first = (rec.last > 0 and t - rec.last < spa) and (rec.last + spa) or (t + a:GetAttackPoint())
-					local speed = projSpeed(a)
-					local fly = speed > 0 and max(0, dT - U.hull(target)) / speed or 0
-					local dmg = physical(target, a:GetAttackDamage())
-					local fire = first + shots * spa
-					local guard = 0
-					while fire + fly <= stop and guard < 6 do
-						ev[#ev + 1] = { fire + fly, dmg }
-						fire = fire + spa
-						guard = guard + 1
+					local myC = class(target)
+					local nearest = true
+					local enemies = target:GetTeam() ~= bot:GetTeam()
+					local okN, list = pcall(bot.GetNearbyLaneCreeps, bot, 1600, enemies)
+					if okN and type(list) == "table" then
+						for _, c in ipairs(list) do
+							if c ~= target and c ~= rec.target and U.valid(c) and U.dist(c:GetLocation(), al) <= reachOf(c) then
+								local cc = class(c)
+								if cc < myC or (cc == myC and U.dist(c:GetLocation(), al) < dT - 10) then nearest = false break end
+							end
+						end
+					end
+					if nearest then
+						local spa = max(0.3, a:GetSecondsPerAttack())
+						local ap = a:GetAttackPoint()
+						-- when does the present target die? its own timeline (one level deep)
+						T.inNext = true
+						local okE, evX = pcall(M.Timeline, bot, rec.target, horizon, nil)
+						T.inNext = false
+						local dieAt = nil
+						if okE and type(evX) == "table" then
+							local h = rec.target:GetHealth()
+							for k = 1, #evX do
+								h = h - evX[k][2]
+								if h <= 0 then dieAt = evX[k][1] break end
+							end
+						end
+						if dieAt ~= nil then
+							local launch = rec.launch or ((rec.last > 0) and rec.last) or (t - spa)
+							local fire = max(dieAt + ap, launch + spa)
+							while fire < dieAt + ap - 1e-6 do fire = fire + spa end
+							local speed = projSpeed(a)
+							local fly = speed > 0 and max(0, dT - U.hull(target)) / speed or 0
+							local dmg = physical(target, a:GetAttackDamage())
+							local guard = 0
+							while fire + fly <= stop and guard < 8 do
+								ev[#ev + 1] = { fire + fly, dmg }
+								fire = fire + spa
+								guard = guard + 1
+							end
+						end
 					end
 				end
 			end
 		end
 	end
 	table.sort(ev, function(x, y) return x[1] < y[1] end)
-	T.cache[key] = { ev = ev, h = horizon, ex = except }
+	T.cache[key] = { ev = ev, h = horizon, ex = except, inner = T.inNext or false }
 	return ev
 end
 

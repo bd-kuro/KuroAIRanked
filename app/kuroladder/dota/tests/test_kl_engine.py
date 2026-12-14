@@ -155,12 +155,13 @@ def test_melee_reach_is_edge_to_edge(kind):
 
 
 def test_prime_hit_under_the_tower(kind):
-    """Under our tower a ranged creep (300) dies to three tower shots; the bot's 50 damage never finds it at 50 or
-    under by waiting (300 -> 200 -> 100 -> dead). One hit first makes the window (250 -> 150 -> 50): it takes it."""
+    """Under our tower (90 a shot, as the game's tier 1) a ranged creep on 270 dies to three tower shots; the bot's 50
+    damage never finds it at 50 or under by waiting (270 -> 180 -> 90 -> dead). One hit first makes the window
+    (220 -> 130 -> 40): it takes it."""
     a = lane(kind, loc=[-400, -300])
     lh, swings = a.run("""
         local t = S.tower({ team = TEAM_RADIANT, loc = {-500, 0} })
-        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 300, still = true, ranged = true })
+        local c = S.creep({ team = TEAM_DIRE, loc = {0, 0}, hp = 270, still = true, ranged = true })
         S.run(8, brain_think, 1/30, function() return not c._alive end)
         return hero._lastHits or 0, hero._swings or 0""")
     assert (lh, swings) == (1, 2)
@@ -972,17 +973,34 @@ function lane2(o)
 		viper = { { name = "viper_poison_attack", behavior = "target", range = 575, castPoint = 0.33, mana = 25, cd = 0, damage = 10 },
 			{ name = "viper_nethertoxin", behavior = "point", range = 900, castPoint = 0.2, mana = 70, cd = 14, radius = 380, damage = 40, level = 0 } },
 	}
+	-- o.mid: a mid lane instead, Outworld Destroyer against Sniper (attack points, projectiles and ranges as the
+	-- game's: the long-lead and the short-lead ranged hero of review 14)
+	local lane = o.mid and LANE_MID or LANE_BOT
+	kit.obsidian_destroyer = { { name = "obsidian_destroyer_arcane_orb", behavior = "target", range = 450, castPoint = 0, mana = 30, cd = 0, damage = 30 },
+		{ name = "obsidian_destroyer_astral_imprisonment", behavior = "target", range = 650, castPoint = 0.3, mana = 100, cd = 18, damage = 75, level = 0 } }
+	kit.sniper = { { name = "sniper_shrapnel", behavior = "point", range = 1800, castPoint = 0.3, mana = 50, cd = 10, radius = 450, damage = 20 },
+		{ name = "sniper_headshot", behavior = "passive" } }
+	local STATS = { obsidian_destroyer = { range = 450, ap = 0.46, projSpeed = 900, dmg = 55, spa = 1.55 },
+		sniper = { range = 550, ap = 0.17, projSpeed = 3000, dmg = 46, spa = 1.5 } }
 	local function mk(name, team, pid, s, pos, melee, dx)
+		local st = STATS[name] or {}
 		return S.hero({ name = "npc_dota_hero_" .. name, team = team, pid = pid, loc = { s * 1700 + dx, s * 1700 - dx }, hp = melee and 660 or 560, mana = 300,
-			dmg = melee and 58 or 50, dmgVar = 6, range = melee and 150 or 575, ap = melee and 0.4 or 0.33, spa = 1.6, projSpeed = melee and 0 or 1200,
-			pos = pos, level = 1, hpRegen = 2.5, armor = 3, lane = LANE_BOT, abilities = kit[name],
+			dmg = st.dmg or (melee and 58 or 50), dmgVar = 6, range = st.range or (melee and 150 or 575), ap = st.ap or (melee and 0.4 or 0.33), spa = st.spa or 1.6,
+			projSpeed = st.projSpeed or (melee and 0 or 1200),
+			pos = pos, level = 1, hpRegen = 2.5, armor = 3, lane = lane, abilities = kit[name],
 			-- two salves each (a salve here heals 390 at once and is used up), as a laner brings regeneration
 			items = { [0] = { name = "item_flask", behavior = "target", range = 250, castPoint = 0, cd = 0, targetTeam = 1,
 				effect = function(S, u, target, loc, ab) u._hp = math.min(u._maxHp, u._hp + 390) ab._uses = (ab._uses or 0) + 1
 					if ab._uses >= 2 then for slot, it in pairs(u._items) do if it == ab then u._items[slot] = nil end end end end } } })
 	end
-	local heroes = { mk("sven", TEAM_RADIANT, 0, -1, 1, true, 0), mk("vengefulspirit", TEAM_RADIANT, 1, -1, 5, false, 120),
-		mk("skeleton_king", TEAM_DIRE, 5, 1, 3, true, 0), mk("viper", TEAM_DIRE, 6, 1, 4, false, 120) }
+	local heroes
+	if o.mid then
+		S.W.front[LANE_MID] = Vector(0, 0, 0)
+		heroes = { mk("obsidian_destroyer", TEAM_RADIANT, 0, -1, 2, false, 0), mk("sniper", TEAM_DIRE, 5, 1, 2, false, 0) }
+	else
+		heroes = { mk("sven", TEAM_RADIANT, 0, -1, 1, true, 0), mk("vengefulspirit", TEAM_RADIANT, 1, -1, 5, false, 120),
+			mk("skeleton_king", TEAM_DIRE, 5, 1, 3, true, 0), mk("viper", TEAM_DIRE, 6, 1, 4, false, 120) }
+	end
 	for _, h in ipairs(heroes) do h._flask0 = h._items[0] end
 	local nextSalve = 90
 	-- every hero carries a Town Portal Scroll, as in a game (80 s cooldown, 3 s channel): without it a trip home in

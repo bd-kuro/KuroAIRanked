@@ -175,6 +175,9 @@ function Raw:GetSecondsPerAttack() return self._spa end
 function Raw:GetAttackProjectileSpeed() return self._projSpeed or 0 end
 function Raw:GetLastAttackTime()
 	if W.noLastAttack and self._kind ~= "hero" then return 0 end      -- a game whose creeps do not report it
+	-- (review 14: in the T19 replay a tower's m_flLastAttackTime is not its launch moment; W.towerLastLag shifts what
+	-- a tower reports, to check that the bots' forecast of tower shots does not lean on it)
+	if W.towerLastLag and self._kind == "tower" and self._lastAttack ~= nil then return self._lastAttack + W.towerLastLag end
 	return self._lastAttack or -1
 end
 function Raw:GetAttackTarget() local t = self._atk and self._atk.target if t ~= nil and t._alive then return t end return nil end

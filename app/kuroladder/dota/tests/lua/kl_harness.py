@@ -78,17 +78,27 @@ class Arena:
 
 WAVES = r"""
 -- lane creeps meeting at the middle of the map every 30 s, as in a real lane
+-- GEOM (optional, set before the scene): distances along the lane from the middle (0, 0): towerR / towerD = where
+-- each tier 1 stands (default 2970 each, the old arena), meet = where the waves meet (negative = toward Radiant).
+-- The real map (review 14): a safe lane's tier 1s are about 5800 apart with the first waves meeting about 1300 in
+-- front of the safe tier 1; the mid tier 1s are about 2900 apart.
+local SQ = math.sqrt(2)
+S.optional.GEOM = true
 function lane_towers()
-	towerR = S.tower({ team = TEAM_RADIANT, loc = { -2100, -2100 } })
-	towerD = S.tower({ team = TEAM_DIRE, loc = { 2100, 2100 } })
+	local g = GEOM or {}
+	local r, d = (g.towerR or 2970) / SQ, (g.towerD or 2970) / SQ
+	towerR = S.tower({ team = TEAM_RADIANT, loc = { -r, -r } })
+	towerD = S.tower({ team = TEAM_DIRE, loc = { d, d } })
 end
 function spawn_wave()
+	local g = GEOM or {}
+	local m = (g.meet or 0) / SQ
 	for i = 1, 3 do
-		S.creep({ team = TEAM_RADIANT, loc = { -2500 - i * 40, -2500 + i * 45 }, goal = Vector(4000, 4000, 0) })
-		S.creep({ team = TEAM_DIRE, loc = { 2500 + i * 40, 2500 - i * 45 }, goal = Vector(-4000, -4000, 0) })
+		S.creep({ team = TEAM_RADIANT, loc = { m - 2500 - i * 40, m - 2500 + i * 45 }, goal = Vector(4000, 4000, 0) })
+		S.creep({ team = TEAM_DIRE, loc = { m + 2500 + i * 40, m + 2500 - i * 45 }, goal = Vector(-4000, -4000, 0) })
 	end
-	S.creep({ team = TEAM_RADIANT, loc = { -2750, -2750 }, goal = Vector(4000, 4000, 0), ranged = true })
-	S.creep({ team = TEAM_DIRE, loc = { 2750, 2750 }, goal = Vector(-4000, -4000, 0), ranged = true })
+	S.creep({ team = TEAM_RADIANT, loc = { m - 2750, m - 2750 }, goal = Vector(4000, 4000, 0), ranged = true })
+	S.creep({ team = TEAM_DIRE, loc = { m + 2750, m + 2750 }, goal = Vector(-4000, -4000, 0), ranged = true })
 end
 function lane_minutes(minutes, think)
 	local t0 = S.W.time
