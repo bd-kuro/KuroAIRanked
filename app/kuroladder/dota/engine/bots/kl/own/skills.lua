@@ -10,7 +10,14 @@ local function build(ctx)
 	local ok, B = pcall(require, GetScriptDirectory() .. "/kuro/builds")
 	if ok and type(B) == "table" and B.Pick then
 		local okP, r = pcall(B.Pick, ctx.name, ctx.pos, ctx.P.s, ctx.P.persona, U.hash(ctx.name .. tostring(ctx.pid)))
-		if okP and type(r) == "table" then m.build = r end
+		if okP and type(r) == "table" then
+			m.build = r
+			-- a build without a skill order the game allows (bad data): written down once per bot, and the hero
+			-- layer's order is used instead (Invoker has none on purpose: three orbs, no ultimate)
+			if type(r.skills) ~= "table" and ctx.name ~= "npc_dota_hero_invoker" then
+				U.note(ctx.bot, "KLK build " .. U.short(ctx.name) .. " no skill order")
+			end
+		end
 	end
 	return m.build or nil
 end

@@ -17,3 +17,4 @@ python3 derive.py                    # builds per hero and role
 python3 rank_curves.py               # the by-rank numbers
 python3 gen_lua.py                   # the Lua data file
 python3 ../../app/kuroladder/dota/tests/test_builds.py -v
+python3 -m pytest -q ../../app/kuroladder/dota/tests/test_kl_builds_sane.py
