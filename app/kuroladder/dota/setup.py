@@ -18,8 +18,12 @@ MARKER = os.path.join("kuro", "KUROLADDER_PIN.txt")
 GSI_NAME = "gamestate_integration_kuroladder.cfg"
 LOG_NAME = "kuroladder_console.log"
 AUTOEXEC_LINE = "con_logfile " + LOG_NAME
-# Heroes Open Hyper AI lists as bugged. Bots never pick them.
-BLOCKED_HEROES = ["npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_lone_druid", "npc_dota_hero_muerta"]
+# Heroes Open Hyper AI lists as bugged. The engine (bots/kl) plays them with modules of their own (tested in
+# test_kl_heroes_all.py and test_kl_hero_<name>.py), so a hero stays blocked (never drafted, banned for the old base)
+# only while it has no engine module.
+OLD_BASE_BUGGED = ["npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_lone_druid", "npc_dota_hero_muerta"]
+BLOCKED_HEROES = [h for h in OLD_BASE_BUGGED
+                  if not os.path.isfile(os.path.join(ENGINE, "bots", "kl", "heroes", h[len("npc_dota_hero_"):] + ".lua"))]
 # What every game the app starts runs with (Customize.KuroKnobs). Every bot is played by our engine (bots/kl) under
 # full takeover (bot_generic.lua's Think; the fail-safe is kl/own/safe.lua, never the old base), illusions and summons
 # by its minion layer, and the person's chat and pings are read by the engine's team brain (kl/team/orders.lua).

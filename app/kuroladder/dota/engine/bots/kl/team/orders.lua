@@ -224,6 +224,20 @@ function M.Pings()
 	end
 	return false
 end
+-- A bot the order speaks to that cannot obey it (low, or in a fight) says so in team chat: once per bot and order,
+-- at most kl_order_cant_max bots an order, never before the order's own answer is out (knob kl_order_cant 0: never).
+function M.Cant(bot, o, text)
+	if o == nil or o.say ~= nil or knob("kl_order_cant", 1) ~= 1 or bot == nil or not bot:IsBot() or not bot:IsAlive() then return false end
+	local c = o.cant
+	if c == nil then c = { n = 0 } o.cant = c end
+	local pid = bot:GetPlayerID()
+	if c[pid] or c.n >= knob("kl_order_cant_max", 2) then return false end
+	c[pid], c.n = true, c.n + 1
+	pcall(bot.ActionImmediate_Chat, bot, text, false)
+	U.note(bot, "KLU cant " .. tostring(o.kind) .. ": " .. text)
+	return true
+end
+
 -- The order in force for this team (a bot of the team reads it on its decision tick, and speaks a pending answer),
 -- or nil. M.For(o, pid) says whether it speaks to that bot.
 function M.Current(bot)

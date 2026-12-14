@@ -859,6 +859,39 @@ def test_a_hurt_bot_does_not_obey(rig):
     """ + ORDER_BODY % "top", at=60 * 20, mmrAll=3000, humans=[4])
     rows = v.split(";")
     assert rows[1].split("|")[0] != "order: push top@0.70" and rows[0].startswith("order: push top@0.70")
+    # it says so, once (the order body asks it once; a second look says nothing more)
+    assert len([c for c in rig.chat() if c.endswith("can't, low hp")]) == 1, rig.chat()
+
+
+def test_a_bot_that_cannot_obey_says_so_once(rig):
+    v = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.pin(g, 1, 0, 0, 9999) rig.pin(g, 5, 250, 150, 9999)      -- their carry on our mid: a fight
+        rig.pin(g, 2, -3000, 3000, 9999, 0.2)                          -- our offlaner nearly dead
+        rig.pin(g, 0, -5000, -5500, 9999) rig.pin(g, 3, -5200, -5300, 9999)
+        for pid = 6, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        for i = 1, 4 do rig.step(g, 0.5) rig.teamTick(g, RAD) rig.assign(g, 1) end
+        rig.chat(g, 4, "push top")
+        for i = 1, 6 do rig.step(g, 0.3) rig.teamTick(g, RAD) for pid = 0, 3 do rig.assign(g, pid) end end
+        return 1
+    """, at=60 * 20, mmrAll=3000, humans=[4], allVisible=True)
+    said = rig.chat()
+    assert sum(1 for c in said if "ok, top" in c) == 1, said
+    assert sum(1 for c in said if c.endswith("can't, low hp")) == 1, said
+    assert sum(1 for c in said if c.endswith("fighting")) == 1, said
+    v = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.pin(g, 2, -3000, 3000, 9999, 0.2)
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "push top")
+        for i = 1, 3 do rig.step(g, 0.3) rig.teamTick(g, RAD) for pid = 0, 3 do rig.assign(g, pid) end end
+        return 1
+    """, at=60 * 20, mmrAll=3000, humans=[4], knobs={"kl_order_cant": 0})
+    assert not [c for c in rig.chat() if "can't" in c], rig.chat()
 
 
 def test_an_order_is_a_weight_not_an_override(rig):

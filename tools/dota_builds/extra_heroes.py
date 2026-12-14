@@ -137,6 +137,8 @@ def derive(hero, rows, ids, items, fix, allowed):
     for t, f, k in sorted(cands):
         if f < 0.2 or (k in comps and k not in STANDALONE and k not in BOOTS):
             continue
+        if "item_" + k in start_names:
+            continue                      # bought before the horn already (Muerta's wand): not a second time
         tag = "b" if k in BOOTS else ("e" if (items.get(k, {}).get("cost") or 0) <= 1000 else ("c" if f >= 0.4 else "s"))
         if k == "aghanims_shard":
             tag = "x"

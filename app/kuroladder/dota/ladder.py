@@ -26,6 +26,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEROES = json.load(open(os.path.join(HERE, "heroes.json"), encoding="utf-8"))
 GSI_PORT = 47816
 PLACEMENTS = 5
+# The level a bot plays at in your game (its hidden playing level, sim.play_skill) is held near its rating, as real
+# matchmaking keeps a player's actual level close to his MMR: inside LOBBY_SKILL_BAND of its MMR it is its own level;
+# a level further out (a bot far off its rating on the world's clock) becomes a gaussian draw (sd LOBBY_SKILL_SD) on
+# its own side of its MMR, inside the band. A bot's habit and leanings are untouched.
+LOBBY_SKILL_BAND = 600.0
+LOBBY_SKILL_SD = 300.0
 ROSTER_SIZE = 5000
 
 # Dota's medals. The first seven have 5 stars each; Immortal has none.
@@ -65,6 +71,21 @@ def bot_traits(bot_id, habit, skill=None):
     t = dict((k, round(max(0.0, min(1.0, v)), 2)) for k, v in t.items())
     t.update(HABIT_TRAITS.get(habit, {}))       # a habit is who the bot is, at any level
     return t
+
+
+def lobby_skill(mmr, play, rng, band=None, sd=None):
+    """A bot's playing level in a found game: its hidden level held within `band` of its MMR (LOBBY_SKILL_BAND)."""
+    band = LOBBY_SKILL_BAND if band is None else band
+    sd = LOBBY_SKILL_SD if sd is None else sd
+    dev = float(play) - float(mmr)
+    if band <= 0:
+        dev = 0.0
+    elif abs(dev) > band:
+        x = band + 1
+        while x > band:                                 # a half-gaussian on the side it was off to, inside the band
+            x = abs(rng.gauss(0.0, sd))
+        dev = x if dev > 0 else -x
+    return max(dsim.SKILL_MIN, min(dsim.SKILL_MAX, float(mmr) + dev))
 
 
 def lineup_seats(c):
@@ -464,7 +485,7 @@ class DotaLadder:
                 b = b or self._bots_near(mmr + rng.gauss(0, 120), role, 1, used, rng)[0]
                 used.add(b["id"])
                 side.append(dict(id=b["id"], name=b["name"], mmr=b["mmr"], ranked=self.sim.is_ranked(b), role=role, hero=None,
-                                 habit=b["habit"], skill=round(self.sim.play_skill(b)), party=side is team and b["id"] in in_party,
+                                 habit=b["habit"], skill=round(lobby_skill(b["mmr"], self.sim.play_skill(b), rng)), party=side is team and b["id"] in in_party,
                                  _pool=list(b["pool"])))
             for role in sorted(ROLES):
                 if role != p.get("role", 2):

@@ -165,6 +165,8 @@ function T.Assign(ctx, out)
 		end
 		S.plan = p
 	end
+	-- a bot the order speaks to that cannot obey says so once, briefly (so the person does not read it as ignored)
+	if o ~= nil and Orders.For(o, ctx.pid) and (hp <= knob("kl_order_hp", 0.4) or busy) then Orders.Cant(bot, o, busy and "fighting" or "can't, low hp") end
 	if o ~= nil and Orders.For(o, ctx.pid) and hp > knob("kl_order_hp", 0.4) then
 		local want = busy and knob("kl_order_busy_want", 0.5) or knob("kl_order_want", 0.7)
 		local cap = knob("kl_order_other", 0.45)

@@ -189,12 +189,57 @@ def test_app_knobs_drop_every_debug_knob():
     assert "kl_perfect" not in text and "trace" not in text.split("Customize.KuroKnobs", 1)[1]
 
 
+def test_the_heroes_the_old_base_could_not_play_are_drafted_now():
+    """PM: Dark Willow, Io, Lone Druid and Muerta are unblocked because each has an engine module that passes
+    test_kl_heroes_all.py; a hero of the old list without a module would stay blocked."""
+    from kuroladder.dota import setup
+    for h in setup.OLD_BASE_BUGGED:
+        assert os.path.isfile(os.path.join(DOTA, "engine", "bots", "kl", "heroes", h[len("npc_dota_hero_"):] + ".lua")), h
+    assert setup.BLOCKED_HEROES == []
+    assert "Customize.Ban = {\n}" in setup.render_lineup("L-1", ["a"], ["b"])
+
+
 def test_script_version_matches_report_lua_and_is_new():
     """The PC has 3.1 (the old script alone) installed: the version must move on, or install_script keeps it."""
     from kuroladder.dota import SCRIPT_VERSION
     rep = open(os.path.join(DOTA, "overlay", "bots", "kuro", "report.lua"), encoding="utf-8").read()
     assert re.search(r'local VERSION = "([^"]+)"', rep).group(1) == SCRIPT_VERSION
     assert tuple(int(x) for x in SCRIPT_VERSION.split(".")) > (3, 1)
+
+
+def test_lobby_skill_is_held_within_600_of_the_rating():
+    """PM: a bot rated 2500 playing at 50 is not real matchmaking. The level a bot plays at in a found game is its own
+    hidden level inside MMR +- LOBBY_SKILL_BAND, a half-gaussian on its own side inside the band beyond it."""
+    import random
+    from kuroladder.dota import ladder as L
+    rng = random.Random(5)
+    assert L.lobby_skill(2500, 2800, rng) == 2800 and L.lobby_skill(2500, 1950, rng) == 1950
+    ups = [L.lobby_skill(2500, 4215, rng) for _ in range(400)]
+    downs = [L.lobby_skill(2500, 50, rng) for _ in range(400)]
+    assert all(2500 <= x <= 3100 for x in ups) and all(1900 <= x <= 2500 for x in downs)
+    mean_up = sum(ups) / len(ups) - 2500
+    assert 150 < mean_up < 350                         # (a half-gaussian of sd 300 inside 600: mean about 220)
+    assert L.lobby_skill(900, 5000, rng, band=0) == 900
+
+
+def test_found_match_bots_play_near_their_rating(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp:
+        L, d = _ladder(tmp, monkeypatch)
+        d.set_kv("dota_path", _fake_dota(tmp))
+        d.onboard("Kuro", "new")
+        spread, habits = [], set()
+        for _ in range(8):
+            d.find_match()
+            c = d.current
+            for b in c["team"] + c["enemy"]:
+                spread.append(b["skill"] - b["mmr"])
+                habits.add(b["habit"])
+            seats = L.lineup_seats(c)
+            # leanings still vary bot to bot
+            assert len({tuple(sorted((k, v) for k, v in r.items() if k != "mmr")) for r in seats["dire"].values()}) >= 3
+            d.current = None
+        assert all(abs(x) <= L.LOBBY_SKILL_BAND + 1 for x in spread), spread
+        assert max(spread) - min(spread) > 300 and len(habits) >= 4         # still a spread, and the habits
 
 
 # ------------------------------------------------------------------------------------------------ 2. the human team-mate
