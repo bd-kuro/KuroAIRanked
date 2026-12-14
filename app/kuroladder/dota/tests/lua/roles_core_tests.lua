@@ -611,8 +611,13 @@ end
 T["P2-LOST P2-LANE a lost mid plays safe; a ranged mid trades hard against melee"] = function()
 	local ctx = midCtx2({ time = 300 })
 	CC.mem(ctx).lane.pressure = 45
+	E.enemy(ctx, { loc = V(200, 200, 0) })
+	ctx.fight = E.fight(0.2)
 	local plan = P2.Lane(ctx)
-	check(plan.posture == "safe" and plan.harass < 0.1, "safe")
+	check(plan.posture == "safe" and plan.harass < 0.1 and plan.lastHit == 1 and plan.standOff <= CC.MaxStandOff(ctx), "safe, in last-hit reach")
+	-- (review 14) pressure held, but the read now is not lost: the normal plan
+	ctx.fight = E.fight(0.45)
+	check(P2.Lane(ctx).posture ~= "safe", "not really lost")
 	local ctx2 = midCtx2({ time = 300, melee = false })
 	E.enemy(ctx2, { loc = V(0, 0, 0), melee = true })
 	check(P2.Lane(ctx2).harass > 0.5, "ranged vs melee mid trades hard")
@@ -662,7 +667,8 @@ T["P3-LANE pressure when winning, P3-SOAK experience when losing"] = function()
 	check(plan.posture == "zone" and plan.harass > 0.4, "zone")
 	ctx.fight = E.fight(0.3)
 	plan = P3.Lane(ctx)
-	check(plan.posture == "safe" and plan.standOff >= 300 and plan.standOff < 1500 and plan.lastHit <= 0.5, "soak")
+	-- (review 14) soaking keeps every last hit in reach
+	check(plan.posture == "safe" and plan.lastHit == 1 and plan.standOff <= CC.MaxStandOff(ctx) and plan.standOff > 0, "soak")
 	ctx.fight = E.fight(0.5)
 	check(P3.Lane(ctx).posture == "trade", "even: trade")
 end

@@ -216,7 +216,7 @@ T["PL-WEAK a lost lane before the spike: freeze under our tower, no trades, no f
 	local ctx = carry({ time = 240, level = 4 })
 	CC.mem(ctx).lane.pressure = 30
 	local plan = P1.Lane(ctx)
-	check(plan.weak and plan.equilibrium == "freeze" and plan.harass == 0 and plan.standOff >= 120, "farm under the tower")
+	check(plan.weak and plan.equilibrium == "freeze" and plan.harass == 0 and plan.standOff >= math.min(120, CC.MaxStandOff(ctx)), "farm under the tower")
 	check(P1.Weights(ctx).fight <= 0.6, "no fights")
 	-- level 6: the spike
 	ctx.me.level = 6
@@ -493,6 +493,47 @@ T["PL-BLOCK in front of the lead creep toward our high ground; stops when theirs
 	local c3 = mid({ time = 5 })
 	knobOff("block")
 	check(PL.Block(c3) == nil, "knob off")
+end
+T["PL-BLOCK a light block: it ends once our wave lags enough to move the meeting 300 toward us"] = function()
+	local ctx = mid({ time = 2, loc = V(-3300, -3200, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-1500, -1500, 0), tower = true, team = 2 })
+	local it = PL.Block(ctx)
+	local c = E.creep(ctx, "ally", V(-3600, -3600, 0))
+	fakeAct(ctx)
+	check(PL.BlockLagCap(ctx, it.data) == 600, "a 300 shift: 600 of lag, got " .. PL.BlockLagCap(ctx, it.data))
+	-- the blocked creep walks 220/s instead of 325/s: about 105 of lag a second
+	local ended, at = false, nil
+	for i = 0, 100 do
+		local tt = 2 + i * 0.1
+		setTime(ctx, tt)
+		local step = 220 * 0.1 / math.sqrt(2)
+		c._loc = V(c._loc.x + (i > 0 and step or 0), c._loc.y + (i > 0 and step or 0), 0)
+		if it.act(ctx, it) == false then ended, at = true, tt break end
+	end
+	check(ended and at > 6.5 and at < 8.5, "ends after about 6 s of block: " .. tostring(at))
+	check(E.noted("block over: enough"), "noted")
+	-- unblocked creeps (full pace): no lag, the block goes on
+	local c2 = mid({ time = 2, loc = V(-3300, -3200, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-1500, -1500, 0), tower = true, team = 2 })
+	local i2 = PL.Block(c2)
+	local k = E.creep(c2, "ally", V(-3600, -3600, 0))
+	fakeAct(c2)
+	local going = true
+	for i = 0, 40 do
+		setTime(c2, 2 + i * 0.1)
+		local step = 325 * 0.1 / math.sqrt(2)
+		k._loc = V(k._loc.x + (i > 0 and step or 0), k._loc.y + (i > 0 and step or 0), 0)
+		if i2.act(c2, i2) == false then going = false break end
+	end
+	check(going, "no lag: still blocking")
+end
+T["PL-BLOCK no block at all when the middle is within 1200 of our tier 1 (never under our tower)"] = function()
+	local ctx = mid({ time = 2, loc = V(-1500, -1400, 0) })
+	TOWERS["2:3"] = E.unit({ loc = V(-900, -800, 0), tower = true, team = 2 })
+	local it = PL.Block(ctx)
+	E.creep(ctx, "ally", V(-1800, -1800, 0))
+	fakeAct(ctx)
+	check(PL.BlockLagCap(ctx, it.data) == 0 and it.act(ctx, it) == false, "no lag allowed: no block")
 end
 T["PL-AFTER the wave pushed: pressure with a level edge, else the two camps"] = function()
 	local ctx = mid({ level = 7 })
@@ -913,6 +954,34 @@ T["PL-LOST1V2 an offlaner facing two is lost only well under what that normally 
 	check(st(0.3) == "even", "against two at 0.30: normal for an offlane")
 	check(st(0.18) == "lose", "against two at 0.18: lost")
 	check(st(0.3, 1) == "lose", "one on one at 0.30: lost")
+end
+
+-- ================================================================================================ review 14: stand-backs
+T["PL-REACH the soak and lost plans never stand a core out of last-hit reach"] = function()
+	reset({ time = 200 })
+	local melee = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
+	local m = CC.MaxStandOff(melee)
+	check(m > 50 and m < 150, "melee: " .. m)
+	local ranged = E.ctx({ pos = 2, melee = false, loc = V(0, 0, 0) })
+	ranged.me.range = 550
+	local r = CC.MaxStandOff(ranged)
+	check(r > m and r < 300, "ranged: " .. r)
+	-- pos 3 against two at 0.15: soak, with every last hit in reach
+	local ctx = E.ctx({ pos = 3, lane = K.LANE_TOP, loc = V(-6100, 800, 0) })
+	E.enemy(ctx, { loc = V(-6000, 1300, 0) })
+	E.enemy(ctx, { loc = V(-5900, 1400, 0) })
+	ctx.fight = E.fight(0.15)
+	local plan = P3.Lane(ctx)
+	check(plan.posture == "safe" and plan.lastHit == 1 and plan.standOff <= CC.MaxStandOff(ctx), "soak in reach")
+	check(E.noted("soaking experience"), "noted")
+	-- against two at 0.3: the normal trade plan, no stand-back
+	ctx.fight = E.fight(0.3)
+	check(P3.Lane(ctx).posture == "trade", "normal for an offlane")
+	-- the weak-lane carry and the recovery stand no further back than that either
+	local c = carry({ time = 240, level = 4 })
+	CC.mem(c).lane.pressure = 30
+	local p1 = P1.Lane(c)
+	check(p1.weak and p1.standOff <= CC.MaxStandOff(c) + 0.01, "weak lane in reach: " .. p1.standOff)
 end
 
 -- ================================================================================================ discipline

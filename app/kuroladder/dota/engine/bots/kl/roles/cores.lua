@@ -698,6 +698,18 @@ function M.LhPace(ctx)
 	return max(0, (t - 25) / 575) * at10
 end
 
+-- The most extra stand-off a lane plan may ask for without putting the bot out of last-hit reach (reviews 13, 14:
+-- the soak and lost plans stood offlaners and OD 450 back, where attack.lua no longer lets them walk in). The core's
+-- lane spot is `back` behind their creeps (melee 230, ranged range - 60, at least 300); the bot still takes a last
+-- hit within its reach plus a short walk (rc_reach_walk_s seconds at its speed).
+function M.MaxStandOff(ctx)
+	local me = ctx.me
+	local range = me.range or 150
+	local back = me.melee and 230 or max(300, range - 60)
+	local reach = range + 2 * (me.hull or 24) + U.knob("rc_reach_walk_s", 0.4) * max(250, me.ms or 300)
+	return max(0, reach - back)
+end
+
 -- Aggro draw: hit an enemy hero while their creeps are near, then walk back toward our tower: their creeps follow
 -- for a couple of seconds and the wave meets nearer our side. Returns an intent or nil. `why` says the purpose.
 function M.AggroDraw(ctx, why)

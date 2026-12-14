@@ -40,12 +40,15 @@ function R.Lane(ctx)
 	end
 	plan.harass = plan.harass * (0.6 + 0.8 * (ctx.P.aggr or 0.5))
 	local L = r.lane
-	if (L.pressure or 0) > U.knob("rc_p2_lost", 30) then
-		plan.posture, plan.harass, plan.standOff = "safe", 0.05, 150
+	-- (review 14: OD stood back 96 s on this.) Lost only when it is really lost: the held pressure and, now, a read well
+	-- under even with their mid in sight; and never further back than a last hit in reach
+	local odds = (v ~= nil and ctx.fight and ctx.fight.odds) or nil
+	if (L.pressure or 0) > U.knob("rc_p2_lost", 30) and odds ~= nil and odds < U.knob("rc_p2_lost_odds", 0.3) then
+		plan.posture, plan.harass, plan.standOff = "safe", 0.05, min(150, CC.MaxStandOff(ctx))
 		CC.note(ctx, "midlost", "mid lane lost: safe last hits", 20)
 	end
 	if r.pushUntil ~= nil and GameTime() < r.pushUntil then plan.equilibrium = "push" end
-	if (me.hpPct or 1) < 0.35 then plan.posture, plan.harass, plan.standOff = "safe", 0, max(plan.standOff, 200) end
+	if (me.hpPct or 1) < 0.35 then plan.posture, plan.harass, plan.standOff = "safe", 0, max(plan.standOff, min(200, CC.MaxStandOff(ctx))) end
 	-- (prolane) PL-SIEGE, PL-SPIKE
 	return PL.MidLane(ctx, plan)
 end

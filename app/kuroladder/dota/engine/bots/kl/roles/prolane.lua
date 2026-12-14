@@ -17,7 +17,8 @@
 --           PL-MATCH (match)         their support stays in our lane: so do we; it leaves: we may
 --           PL-TP (tpsave)           TP to an ally who is caught, when the fight there can be won
 --           PL-WIN (wingank)         ganks go to the lane that is winning, not the lost one
---   mid     PL-BLOCK (block)         creep block to our high ground; stops at once when theirs is not blocked
+--   mid     PL-BLOCK (block)         a light creep block (the meeting point moved at most kl_pl_block_shift toward us,
+--                                    never within kl_pl_block_t1 of our tier 1); stops at once when theirs is unblocked
 --           PL-AFTER (after)         after the wave is pushed: pressure (level / rune edge), rune (resources and the
 --                                    key spell: runegate), rotate (level 6, mobile or a sure TP kill, 40 s: rotate),
 --                                    else the two nearby camps
@@ -407,7 +408,7 @@ function PL.CarryLane(ctx, plan)
 		plan.posture = (plan.posture == "safe") and "safe" or "farm"
 		plan.harass = 0
 		plan.deny = 1
-		plan.standOff = max(plan.standOff or 0, U.knob("kl_pl_weak_off", 120))
+		plan.standOff = max(plan.standOff or 0, min(U.knob("kl_pl_weak_off", 120), CC.MaxStandOff(ctx)))
 		plan.weak = true
 	end
 	if PL.NearSix(ctx) then
@@ -775,6 +776,19 @@ local function laneCreep(c)
 end
 -- PL-BLOCK: the first mid wave walked to our high ground behind the hero (in front of the lead creep, a little to
 -- the side). Stops at once when their wave comes unblocked (seen near our tower early), at our tower, or at 0:32.
+-- The most lag the block may put on our wave: twice the shift of the meeting point it may cause, the shift light
+-- (kl_pl_block_shift) and never bringing the meeting point within kl_pl_block_t1 of our tier 1 (`d.stop`). The meeting
+-- point of two unblocked waves is taken as the middle between the two bases.
+function PL.BlockLagCap(ctx, d)
+	if d.lagCap ~= nil then return d.lagCap end
+	local shift = U.knob("kl_pl_block_shift", 300)
+	if ctx.base ~= nil and ctx.enemyBase ~= nil and d.stop ~= nil then
+		local mid = Vector((ctx.base.x + ctx.enemyBase.x) / 2, (ctx.base.y + ctx.enemyBase.y) / 2, 0)
+		shift = min(shift, U.dist(mid, d.stop) - U.knob("kl_pl_block_t1", 1200))
+	end
+	d.lagCap = max(0, 2 * shift)
+	return d.lagCap
+end
 function PL.BlockOrder(ctx, d)
 	local t = ctx.t or DotaTime()
 	local stop = d.stop
@@ -798,6 +812,17 @@ function PL.BlockOrder(ctx, d)
 	if ld < U.knob("kl_pl_block_done", 150) then return nil, "high ground" end
 	local cl = lead:GetLocation()
 	local dx, dy = U.dir(cl, stop)
+	-- (review 14: OD's block held our wave to 220/s against their 316/s; the waves met 600 from his own tier 1, which
+	-- then killed 23 creeps.) The lag the block has put on our lead creep (what an unblocked creep would have walked,
+	-- less what it did) moves the meeting point toward us by half of it, against an unblocked wave of theirs. A light
+	-- block only: the lag stops at 2 x kl_pl_block_shift, and earlier if the meeting point would come within
+	-- kl_pl_block_t1 of our tier 1.
+	if d.prevLead == lead and d.prevLoc ~= nil and d.prevT ~= nil and t > d.prevT then
+		local walked = (cl.x - d.prevLoc.x) * dx + (cl.y - d.prevLoc.y) * dy
+		d.lag = (d.lag or 0) + max(0, U.knob("kl_pl_creep_ms", 325) * (t - d.prevT) - walked)
+	end
+	d.prevLead, d.prevLoc, d.prevT = lead, cl, t
+	if (d.lag or 0) >= PL.BlockLagCap(ctx, d) then return nil, string.format("enough (%d lag)", floor(d.lag or 0)) end
 	d.side = d.side or 1
 	local ahead = U.knob("kl_pl_block_ahead", 110) + (1 - PL.nerve(ctx)) * 60 * (PL.perfect(ctx) and 0 or Rating.Noise(ctx.bot, "plblk", 3))
 	local side = U.knob("kl_pl_block_side", 35) * d.side
@@ -1073,7 +1098,7 @@ function PL.OffLane(ctx, plan, st)
 		plan.harass = min(plan.harass or 0, 0.05)
 		plan.lastHit = 1
 		plan.deny = 1
-		plan.standOff = max(plan.standOff or 0, U.knob("kl_pl_recover_off", 100))
+		plan.standOff = max(plan.standOff or 0, min(U.knob("kl_pl_recover_off", 100), CC.MaxStandOff(ctx)))
 		-- the wave on our half is cleared (it resets near our tower); further out it is held
 		plan.equilibrium = (CC.FrontAmount(ctx, ctx.lane) < U.knob("kl_pl_recover_front", 0.45)) and "push" or "hold"
 		plan.recover = true
