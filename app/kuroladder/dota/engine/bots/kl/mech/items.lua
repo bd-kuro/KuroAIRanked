@@ -191,7 +191,8 @@ R.item_flask = function(ctx, sit, F)
 	-- (review 2: it waited for three quiet seconds that never come in a harassed lane.) A hero's hit ends it, so:
 	-- once nobody has hit the bot for 1.5 s and no enemy hero stands within his reach of it. Under 45% the bot also
 	-- steps back for it (brain.lua laneCareful).
-	if ctx.me.hpPct > 0.6 or ctx.me.lastHitByHero < 1.5 or ctx.bot:HasModifier("modifier_flask_healing") then return nil end
+	-- (PM, L18: regen in lane early, so a trip home is rare: from 70%, not 60%)
+	if ctx.me.hpPct > U.knob("kl_flask_hp", 0.7) or ctx.me.lastHitByHero < 1.5 or ctx.bot:HasModifier("modifier_flask_healing") then return nil end
 	for _, v in ipairs(ctx.foes) do
 		if v.live and v.loc and U.dist(v.loc, ctx.me.loc) < (v.range or 150) + 150 then return nil end
 	end

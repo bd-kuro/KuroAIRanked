@@ -983,6 +983,19 @@ function lane2(o)
 	end
 	local heroes = { mk("sven", TEAM_RADIANT, 0, -1, 1, true, 0), mk("vengefulspirit", TEAM_RADIANT, 1, -1, 5, false, 120),
 		mk("skeleton_king", TEAM_DIRE, 5, 1, 3, true, 0), mk("viper", TEAM_DIRE, 6, 1, 4, false, 120) }
+	for _, h in ipairs(heroes) do h._flask0 = h._items[0] end
+	local nextSalve = 90
+	-- every hero carries a Town Portal Scroll, as in a game (80 s cooldown, 3 s channel): without it a trip home in
+	-- this arena was two walks and the time away from the wave was half as long again as a real lane's
+	for _, h in ipairs(heroes) do
+		local donor = S.hero({ name = "npc_dota_hero_dummy", team = h._team, pid = 10 + h._pid, loc = { h._team == TEAM_RADIANT and -9000 or 9000, h._team == TEAM_RADIANT and -9500 or 9500 }, script = function() end,
+			items = { [15] = { name = "item_tpscroll", behavior = "point", castPoint = 0, mana = 0, cd = 80, channel = 3.0, item = true } } })
+		local it = donor._items[15]
+		it._owner = h
+		it._onChannelEnd = function(S, u, c) u._loc = Vector(c.loc.x, c.loc.y, 0) end
+		h._items[15] = it
+		donor._alive = false
+	end
 	if o.setup then o.setup(heroes) end
 	local desires = { laning = 0.4, attack = 0.2, retreat = 0.1, farm = 0.9, roam = 0.9, push_bot = 0.9, team_roam = 0.9, roshan = 0.9, rune = 0.9, ward = 0.3 }
 	local calls, modes, thinks = {}, {}, {}
@@ -1000,6 +1013,18 @@ function lane2(o)
 	local minutes = o.minutes or 5
 	local nextWave, nextLevel = 0, 60
 	while S.W.time < minutes * 60 do
+		-- the shop and the courier: a laner without a salve gets one use back every 90 s (the engine's own shop
+		-- buys one at most every 80 s when hurt, and tangos besides; the arena has no shop)
+		if S.W.time >= (nextSalve or 90) then
+			nextSalve = (nextSalve or 90) + 90
+			for _, h in ipairs(heroes) do
+				local fl = h._flask0
+				if fl ~= nil and h._alive then
+					fl._uses = math.max(0, (fl._uses or 0) - 1)
+					if h._items[0] == nil then h._items[0] = fl end
+				end
+			end
+		end
 		-- the fountain heals (5% of max health a second), as the game's does
 		for _, h in ipairs(heroes) do
 			local f = S.W.fountain[h._team]

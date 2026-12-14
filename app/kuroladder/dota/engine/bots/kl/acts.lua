@@ -472,6 +472,30 @@ function M.lane(ctx, intent)
 			if a.alive and a.unit ~= bot and a.loc ~= nil and U.dist(a.loc, me.loc) < U.knob("kl_trade_friend", 1000) then nFriend = nFriend + 1 end
 		end
 		if nFoe > nFriend and not (ctx.fight ~= nil and ctx.fight.odds > 0.62) then tradeOk = false end
+		-- Health economy (PM, L18: a top player takes no trade that costs a trip home). What a trade brings
+		-- back in the next 2.5 s (the heroes in whose reach it stands, the creeps that turn on it) must leave it
+		-- above the go-home line, with what it carries to heal counted.
+		if tradeOk then
+			local back = 0
+			for _, v in ipairs(ctx.foes) do
+				if v.live and v.loc and U.dist(v.loc, me.loc) < (v.range or 150) + 150 then
+					local pw = v.power
+					back = back + ((pw and pw.dps) or 40) * 2.5
+				end
+			end
+			local near = 0
+			for _, c in ipairs(ctx.creeps.enemy) do
+				if U.valid(c) and U.dist(c:GetLocation(), me.loc) < 500 then near = near + 1 end
+			end
+			back = back + math.min(near, 4) * 19 * 2
+			local line = Rating.ByNerve(bot, 0.25, U.knob("kl_heal_top", 0.35)) * me.maxHp
+			local regen = 0
+			for _, n in ipairs({ "item_flask", "item_tango", "item_bottle" }) do
+				local okS, slot = pcall(bot.FindItemSlot, bot, n)
+				if okS and type(slot) == "number" and slot >= 0 and slot <= 8 then regen = regen + 0.12 * me.maxHp end
+			end
+			if me.hp - back * U.knob("kl_trade_back", 1.0) < line + 0.1 * me.maxHp - regen then tradeOk = false end
+		end
 	end
 	if tradeOk and not soon and ctx.mem.try == nil and (plan.harass or 0) > 0 and Attack.Cooldown(ctx) <= 0.1 then
 		local v, d = nearestFoe(ctx, me.range + me.hull + 24 + (me.melee and 80 or 140))
