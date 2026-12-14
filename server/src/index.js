@@ -97,7 +97,7 @@ function useLines(raw) {
   GM_IDS = Array.isArray(d.gm_ids) ? d.gm_ids : null;
 }
 // Grandmaster has members (12 Dec 2026). Once a day (UTC) the list is redrawn: the top 50 at or above the Masters
-// line get in, and nobody leaves in between; an empty seat is filled as soon as someone reaches the Masters line. A person who has held Grandmaster for three weeks has to have
+// line get in; in between, a member leaves only by falling under the Masters line; an empty seat is filled as soon as someone reaches the Masters line. A person who has held Grandmaster for three weeks has to have
 // played 15 ranked games in the last three weeks to stay; one who has not is left out until they have. Bots play
 // every day, so the check is only made for people. Ids: a bot's id, or minus the player's id (their best ranked race).
 const GM_KEEP_GAMES = 15, GM_KEEP_DAYS = 21;
@@ -109,6 +109,9 @@ async function gmMembers(env, t, ranked) {
   if (g.day === today && g.m) {
     let changed = false;
     for (const k of Object.keys(g.m)) if (!byId.has(Number(k))) { delete g.m[k]; changed = true; }   // gone from the ladder (a new act)
+    // a member who falls under the Masters line is out at once (14 Dec 2026): Grandmaster never holds anyone
+    // below Masters, so the ladder no longer shows "(GM) Diamond 1". They take a free seat again when they are back over it.
+    for (const k of Object.keys(g.m)) if (byId.get(Number(k)).mmr < DEFAULT_LINES[5]) { delete g.m[k]; changed = true; }
     // an empty seat does not wait for tomorrow's draw: whoever reaches the Masters line takes it now (13 Dec 2026)
     const free = GM_SIZE - Object.keys(g.m).length;
     if (free > 0) {

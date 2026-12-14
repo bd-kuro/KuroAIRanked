@@ -1,7 +1,7 @@
 {
- "version": "1.9.17",
- "notes": "SC2 bots expand all game long now. Every league has a latest time for its third, fourth and fifth base, and a bot is never later than that unless it is being attacked.\nLatest third base for Terran and Protoss: Bronze 7:30, Silver 6:45, Gold 6:00, Platinum 5:25, Diamond 5:00, Master 4:45, Grandmaster 4:30. Zerg: 5:00 down to 3:00. Fourth bases follow about 3 minutes later.\nMeasured in real bot games before and after: Platinum thirds went from 5:24-8:18 (or never) to 4:13-5:22, Masters Terran 6:42 to 4:20, Silver Protoss 8:18 to 6:19.\nWhat was wrong: base times came from 2017 ladder games (Gold third at 7:19 on average, one game in seven after 10:00), bots below Diamond often forgot a base that was due, and all-in bots stayed on two bases until two attacks had failed.\nAll-in bots now take a third once their first attack is over, or 2 minutes after their league's latest third. A bot sitting on 800+ minerals takes a base. Bots no longer build a base under an enemy army.\nCheese openers (proxies, cannon rushes) are unchanged and still do not expand early.",
+ "version": "1.9.18",
+ "notes": "Ladder: the \"(GM) Diamond 1\" label is gone. Grandmaster is the top 50 players at or above the Masters line (4,680), and nobody under that line shows as a Grandmaster.\nWhat was wrong: Grandmaster members were only redrawn once a day, so a member who lost games and fell under the Masters line stayed a member until the next day and showed as \"(GM) Diamond 1\", sometimes below plain Diamond 1 players with more MMR.\nNow a member who falls under the line leaves Grandmaster straight away and is shown in the league their MMR says. Climb back over the line and you take a free Grandmaster seat again.",
  "file": "update/KuroLadder_update.zip",
- "size": 802211,
- "sha256": "b60379ca9de1d14c49e4888977af71003228cb1df77762b22324fc01fabd561e"
+ "size": 802252,
+ "sha256": "d9bd0fe974ef55d0c5dd82dfcaf410760671d665b21a400509aedda8a9dba18f"
 }

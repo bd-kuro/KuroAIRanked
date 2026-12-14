@@ -40,4 +40,11 @@ for (let i = 0; i < 15; i++) await game();
 exec("UPDATE player_races SET mmr=9000 WHERE player_id=?", pid); exec("UPDATE players SET mmr=9000 WHERE id=?", pid);
 t = Math.floor(t / 86400) * 86400 + 86400 + 8 * 3600; await advance(env, t); L = await lines();
 assert.ok(L.gm_ids.includes(-pid), "active again, should be back");
+// a member who falls under the Masters line (4680) is out the same day, and nobody under the line is ever a member
+const faller = L.gm_ids.find((i) => i > 0);
+exec("UPDATE bots SET mmr=4500, skill=4500 WHERE id=?", faller);
+t += 2 * 3600; await advance(env, t); L = await lines();
+assert.ok(!L.gm_ids.includes(faller), "a member under the Masters line should be out at once");
+const under = sql(env, "SELECT id, mmr FROM bots WHERE id IN (" + L.gm_ids.filter((i) => i > 0).join(",") + ") AND mmr < 4680");
+assert.equal(under.length, 0, "members under the line: " + JSON.stringify(under));
 console.log("gm ok", L.gm_n, L.gm_cut, L.gm_day);

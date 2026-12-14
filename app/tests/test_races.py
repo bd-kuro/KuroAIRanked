@@ -74,12 +74,14 @@ def main():
     p = L.player()
     assert p["races"] == {"terran": {k: old[k] for k in p["races"]["terran"]}} and p["legacy_race"] == "terran"
 
-    # 8. leagues: fixed lines, Grandmaster is the top 50 whatever the MMR
+    # 8. leagues: fixed lines, Grandmaster is the top 50 at or above the Masters line (4680)
     from kuroladder import core
     d = core.lines_from([5000 - i * 20 for i in range(120)])
-    assert d["lines"] == core.DEFAULT_LINES and d["gm_n"] == 50, d
-    assert core.lines_from([3000.0, 2900.0])["gm_n"] == 2
-    assert core.league_label(4100, True).startswith("(GM) Diamond") and core.league_label(4700, True) == "Grandmaster"
+    assert d["lines"] == core.DEFAULT_LINES and d["gm_n"] == 17, d
+    assert core.lines_from([6000 - i * 10 for i in range(120)])["gm_n"] == 50
+    assert core.lines_from([3000.0, 2900.0])["gm_n"] == 0
+    assert core.league_label(4100, True) == core.league_label(4100) and core.league_label(4700, True) == "Grandmaster"      # no "(GM) Diamond 1": Grandmaster needs the Masters line
+    assert core.league_of(4100, True)[0] == "diamond" and core.league_of(4700, True) == ("grandmaster", 0)
     assert not core.league_label(4100).startswith("(GM)")
     print("test_races: all checks passed")
 
