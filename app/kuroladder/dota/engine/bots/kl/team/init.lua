@@ -145,30 +145,57 @@ function T.Assign(ctx, out)
 	end
 	local function gate(level, cap, except, above) gates[#gates + 1] = { level = level, cap = cap, except = except or EXCEPT_ALWAYS, above = above or 0.95 } end
 	local hp = ctx.me.hpPct
-	-- 6. the person's order
+	-- 6. the person's order (orders.lua): a call with a weight, not an override. Its intent (kl_order_want 0.7) beats
+	-- the lane, farming and the team's own plans (all capped at kl_order_other while it runs), but not a retreat, a
+	-- heal or a fight: those are never capped, and score above it when they matter (a core retreat is 0.74 and up, a
+	-- fight it can win 0.6 to 0.88). A bot in a fight answers with kl_order_busy_want, so the fight comes first; one
+	-- under kl_order_hp health does not answer. A ping speaks only to the bots near it (orders.lua M.Near).
 	local o = Orders.Current(bot)
-	if o ~= nil then
-		if o.kind == "roshan" and cur.orderRosh ~= o.at then
-			cur.orderRosh = o.at
-			Rosh.HumanCall(S, max(10, (o.till or t + 90) - t))
-			local p = Plans.Make(S, "roshan", nil, max(10, (o.till or t + 90) - t) + knob("rosh_max", 100) + 10, "the person called it")
-			p.all, p.loc = true, Rosh.Pit(S)
-			S.plan = p
+	if o ~= nil and o.kind == "roshan" and cur.orderRosh ~= o.at then
+		cur.orderRosh = o.at
+		local secs = max(10, (o.till or t + 30) - t)
+		Rosh.HumanCall(S, secs)
+		local p = Plans.Make(S, "roshan", nil, secs + knob("rosh_max", 100) + 10, "the person called it")
+		p.loc = Rosh.Pit(S)
+		if o.who == nil then
+			p.all = true
+		else
+			p.members = {}
+			for _, al in ipairs(S.allies) do if al.isBot then p.members[al.pid] = { on = o.who[al.pid] == true, at = t } end end
 		end
-		if hp > knob("order_hp", 0.3) then
-			local want = knob("order_want", 0.92)
-			if o.kind == "push" and o.lane ~= nil then
-				add({ kind = "push", lane = o.lane, score = want, ttl = 1.5, why = "order: push " .. (St.LANE_NAME[o.lane] or "?") }, 6)
-				gate(6, knob("order_other", 0.2))
-			elseif o.kind == "roshan" then
-				add({ kind = "custom", score = want, ttl = 1.5, loc = Rosh.Pit(S), act = roshanAct, why = "order: roshan", modeKind = "roam" }, 6)
-				gate(6, knob("order_other", 0.2))
-			elseif o.kind == "back" then
-				if S.ourAncientLoc ~= nil and U.dist(ctx.me.loc, S.ourAncientLoc) > knob("order_back_dist", 4500) then
-					add({ kind = "retreat", score = want, ttl = 1.5, loc = U.toward(S.ourAncientLoc, ctx.me.loc, 1500), why = "order: back" }, 6)
-				end
-				gate(6, knob("order_other", 0.2), EXCEPT_BACK)
+		S.plan = p
+	end
+	-- a bot the order speaks to that cannot obey says so once, briefly (so the person does not read it as ignored)
+	if o ~= nil and Orders.For(o, ctx.pid) and (hp <= knob("kl_order_hp", 0.4) or busy) then Orders.Cant(bot, o, busy and "fighting" or "can't, low hp") end
+	if o ~= nil and Orders.For(o, ctx.pid) and hp > knob("kl_order_hp", 0.4) then
+		local want = busy and knob("kl_order_busy_want", 0.5) or knob("kl_order_want", 0.7)
+		local cap = knob("kl_order_other", 0.45)
+		local lname = St.LANE_NAME[o.lane or 0] or "base"
+		if o.kind == "push" and o.lane ~= nil then
+			add({ kind = "push", lane = o.lane, loc = o.loc, score = want, ttl = 1.5, order = true, why = "order: push " .. lname }, 6)
+			gate(6, cap)
+		elseif o.kind == "defend" then
+			add({ kind = "defend", lane = o.lane, loc = o.loc, score = want, ttl = 1.5, order = true, why = "order: defend " .. lname }, 6)
+			gate(6, cap)
+		elseif o.kind == "roshan" then
+			add({ kind = "custom", score = want, ttl = 1.5, loc = Rosh.Pit(S), act = roshanAct, order = true, why = "order: roshan", modeKind = "roam" }, 6)
+			gate(6, cap)
+		elseif o.kind == "group" then
+			local h = S.human
+			if h ~= nil and h:IsAlive() then
+				add({ kind = "follow", target = h, data = { dist = knob("kl_order_group_dist", 600) }, score = want, ttl = 1.5, order = true,
+					why = "order: group" }, 6)
+				gate(6, cap)
 			end
+		elseif o.kind == "back" then
+			-- (chat: home; a caution ping: away from the pinged spot, toward our base)
+			local far = S.ourAncientLoc ~= nil and U.dist(ctx.me.loc, S.ourAncientLoc) > knob("order_back_dist", 4500)
+			local near = o.loc ~= nil and U.dist(ctx.me.loc, o.loc) < knob("kl_order_ping_near", 4000)
+			if S.ourAncientLoc ~= nil and (o.src == "ping" and near or o.src ~= "ping" and far) then
+				add({ kind = "retreat", score = max(want, knob("kl_order_back_want", 0.72)), ttl = 1.5, order = true,
+					loc = U.toward(S.ourAncientLoc, ctx.me.loc, 1500), why = "order: back" }, 6)
+			end
+			gate(6, cap, EXCEPT_BACK)
 		end
 	end
 	-- 5. Roshan being killed: stay (only the one he is hitting steps out when low, a support sooner)

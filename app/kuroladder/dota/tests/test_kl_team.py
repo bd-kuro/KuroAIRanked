@@ -774,6 +774,9 @@ def test_siege_with_the_aegis_groups_the_team_and_caps_other_lanes(rig):
 
 
 # ------------------------------------------------------------------------------------------------ the person's orders
+# An order is a team call with a weight (team/init.lua level 6; kl_order_want 0.7, the rest capped at kl_order_other
+# 0.45 while it runs), not an override: retreats, heals and fights are never capped. Chat speaks to every bot, a
+# ping to the bots near it.
 ORDER_BODY = """
     local T = rig.req(g, RAD, "bots/kl/team/init")
     local Rep = rig.req(g, RAD, "bots/kuro/report")
@@ -793,64 +796,246 @@ ORDER_BODY = """
     end
     return table.concat(res, ";")
 """
+# the intent the team brain's share wins with after its own gates (what brain.lua's arbitration does with them)
+WEIGHED = """
+    local function weighed(pid)
+        local out, ctx = rig.assign(g, pid)
+        local T = rig.req(g, RAD, "bots/kl/team/init")
+        local best, bs
+        for _, it in ipairs(out) do
+            local m, cap = T.Weigh(ctx, it)
+            local s = it.score * (m or 1)
+            if cap and s > cap then s = cap end
+            if bs == nil or s > bs then best, bs = it, s end
+        end
+        return best and best.why or "none", ctx
+    end
+"""
 
 
-@pytest.mark.parametrize("mmr", [300, 8000])
+@pytest.mark.parametrize("mmr", [300, 1000, 8000])
 def test_chat_order_push_mid_is_obeyed_by_every_bot_at_every_rating(rig, mmr):
     v = rig.run(ORDER_BODY % "push mid", at=60 * 20, mmrAll=mmr, humans=[4])
     rows = v.split(";")
     assert len(rows) == 4
     for r in rows:
-        assert r.startswith("order: push mid@0.92") and r.endswith("|0.2"), v
+        assert r.startswith("order: push mid@0.70") and r.endswith("|0.45"), v
     said = [c for c in rig.chat() if "ok, mid" in c]
     assert len(said) == 1                           # one bot answers, once
 
 
-def test_chat_order_back_and_roshan(rig):
+def test_chat_order_back_roshan_group_and_defend(rig):
     v = rig.run("""
-        for pid = 0, 3 do rig.pin(g, pid, 3000, 3000, 9999) end
+        for pid = 0, 3 do rig.pin(g, pid, 1000, 1500, 9999) end
     """ + ORDER_BODY % "back", at=60 * 20, mmrAll=3000, humans=[4])
-    assert all(r.startswith("order: back@0.92") for r in v.split(";")), v
+    assert all(r.startswith("order: back@0.72") for r in v.split(";")), v
     v2 = rig.run(ORDER_BODY % "rosh", at=60 * 20, mmrAll=300, humans=[4])
-    assert all(r.startswith("order: roshan@0.92") for r in v2.split(";")), v2
+    assert all(r.split("@")[0] in ("order: roshan", "roshan: called") for r in v2.split(";")), v2
+    v3 = rig.run(ORDER_BODY % "group", at=60 * 20, mmrAll=1000, humans=[4])
+    assert all(r.startswith("order: group@0.70") for r in v3.split(";")), v3
+    assert any("ok, coming" in c for c in rig.chat())
+    v4 = rig.run(ORDER_BODY % "def top", at=60 * 20, mmrAll=2000, humans=[4])
+    assert all(r.startswith("order: defend top@0.70") for r in v4.split(";")), v4
 
 
-def test_a_nearly_dead_bot_does_not_obey(rig):
+def test_chat_roshan_call_wins_after_the_gates(rig):
+    v = rig.run(WEIGHED + """
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "rosh")
+        rig.step(g, 0.2) rig.teamTick(g, RAD)
+        local w = {}
+        for pid = 0, 3 do w[#w + 1] = (weighed(pid)) end
+        return table.concat(w, ";")
+    """, at=60 * 20, mmrAll=1000, humans=[4])
+    assert all(r in ("order: roshan", "roshan: called") for r in v.split(";")), v
+
+
+def test_a_hurt_bot_does_not_obey(rig):
     v = rig.run("""
-        rig.pin(g, 1, 0, 0, 9999, 0.2)
+        rig.pin(g, 1, 0, 0, 9999, 0.35)
     """ + ORDER_BODY % "top", at=60 * 20, mmrAll=3000, humans=[4])
     rows = v.split(";")
-    assert rows[1].split("|")[0] != "order: push top@0.92" and rows[0].startswith("order: push top@0.92")
+    assert rows[1].split("|")[0] != "order: push top@0.70" and rows[0].startswith("order: push top@0.70")
+    # it says so, once (the order body asks it once; a second look says nothing more)
+    assert len([c for c in rig.chat() if c.endswith("can't, low hp")]) == 1, rig.chat()
 
 
-def test_ping_orders_pit_base_and_lane(rig):
-    body = """
+def test_a_bot_that_cannot_obey_says_so_once(rig):
+    v = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.pin(g, 1, 0, 0, 9999) rig.pin(g, 5, 250, 150, 9999)      -- their carry on our mid: a fight
+        rig.pin(g, 2, -3000, 3000, 9999, 0.2)                          -- our offlaner nearly dead
+        rig.pin(g, 0, -5000, -5500, 9999) rig.pin(g, 3, -5200, -5300, 9999)
+        for pid = 6, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        for i = 1, 4 do rig.step(g, 0.5) rig.teamTick(g, RAD) rig.assign(g, 1) end
+        rig.chat(g, 4, "push top")
+        for i = 1, 6 do rig.step(g, 0.3) rig.teamTick(g, RAD) for pid = 0, 3 do rig.assign(g, pid) end end
+        return 1
+    """, at=60 * 20, mmrAll=3000, humans=[4], allVisible=True)
+    said = rig.chat()
+    assert sum(1 for c in said if "ok, top" in c) == 1, said
+    assert sum(1 for c in said if c.endswith("can't, low hp")) == 1, said
+    assert sum(1 for c in said if c.endswith("fighting")) == 1, said
+    v = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.pin(g, 2, -3000, 3000, 9999, 0.2)
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "push top")
+        for i = 1, 3 do rig.step(g, 0.3) rig.teamTick(g, RAD) for pid = 0, 3 do rig.assign(g, pid) end end
+        return 1
+    """, at=60 * 20, mmrAll=3000, humans=[4], knobs={"kl_order_cant": 0})
+    assert not [c for c in rig.chat() if "can't" in c], rig.chat()
+
+
+def test_an_order_is_a_weight_not_an_override(rig):
+    """Retreats, heals and fights are never capped by an order, and a bot in a fight answers it with less than a
+    fight it can win (0.58+) or a core retreat (0.74+): an order never walks a bot out of a fight or into a death."""
+    v = rig.run("""
         local T = rig.req(g, RAD, "bots/kl/team/init")
-        local St = rig.req(g, RAD, "bots/kl/team/state")
-        rig.step(g, 1)
-        rig.teamTick(g, RAD)
-        rig.assign(g, 0)                              -- the first look at the person's pings
-        local pit = St.Pit(g.W.time)
-        local x, y, normal = %s
-        rig.ping(g, 4, x, y, normal)
-        rig.step(g, 0.5)
-        rig.teamTick(g, RAD)
-        local out = rig.assign(g, 1)
-        return rig.best(out).why
-    """
-    assert rig.run(body % "pit.x, pit.y, true", at=60 * 22, humans=[4]) == "order: roshan"
-    assert rig.run(body % "-6200, 3000, true", at=60 * 20, humans=[4]) == "order: push top"
-    # in our base, or a caution ping anywhere: back (the bots near the base have nothing to walk to: a gate only)
-    for ping in ("-4500, -4000, true", "0, 0, false"):
-        v = rig.run(body.replace("local out = rig.assign(g, 1)", "rig.pin(g, 1, 5000, 4000, 9999) rig.step(g, 0.1) local out = rig.assign(g, 1)") % ping,
-                    at=60 * 20, humans=[4])
-        assert v == "order: back", ping
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.pin(g, 1, 0, 0, 9999) rig.pin(g, 5, 250, 150, 9999)      -- their carry right on our mid
+        for i = 1, 4 do rig.step(g, 0.5) rig.teamTick(g, RAD) rig.assign(g, 1) end   -- (seen, and reacted to)
+        rig.chat(g, 4, "push top")
+        rig.step(g, 0.2) rig.teamTick(g, RAD)
+        local out, ctx = rig.assign(g, 1)
+        local b
+        for _, it in ipairs(out) do if it.order then b = it end end
+        local caps = {}
+        for _, k in ipairs({ "retreat", "heal", "fight" }) do
+            local m, cap = T.Weigh(ctx, { kind = k, score = 0.6 })
+            caps[#caps + 1] = tostring(cap)
+        end
+        local m, capLane = T.Weigh(ctx, { kind = "lane", score = 0.5 })
+        return b.why, b.score, table.concat(caps, ","), capLane
+    """, at=60 * 20, mmrAll=3000, humans=[4], allVisible=True)
+    why, score, caps, cap_lane = v
+    assert why == "order: push top" and abs(score - 0.5) < 1e-9, v
+    assert caps == "nil,nil,nil" and cap_lane == 0.45, v
+
+
+def test_an_order_goes_through_the_lane_cap(rig):
+    """Lane first (brain.lua kl_lane_cap) caps the team's calls while the lanes last; the person's own order is let
+    through (kl_order_lane): at 5:00 "push top" is what the whole brain picks."""
+    v = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "push top")
+        rig.step(g, 0.2) rig.teamTick(g, RAD)
+        local whys = {}
+        for pid = 0, 3 do
+            local it, err = rig.decide(g, pid)
+            whys[#whys + 1] = (it and it.why or "none") .. (err and ("!" .. err) or "")
+        end
+        return table.concat(whys, ";")
+    """, at=60 * 5, mmrAll=1000, humans=[4], knobs={"engine": 2})
+    assert all(r == "order: push top" for r in v.split(";")), v
+    off = rig.run("""
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        for pid = 5, 9 do rig.pin(g, pid, 6500, 6000, 9999) end
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "push top")
+        rig.step(g, 0.2) rig.teamTick(g, RAD)
+        local it = rig.decide(g, 0)
+        return it and it.why or "none"
+    """, at=60 * 5, mmrAll=1000, humans=[4], knobs={"engine": 2, "kl_order_lane": 0})
+    assert off != "order: push top"
+
+
+PING_BODY = WEIGHED + """
+    local T = rig.req(g, RAD, "bots/kl/team/init")
+    local St = rig.req(g, RAD, "bots/kl/team/state")
+    %s
+    rig.step(g, 1)
+    rig.teamTick(g, RAD)
+    rig.assign(g, 0)                              -- the first look at the person's pings
+    local pit = St.Pit(g.W.time)
+    local x, y, normal = %s
+    rig.ping(g, 4, x, y, normal)
+    rig.step(g, 0.5)
+    rig.teamTick(g, RAD)
+    local w = {}
+    for pid = 0, 3 do w[#w + 1] = (weighed(pid)) end
+    return table.concat(w, ";")
+"""
+# our four bots spread over the map: pos 1 bot lane, pos 2 mid, pos 3 top, pos 4 far in the bottom
+SPREAD = """
+    rig.pin(g, 0, 5200, -6000, 9999) rig.pin(g, 1, -300, -300, 9999) rig.pin(g, 2, -6000, 4500, 9999) rig.pin(g, 3, 6200, -4500, 9999)
+"""
+
+
+def test_ping_on_buildings_and_roshan_sends_the_bots_near_it(rig):
+    tw = rig.run("local t = W.towers[DIRE][K.TOWER_TOP_1] local o = W.towers[RAD][K.TOWER_BOT_1] return t._loc.x, t._loc.y, o._loc.x, o._loc.y")
+    # their top tower: the offlaner near it goes, and the nearest other (at least kl_order_ping_min 2); the safe lane does not
+    v = rig.run(PING_BODY % (SPREAD, "%f, %f, true" % (tw[0], tw[1])), at=60 * 20, humans=[4]).split(";")
+    assert v[2] == "order: push top" and v[1] == "order: push top" and v[0] != "order: push top" and v[3] != "order: push top", v
+    # our bottom tower: defend it, the two of ours down there
+    v = rig.run(PING_BODY % (SPREAD, "%f, %f, true" % (tw[2], tw[3])), at=60 * 20, humans=[4]).split(";")
+    assert v[0] == "order: defend bot" and v[3] == "order: defend bot" and v[2] != "order: defend bot", v
+    # the pit: Roshan, at least kl_order_rosh_min 3 of them
+    v = rig.run(PING_BODY % (SPREAD, "pit.x, pit.y, true"), at=60 * 20, humans=[4]).split(";")
+    assert sum(1 for r in v if r in ("order: roshan", "roshan: called")) >= 3, v
+    assert any("ok, rosh" in c for c in rig.chat())
+
+
+def test_ping_in_base_caution_and_open_ground(rig):
+    # in our base, not on a building: everyone defends the base
+    v = rig.run(PING_BODY % (SPREAD, "-6200, -5600, true"), at=60 * 20, humans=[4]).split(";")
+    assert all(r == "order: defend base" for r in v), v
+    # a caution ping: only the bot near it backs off (and only for kl_order_caution_s)
+    v = rig.run(PING_BODY % (SPREAD, "-200, 0, false"), at=60 * 20, humans=[4]).split(";")
+    assert v[1] == "order: back" and all(r != "order: back" for i, r in enumerate(v) if i != 1), v
+    # a ping on open ground means "look": nobody is sent anywhere, nothing is said
+    v = rig.run(PING_BODY % (SPREAD, "-3500, 0, true"), at=60 * 20, humans=[4]).split(";")
+    assert all(not r.startswith("order:") for r in v), v
+    assert not any(c.startswith("ok") for c in rig.chat())
+
+
+def test_an_order_lasts_30_seconds_and_the_answer_is_not_repeated(rig):
+    v = rig.run(WEIGHED + """
+        local Rep = rig.req(g, RAD, "bots/kuro/report")
+        g.W.current = rig.hero(g, 0)
+        Rep.Think()
+        rig.step(g, 1) rig.teamTick(g, RAD)
+        rig.chat(g, 4, "push bot")
+        rig.step(g, 0.2) rig.teamTick(g, RAD)
+        local a = weighed(1)
+        rig.step(g, 2) rig.chat(g, 4, "push bot") rig.step(g, 0.2) rig.teamTick(g, RAD) rig.assign(g, 1)
+        rig.step(g, 20) rig.teamTick(g, RAD)
+        local b = weighed(1)
+        rig.step(g, 12) rig.teamTick(g, RAD)
+        local c = weighed(1)
+        return a, b, c
+    """, at=60 * 20, mmrAll=2000, humans=[4])
+    a, b, c = v
+    assert a == "order: push bot" and b == "order: push bot" and c != "order: push bot", v
+    assert len([x for x in rig.chat() if "ok, bot" in x]) == 1
 
 
 def test_orders_without_kuro_skill_the_team_brain_parses_and_answers(rig_own):
     v = rig_own.run(ORDER_BODY % "go bot", at=60 * 20, mmrAll=1500, humans=[4])
-    assert all(r.startswith("order: push bot@0.92") for r in v.split(";")), v
+    assert all(r.startswith("order: push bot@0.70") for r in v.split(";")), v
     assert len([c for c in rig_own.chat() if "ok, bot" in c]) == 1
+
+
+def test_orders_through_kuro_skill_with_kl_orders_own_0(rig):
+    """kl_orders_own 0: kuro/skill.lua parses (one parser for a team with old-base bots on it); the engine obeys it."""
+    v = rig.run(ORDER_BODY % "push mid", at=60 * 20, mmrAll=3000, humans=[4], knobs={"kl_orders_own": 0})
+    assert all(r.startswith("order: push mid@0.70") for r in v.split(";")), v
+    assert len([c for c in rig.chat() if "ok, mid" in c]) == 1
 
 
 # ------------------------------------------------------------------------------------------------ pick-offs and smokes
