@@ -170,9 +170,16 @@ function M.BurstNear(ctx)
 					B.n = B.n + 1
 					if (p.lock or 0) > 0.3 then B.far = max(B.far, r) end
 					if v.pid ~= nil then
-						nowD[v.pid] = d
+						-- approaching = the distance shrank over the last half second (review 6: "within range
+						-- + 150" was true all lane long)
 						local was = prev[v.pid]
-						if v.live and ((was ~= nil and d < was - 4) or d <= r + 150) then B.approaching = true end
+						if was == nil or t - was[2] > 0.5 or t < was[2] then
+							if was ~= nil and v.live and d < was[1] - U.knob("kl_approach", 60) then B.approaching = true end
+							nowD[v.pid] = { d, t, B.approaching }
+						else
+							nowD[v.pid] = was
+							if was[3] and v.live then B.approaching = true end
+						end
 					end
 				end
 			end

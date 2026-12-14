@@ -304,6 +304,15 @@ function M.lane(ctx, intent)
 		end
 		if low ~= nil then return Attack.Hit(ctx, low, { kind = "push" }) end
 	end
+	-- (review 6: Sven stood beside a ranged creep for 32 s while it shot him, waiting for a last hit nobody was
+	-- setting up.) No creep of ours near and a creep of theirs on the bot: kill it.
+	if not soon and nA == 0 and nE >= 1 and nE <= 3 and not exposed and not Attack.Busy(ctx) then
+		local on, oh
+		for _, c in ipairs(ctx.creeps.enemy) do
+			if U.valid(c) and c:GetAttackTarget() == bot and (oh == nil or c:GetHealth() < oh) then on, oh = c, c:GetHealth() end
+		end
+		if on ~= nil and Threat.Tower(ctx, ctx.towers.enemy, on:GetLocation()) < 0.4 then return Attack.Hit(ctx, on, { kind = "push" }) end
+	end
 	-- a melee hero stands where the next creep will die: beside the enemy creep that is furthest gone (under 60%),
 	-- so the last hit starts from a standstill in reach instead of from a walk whose length it has to guess
 	local focus = soon and creep or nil

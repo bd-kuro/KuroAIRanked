@@ -220,17 +220,30 @@ local function coreIntents(ctx, out)
 		local fighting = m.intent ~= nil and m.intent.kind == "fight"
 		if inLane and (not fighting or me.hpPct < U.knob("kl_fight_min_hp", 0.35)) then
 			local B = Fight.BurstNear(ctx)
+			-- (review 6: on a 2.5 s timer Sven went out and back in ten times in 70 s.) Exposed from under 1.1x
+			-- until over 1.2x, or until nobody who counts has been near for 2.5 s.
 			if B.n > 0 and me.hp < B.burst * U.knob("kl_exposed", 1.1) then
-				m.exposed = GameTime() + U.knob("kl_exposed_s", 2.5)
-				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 3)
-				-- (L9: Sven walked to his tower 34 times at good health, 16% of the lane. Above half health the
-				-- exposed spot is the answer; the walk out, and home, is for under half.)
-				if me.hp < B.burst * U.knob("kl_burst_leave", 0.8) and B.approaching and me.hpPct < U.knob("kl_burst_home_hp", 0.5) then
-					out[#out + 1] = { kind = "retreat", score = 0.78, src = "core", ttl = 2, urgent = me.hpPct < 0.3,
+				m.exposedOn, m.exposedSeen = true, GameTime()
+			elseif m.exposedOn then
+				if B.n > 0 then
+					m.exposedSeen = GameTime()
+					if me.hp > B.burst * U.knob("kl_exposed_off", 1.2) then m.exposedOn = false end
+				elseif GameTime() - (m.exposedSeen or 0) > U.knob("kl_exposed_s", 2.5) then m.exposedOn = false end
+			end
+			if m.exposedOn then
+				m.exposed = GameTime() + 0.5
+				m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 1)
+				-- The answer in lane is the exposed spot, from where it still last-hits. It walks out only when
+				-- they can take all of what is left and one of them has hit it in the last two seconds; and home
+				-- from this rule only under 30% health.
+				if B.n > 0 and me.hp < B.burst * U.knob("kl_burst_leave", 1.0) and me.lastHitByHero < 2 then
+					out[#out + 1] = { kind = "retreat", score = 0.78, src = "core", ttl = U.knob("kl_retreat_hold", 3), urgent = me.hpPct < 0.3,
 						why = string.format("burst %.0f hp %.0f", B.burst, me.hp) }
-					m.healing = true
+					if me.hpPct < U.knob("kl_burst_home_hp", 0.3) then m.healing = true end
 				end
 			end
+		else
+			m.exposedOn = false
 		end
 		-- focused in lane = stand well back for a while (the lane executor's careful spot), not a walk to the tower
 		if inLane and focused then
@@ -527,7 +540,49 @@ function M.Act(bot)
 	Stats.Tick(ctx)
 	Stats.Clock(bot, ctx, intent.kind, ctx.dt)
 	Attack.TryStep(ctx)
-	if ctx.me.stunned or ctx.me.hexed then return end
+	if ctx.me.stunned or ctx.me.hexed then m.wdAt = nil return end
+	-- Watchdog (review 6: Jugg stood still for 56 s in a heal intent with a creep on him and died; Sven for 32 s in
+	-- lane under a ranged creep). Alive, free to act, meant to be walking (retreat, heal) or standing in lane while
+	-- creeps or a tower hit it, and it has not moved 60 units in two seconds: say so, forget every held state,
+	-- and walk. Detours round neutrals are off for a while after (the walk may have been into a wall).
+	do
+		local t = GameTime()
+		local kind = intent.kind
+		local moving = kind == "retreat" or kind == "heal"
+		local atHome = ctx.fountain ~= nil and U.dist(ctx.me.loc, ctx.fountain) < 1200
+		local hitStanding = false
+		if not moving and not atHome then
+			local okC, byC = pcall(bot.WasRecentlyDamagedByCreep, bot, 1.5)
+			local okT, byT = pcall(bot.WasRecentlyDamagedByTower, bot, 1.5)
+			hitStanding = (okC and byC == true) or (okT and byT == true)
+		end
+		local watch = (moving and not atHome) or hitStanding
+		if not watch or bot:IsChanneling() or ctx.me.rooted then
+			m.wdAt, m.wdLoc = nil, nil
+		elseif m.wdLoc == nil or U.dist(m.wdLoc, ctx.me.loc) > 60 or t < (m.wdAt or 0) then
+			m.wdAt, m.wdLoc = t, ctx.me.loc
+		elseif t - m.wdAt > U.knob("kl_stuck_s", 2) and (hitStanding == false or (bot:GetLastAttackTime() or -9) < t - 2) then
+			local layer = (m.combo ~= nil and "combo") or (Cast.Busy(ctx) and "cast") or (ctx.swingCommitted and "swing")
+				or (m.detourAt ~= nil and t - m.detourAt < 1 and "detour") or tostring(m.lastActed or "none")
+			U.note(bot, string.format("KLW stuck %s %s", kind, layer))
+			ctx.stats.stuck = (ctx.stats.stuck or 0) + 1
+			m.casting, m.combo, m.castPend = nil, nil, nil
+			if m.sw ~= nil then m.sw.target, m.sw.animAt = nil, nil end
+			if m.try ~= nil then m.dropWhy = "stuck" pcall(Attack.TryClose, ctx, "dropped") end
+			m.noDetour = t + 8
+			m.wdAt, m.wdLoc = t, nil
+			local to = ctx.fountain or ctx.base
+			if not moving then to = U.toward(ctx.me.loc, ctx.base or ctx.me.loc, 500) end
+			if to ~= nil then
+				bot:Action_ClearActions(true)
+				bot:Action_MoveToLocation(to)
+				m.moveLoc, m.moveAt = to, t
+				m.wdHold = t + 0.8                           -- let the walk begin before anything else is ordered
+			end
+			return
+		end
+		if m.wdHold ~= nil and t < m.wdHold and t >= m.wdHold - 0.8 then return end
+	end
 	if Cast.Channeling(ctx) then
 		if intent.kind == "retreat" and intent.urgent then
 			bot:Action_ClearActions(true)

@@ -30,6 +30,10 @@ function M.To(ctx, loc) return Attack.Move(ctx, loc) end
 function M.RoundNeutrals(ctx, me, goal)
 	local list = ctx.creeps and ctx.creeps.neutral
 	if list == nil or #list == 0 then return nil end
+	-- (review 6: Jugg stood still for 56 s on a heal trip with a neutral on him: a detour into a wall.) No detour
+	-- after the watchdog fired, and none round a creep that is already on the bot: that one is outrun.
+	local m = ctx.mem
+	if m.noDetour ~= nil and GameTime() < m.noDetour then return nil end
 	local dx, dy, l = U.dir(me, goal)
 	if l < 200 then return nil end
 	local gap = U.knob("kl_neutral_gap", 500)
@@ -40,7 +44,9 @@ function M.RoundNeutrals(ctx, me, goal)
 			local rx, ry = cl.x - me.x, cl.y - me.y
 			local along = rx * dx + ry * dy
 			local side = rx * -dy + ry * dx             -- > 0: the creep is on the left of the way
-			if along > -100 and along < math.min(l, 900) and math.abs(side) < gap and (best == nil or along < bestAlong) then
+			local okT, tg = pcall(c.GetAttackTarget, c)
+			if okT and tg == ctx.bot then return nil end
+			if along > 150 and along < math.min(l, 900) and math.abs(side) < gap and (best == nil or along < bestAlong) then
 				best, bestAlong, bestSide = cl, along, side
 			end
 		end
@@ -51,6 +57,7 @@ function M.RoundNeutrals(ctx, me, goal)
 	local via = Vector(best.x + px * (gap + 60), best.y + py * (gap + 60), 0)
 	local vx, vy, vl = U.dir(me, via)
 	if vl < 60 then return nil end
+	m.detourAt = GameTime()
 	return Vector(me.x + vx * math.min(vl, 450), me.y + vy * math.min(vl, 450), 0)
 end
 
