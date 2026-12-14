@@ -126,6 +126,18 @@ function M.Retreat(ctx, to)
 	if goal == nil then return false end
 	local dx, dy, l = U.dir(me, goal)
 	if l < 120 then return Attack.Move(ctx, goal) end
+	-- (L11c: Underlord's walk home fired the watchdog 31 times. The walk was a chain of 500-unit steps on the
+	-- straight line to the fountain; a step that ends on a cliff or in trees gives the game's pathfinder a point
+	-- it cannot reach, and the bot stops.) With no enemy hero within 1200 the order is the goal itself and the
+	-- game finds the way; the short bent steps are only for running from someone.
+	local chased = false
+	for _, v in ipairs(ctx.foes) do
+		if v.live and v.loc and U.dist(v.loc, me) < 1200 then chased = true break end
+	end
+	if not chased or (ctx.mem.directHome ~= nil and GameTime() < ctx.mem.directHome) then
+		local via = (ctx.mem.directHome == nil or GameTime() >= ctx.mem.directHome) and M.RoundNeutrals(ctx, me, goal) or nil
+		return Attack.Move(ctx, via or goal)
+	end
 	-- an enemy between the bot and safety: lean away from it
 	local px, py = 0, 0
 	for _, v in ipairs(ctx.foes) do
@@ -315,6 +327,16 @@ function M.LaneSpot(ctx, plan, focus)
 			local far = me.range + me.hull + (me.melee and U.knob("kl_spot_max_melee", 260) or U.knob("kl_spot_max", 380))
 			local d = U.dist(spot, ec)
 			if d > far then spot = U.toward(ec, spot, far) end
+		end
+	end
+	-- peel (review 8): a support whose core is being hit stands between him and the hero on him, a step toward
+	-- the core's side, while it has the health for it
+	do
+		local pl = ctx.mem.peel
+		if pl ~= nil and GameTime() - pl.at < U.knob("kl_peel_hold", 2.5) and GameTime() >= pl.at and (ctx.pos or 1) >= 4
+			and me.hpPct > U.knob("kl_peel_hp", 0.5) and not exposed and pl.loc ~= nil and pl.coreLoc ~= nil then
+			local d = U.dist(pl.coreLoc, pl.loc)
+			if d > 200 and d < 1200 then spot = U.toward(pl.coreLoc, pl.loc, math.min(d * 0.4, 280)) end
 		end
 	end
 	-- never beyond their tower (review 7: the far-wave spot lay behind the Dire mid tower)

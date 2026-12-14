@@ -235,28 +235,41 @@ local function coreIntents(ctx, out)
 			-- health and 1.2x the burst it ran from; with nothing to heal with it goes home after 12 s of that.
 			local G = m.guard
 			if G ~= nil then
-				if me.hpPct > U.knob("kl_guard_hp", 0.5) and me.hp > 1.2 * (G.burst or 0) then
-					m.guard = nil
+				-- (L11a: at 50% and 1.2x it held offlaners back for most of the lane.) Until 40% health and the
+				-- burst it ran from; 20 s at most.
+				local salve = bot:HasModifier("modifier_flask_healing")
+				if (me.hpPct > U.knob("kl_guard_hp", 0.4) and me.hp > (G.burst or 0)) or GameTime() - G.at > U.knob("kl_guard_max_s", 20) then
+					if me.hpPct < 0.4 and not salve then G.home = true else m.guard = nil end
 				else
 					m.exposedOn, m.exposedSeen = true, GameTime()
-					if GameTime() - G.at > U.knob("kl_guard_home_s", 12) and me.hpPct < 0.4 then G.home = true end
 				end
 			end
 			-- Damage budget (review 8: carries took 4200 to 4900 from heroes before 10:00 and dealt 220 to 1600).
-			-- More than 15% of its health lost to heroes in 20 s with less than a third of that dealt back: 15 s
-			-- of the safe posture, behind its creeps and out of the range of whoever hit it.
+			-- Health lost to heroes in 20 s over the budget, with less than a third of it dealt back: the safe
+			-- posture, out of the range of whoever hit it. (L11a: at a flat 15% for 15 s everyone was careful
+			-- half the lane and Axe went from 34 last hits to 14.) The budget is 18% to 32% of max health by the
+			-- bot's aggression, only hits by heroes count, it lasts 8 s, and it ends when no hero that hit the bot
+			-- is within 1200.
 			do
 				local t = GameTime()
 				local w = m.dmgW
 				if w == nil or t - w.at > 20 or t < w.at then w = { at = t, taken = 0, dealt = ctx.stats.harass or 0, hp = me.hp } m.dmgW = w end
-				if me.lastHitByHero < 0.3 and me.hp < w.hp then w.taken = w.taken + (w.hp - me.hp) end
+				if me.lastHitByHero < 0.12 and me.hp < w.hp then w.taken = w.taken + math.min(w.hp - me.hp, 0.25 * me.maxHp) end
 				w.hp = me.hp
 				local dealt = ((ctx.stats.harass or 0) - w.dealt) * (me.dmg or 55)
-				if w.taken > U.knob("kl_budget", 0.15) * me.maxHp and dealt < w.taken / 3 then
-					m.budget = t + U.knob("kl_budget_s", 15)
+				local budget = U.knob("kl_budget", 0.18) + 0.14 * (P.aggr or 0.5)
+				if w.taken > budget * me.maxHp and dealt < w.taken / 3 then
+					m.budget = t + U.knob("kl_budget_s", 8)
 					m.dmgW = nil
 				end
-				if m.budget ~= nil and t < m.budget then m.laneCareful = math.max(m.laneCareful or 0, t + 1) end
+				if m.budget ~= nil and t < m.budget then
+					local near = false
+					for _, v in ipairs(ctx.foes) do
+						local at = v.pid ~= nil and m.hitBy ~= nil and m.hitBy[v.pid] or nil
+						if v.live and v.loc and at ~= nil and t - at < 20 and U.dist(v.loc, me.loc) < 1200 then near = true end
+					end
+					if near then m.laneCareful = math.max(m.laneCareful or 0, t + 1) else m.budget = nil end
+				end
 			end
 			if m.exposedOn then
 				m.exposed = GameTime() + 0.5
@@ -301,9 +314,20 @@ local function coreIntents(ctx, out)
 			local okS, slot = pcall(bot.FindItemSlot, bot, n)
 			if okS and type(slot) == "number" and slot >= 0 and slot <= 8 then return true end
 		end
+		if bot:HasModifier("modifier_flask_healing") or bot:HasModifier("modifier_tango_heal") then return true end
 		return m.regenDue ~= nil and GameTime() < m.regenDue
 	end
-	if m.guard ~= nil and m.guard.home and not m.healing and not hasRegen() then m.healing = true m.guard = nil end
+	if m.guard ~= nil and m.guard.home then
+		if not m.healing and not hasRegen() then m.healing = true end
+		m.guard = nil
+	end
+	-- (L11a: Sven used a salve and left for home 3 to 6 s later, three times.) A salve that is running is let run:
+	-- no trip home starts or goes on meanwhile, unless it is nearly dead.
+	if bot:HasModifier("modifier_flask_healing") and me.hpPct >= 0.12 and m.healing
+		and (ctx.fountain == nil or U.dist(me.loc, ctx.fountain) > 3000) then
+		m.healing = false
+		m.laneCareful = math.max(m.laneCareful or 0, GameTime() + 4)
+	end
 	if m.healing then
 		-- (review 2: it stayed to 85% health and 50% mana.) Back to the lane at 70% health.
 		if me.hpPct > U.knob("kl_heal_done", 0.7) then m.healing = false
@@ -605,6 +629,11 @@ function M.Act(bot)
 			if m.sw ~= nil and not m.sw.fired and m.try == nil then m.sw.target, m.sw.animAt = nil, nil end
 			m.noDetour = t + 8
 			m.wdAt, m.wdLoc = t, ctx.me.loc
+			-- on the way home the order is the fountain itself (the pathfinder's job), and stays so for a while
+			if (kind == "retreat" or kind == "heal") and ctx.fountain ~= nil then
+				want = ctx.fountain
+				m.directHome = t + 10
+			end
 			bot:Action_MoveToLocation(want)
 			m.moveLoc, m.moveAt = want, t
 			return

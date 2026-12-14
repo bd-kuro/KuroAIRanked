@@ -237,6 +237,18 @@ function M.Think(ctx)
 			return
 		end
 	end
+	-- (L11a: Sven ate his three tangos by 1:15 and the shop never bought more.) Tangos again while a core lanes:
+	-- hurt a little, none left, no salve either.
+	if t > 60 and t < U.knob("kl_tango_until", 540) and ctx.me.hpPct < 0.8 and bot:IsAlive() and (ctx.pos or 1) <= 3
+		and not has(ctx, "item_tango") and not has(ctx, "item_flask") and mainFree + bagFree > 0
+		and gold >= cost("item_tango") and (m.tangoAt == nil or t - m.tangoAt > U.knob("kl_tango_rebuy", 100)) then
+		m.tangoAt = t
+		if buy(ctx, bot, "item_tango") then
+			m.regenInStash = GameTime()
+			m.regenDue = GameTime() + U.knob("kl_regen_wait", 40)
+			return
+		end
+	end
 	if firstObserver(ctx, gold) then return end
 	if (ctx.pos or 1) >= 4 and supportBuy(ctx, gold) then return end
 	-- Lone Druid: the bear's items first (own/bear.lua), and handing over what he carries for it

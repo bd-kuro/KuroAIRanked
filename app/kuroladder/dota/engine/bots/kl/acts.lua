@@ -288,7 +288,26 @@ function M.lane(ctx, intent)
 			if best ~= nil and U.dist(best.loc, me.loc) < me.range + me.hull + 24 + U.knob("kl_peel_walk", 350)
 				and Threat.Tower(ctx, tw, best.loc) <= (me.melee and 0 or 0.39) and Threat.Tower(ctx, tw, me.loc) == 0
 				and ctx.fight ~= nil and ctx.fight.odds >= U.knob("kl_peel_odds", 0.4) and Rating.Reacted(bot, "peel", math.floor(GameTime() / 3)) then
-				ctx.mem.peel = { pid = best.pid, at = GameTime() }
+				ctx.mem.peel = { pid = best.pid, at = GameTime(), core = core.pid, loc = best.loc, coreLoc = core.loc }
+				-- a disable of its own on him first, when the trade is at least even (the hero module's own rules
+				-- aim at whoever the read picked; this one is for the hero on the core)
+				if ctx.fight.odds >= U.knob("kl_peel_disable_odds", 0.5) and not Cast.Busy(ctx) then
+					for slot = 0, 5 do
+						local ab = bot:GetAbilityInSlot(slot)
+						if ab ~= nil and not ab:IsPassive() and ab:GetLevel() > 0 and ab:IsFullyCastable() and not ab:IsHidden() then
+							local name = ab:GetName()
+							local okS, spec = pcall(Cast.Spec, ctx, name)
+							local e = okS and type(spec) == "table" and spec.effect or nil
+							if e ~= nil and not spec.ult and (e.stun or e.hex or e.root or e.slow) and (spec.behavior == "target" or spec.behavior == "point") then
+								local range = Cast.Range(ctx, name)
+								if range > 0 and U.dist(me.loc, best.loc) <= range + 100 then
+									local r2 = Cast.Issue(ctx, { ability = name, target = best, on = spec.behavior, loc = best.loc, why = "peel", walk = true })
+									if r2 == "cast" or r2 == "walk" then return true end
+								end
+							end
+						end
+					end
+				end
 				if Attack.Hit(ctx, best.unit, { kind = "harass" }) then
 					if ctx.acted == "attack" then ctx.stats.harass = ctx.stats.harass + 1 end
 					return true
