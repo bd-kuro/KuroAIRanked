@@ -1,7 +1,7 @@
 -- KuroLadder report hook (test version 0.1). Prints status lines to the console only.
 -- Lines start with "[KUROLADDER]" so the app can find them in console.log.
 local R = {}
-local VERSION = "3.1"
+local VERSION = "4.0"
 local loaded = false
 local lastBeat = -1000
 local ended = false
@@ -66,15 +66,18 @@ local function onChat(c)
 	if not GG_WORDS[words] then
 		-- anything else the person on this team types may be an order to the bots (kuro/skill.lua M.HumanChat)
 		if safe(GetTeamForPlayer, pid) == GetTeam() then
-			local okS, S = pcall(require, GetScriptDirectory() .. "/kuro/skill")
-			local heard = false
-			if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) heard = true end
-			-- the engine's team brain (kl/team/orders.lua) parses it itself when kuro/skill.lua is not there, or when
-			-- the lineup says so (knob kl_orders_own); otherwise it reads kuro/skill's order
-			local own = false
+			-- the engine's team brain (kl/team/orders.lua) parses it (knob kl_orders_own, default 1); with
+			-- kl_orders_own 0, or the engine off for everyone (knob engine 0), kuro/skill.lua does, for the old base
+			local own = true
 			local okC, C = pcall(require, "game/Customize/general")
-			if okC and type(C) == "table" and type(C.KuroKnobs) == "table" and tonumber(C.KuroKnobs.kl_orders_own) == 1 then own = true end
-			if not heard or own then
+			local K = okC and type(C) == "table" and type(C.KuroKnobs) == "table" and C.KuroKnobs or {}
+			if tonumber(K.kl_orders_own) == 0 or tonumber(K.engine) == 0 then own = false end
+			local heard = false
+			if not own then
+				local okS, S = pcall(require, GetScriptDirectory() .. "/kuro/skill")
+				if okS and type(S) == "table" and type(S.HumanChat) == "function" then pcall(S.HumanChat, text) heard = true end
+			end
+			if not heard then
 				local okK, O = pcall(require, GetScriptDirectory() .. "/kl/team/orders")
 				if okK and type(O) == "table" and type(O.HumanChat) == "function" then pcall(O.HumanChat, text) end
 			end

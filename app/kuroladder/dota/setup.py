@@ -1,5 +1,6 @@
 """Finding Dota 2, installing the pinned bot script, the live-stats config, the console log line, and the lineup file."""
 
+import hashlib
 import os
 import re
 import secrets
@@ -19,6 +20,23 @@ LOG_NAME = "kuroladder_console.log"
 AUTOEXEC_LINE = "con_logfile " + LOG_NAME
 # Heroes Open Hyper AI lists as bugged. Bots never pick them.
 BLOCKED_HEROES = ["npc_dota_hero_dark_willow", "npc_dota_hero_wisp", "npc_dota_hero_lone_druid", "npc_dota_hero_muerta"]
+# What every game the app starts runs with (Customize.KuroKnobs). Every bot is played by our engine (bots/kl) under
+# full takeover (bot_generic.lua's Think; the fail-safe is kl/own/safe.lua, never the old base), illusions and summons
+# by its minion layer, and the person's chat and pings are read by the engine's team brain (kl/team/orders.lua).
+APP_ENGINE = "kl"
+APP_KNOBS = {"engine": 2, "kl_takeover": 1, "kl_minion": 1, "kl_lane_only": 0, "kl_orders_own": 1, "orders": 1, "order_pings": 1}
+# Test-game knobs that never go into an app game: trace lines in chat, trace pings, perfect hands, lane-only games.
+DEBUG_KNOB = re.compile(r"^(trace|trace_ping|trace_.*|kl_trace.*|kl_perfect|kl_lane_only)$")
+
+
+def app_knobs(extra=None):
+    """The knobs for an app game: APP_KNOBS, plus what the ladder learned (tune.knobs), never a debug knob."""
+    out = dict(APP_KNOBS)
+    for k, v in (extra or {}).items():
+        if k in APP_KNOBS or DEBUG_KNOB.match(str(k)):
+            continue
+        out[k] = v
+    return out
 
 
 # --------------------------------------------------------------------------- finding Dota
@@ -540,8 +558,33 @@ def _copy_script(dest):
     apply_hooks(dest)
     pin = open(os.path.join(os.path.dirname(UPSTREAM_BOTS), "PINNED.txt"), encoding="utf-8").read().strip()
     with open(os.path.join(dest, MARKER), "w", encoding="utf-8") as f:
-        f.write("KuroLadder bot script %s\n%s\n" % (SCRIPT_VERSION, pin))
+        f.write("KuroLadder bot script %s\n%s\nbuild %s\n" % (SCRIPT_VERSION, pin, build_id()))
     return dest
+
+
+_BUILD_ID = None
+
+
+def build_id():
+    """A fingerprint of what _copy_script installs: the pinned script, our overlay, the engine (bots/kl) and the hooks.
+    Written into the marker, so a copy of the same version but other files (a test build, an older engine) is
+    replaced too, not only one of another version."""
+    global _BUILD_ID
+    if _BUILD_ID is None:
+        h = hashlib.sha1()
+        for root, only_lua in ((UPSTREAM_BOTS, False), (os.path.join(OVERLAY, "bots"), False), (os.path.join(ENGINE, "bots"), True)):
+            for base, dirs, files in os.walk(root):
+                dirs.sort()
+                for f in sorted(files):
+                    if only_lua and not f.endswith(".lua"):
+                        continue
+                    path = os.path.join(base, f)
+                    h.update(os.path.relpath(path, HERE).replace("\\", "/").encode("utf-8"))
+                    with open(path, "rb") as fh:
+                        h.update(fh.read())
+        h.update(repr(HOOKS).encode("utf-8"))
+        _BUILD_ID = h.hexdigest()[:12]
+    return _BUILD_ID
 
 
 def build_pinned(dest):
@@ -550,29 +593,56 @@ def build_pinned(dest):
     return _copy_script(dest)
 
 
-def installed_version(p):
+def _marker(p):
     try:
-        first = open(os.path.join(p["bots"], MARKER), encoding="utf-8").readline()
-        m = re.search(r"script (\S+)", first)
-        return m.group(1) if m else "unknown"
+        with open(os.path.join(p["bots"], MARKER), encoding="utf-8") as f:
+            return f.read()
     except OSError:
         return None
 
 
+def installed_version(p):
+    text = _marker(p)
+    if text is None:
+        return None
+    m = re.search(r"script (\S+)", text.split("\n", 1)[0])
+    return m.group(1) if m else "unknown"
+
+
+def installed_build(p):
+    m = re.search(r"^build (\S+)", _marker(p) or "", flags=re.M)
+    return m.group(1) if m else None
+
+
 def install_script(p):
-    """Put our pinned script in vscripts/bots. A bots folder that isn't ours is moved aside, never deleted."""
+    """Put our script (the pinned Open Hyper AI base, our overlay and the engine in bots/kl) in vscripts/bots. A copy
+    of ours of another version or build is replaced; a bots folder that isn't ours is moved aside, never deleted.
+    The new copy is built beside the old one and swapped in, so a failed install leaves the old folder as it was."""
     have = installed_version(p)
-    if have == SCRIPT_VERSION:
+    if have == SCRIPT_VERSION and installed_build(p) == build_id():
         return dict(changed=False, version=have)
-    backup = None
-    if os.path.isdir(p["bots"]):
-        if have is None:
-            backup = p["bots"] + "_backup_" + time.strftime("%Y%m%d_%H%M%S")
-            os.rename(p["bots"], backup)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    new = p["bots"] + ".kl_new"
+    if os.path.isdir(new) and not os.path.islink(new):
+        shutil.rmtree(new, ignore_errors=True)
+    _copy_script(new)
+    backup = old = None
+    if os.path.lexists(p["bots"]):
+        if have is None or os.path.islink(p["bots"]):
+            backup = p["bots"] + "_backup_" + stamp      # not ours (or a link someone made): kept as it is
+            dest = backup
         else:
-            shutil.rmtree(p["bots"])                # an older copy of our own script
-    _copy_script(p["bots"])
-    return dict(changed=True, version=SCRIPT_VERSION, backup=backup)
+            old = p["bots"] + ".kl_old_" + stamp           # an older copy of our own script
+            dest = old
+        try:
+            os.rename(p["bots"], dest)
+        except OSError as e:
+            shutil.rmtree(new, ignore_errors=True)
+            raise ValueError("Could not replace the bot script in %s (is Dota 2 running? Close it and try again): %s" % (p["bots"], e))
+    os.rename(new, p["bots"])
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+    return dict(changed=True, version=SCRIPT_VERSION, build=build_id(), backup=backup, was=have)
 
 
 # --------------------------------------------------------------------------- live stats (Game State Integration)

@@ -570,7 +570,7 @@ class DotaLadder:
                                skill=dict([(b["hero"], b.get("skill", b["mmr"])) for b in c["team"] + c["enemy"]],
                                           radiant=sum(b.get("skill", b["mmr"]) for b in c["team"]) / 4.0,
                                           dire=sum(b.get("skill", b["mmr"]) for b in c["enemy"]) / 5.0),
-                               knobs=tune.knobs(self.kv("learned", {})) or None,
+                               knobs=setup.app_knobs(tune.knobs(self.kv("learned", {}))), engine=setup.APP_ENGINE,
                                traits=dict((b["hero"], bot_traits(b["id"], b.get("habit"), b.get("skill", b["mmr"]))) for b in c["team"] + c["enemy"]),
                                seats=lineup_seats(c))
             c["match"] = watch.Match(c["lineup_id"], "radiant", os.path.join(p["game"], "replays"), started_after=time.time() - 5,

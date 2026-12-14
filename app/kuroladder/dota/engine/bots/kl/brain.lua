@@ -598,8 +598,10 @@ function M.Decide(bot)
 			local it = out[i]
 			-- (prolane) `lanePlay`: a lane move a role makes on purpose (a pull, a camp block, the rune at 6, the mid's
 			-- after-push choice); knob kl_lane_play 0 caps those too.
+			-- The person's own orders (team/orders.lua) are let through too (kl_order_lane): he asked for it.
 			local free = it.urgent or (it.kind == "rune" and ctx.pos == 2) or (ctx.pos >= 4 and it.src ~= "team")
 				or (it.lanePlay == true and it.src == "role" and U.knob("kl_lane_play", 1) == 1)
+				or (it.order == true and U.knob("kl_order_lane", 1) == 1)
 			if not free and (it.score or 0) > cap then
 				it.capped = it.score
 				it.score = cap
