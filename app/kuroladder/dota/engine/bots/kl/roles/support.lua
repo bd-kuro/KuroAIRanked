@@ -254,11 +254,12 @@ function S.foesWithin(ctx, r, loc)
 	return n
 end
 -- calm enough to leave for a pull, stack, ward walk or shrine
-function S.calm(ctx, hpMin)
+-- (ignoreFoes: the caller judges the enemies near itself, e.g. prolane's pull gate)
+function S.calm(ctx, hpMin, ignoreFoes)
 	local me = ctx.me
 	if me.hpPct < (hpMin or U.knob("sup_calm_hp", 0.45)) then return false end
 	if (me.lastHitByHero or 99) < 3 then return false end
-	if S.foesWithin(ctx, U.knob("sup_calm_r", 1100)) > 0 then return false end
+	if not ignoreFoes and S.foesWithin(ctx, U.knob("sup_calm_r", 1100)) > 0 then return false end
 	return true
 end
 
@@ -408,7 +409,9 @@ end
 -- When the pull is worth doing: in lane, our wave would otherwise push out (the meeting point is at or past the
 -- middle), the camp is ours to pull this minute, the core can be left for ~12 s, and nobody waits at the camp.
 -- Pull at x:15 / x:45 (the standard timings), earlier by the walk, later or earlier by the timing error.
-function S.PullPlan(ctx, lane)
+-- opts.force (prolane PL-SPIKE: a pull before their spike, already decided on the rating): no pullRate roll.
+-- opts.contestGate (prolane PL-PULLGATE): enemy heroes in the lane do not stop it; the caller checks the contest.
+function S.PullPlan(ctx, lane, opts)
 	local t, minute, sec = S.clock(ctx)
 	if t < U.knob("sup_pull_from", 75) or t > U.knob("sup_pull_until", 720) then return nil, "time" end
 	local pc = S.PullCamp(ctx, lane or ctx.lane)
@@ -434,11 +437,11 @@ function S.PullPlan(ctx, lane)
 	-- the lane: a pull is for a wave that would push out; with the wave already at our tower there is nothing to fix
 	local front = S.front(ctx, lane or ctx.lane)
 	if front < U.knob("sup_pull_front", 0.42) then return nil, "wave home" end
-	if not S.calm(ctx, 0.4) then return nil, "not calm" end
+	if not S.calm(ctx, 0.4, opts and opts.contestGate) then return nil, "not calm" end
 	local core = S.Partner(ctx)
 	if core ~= nil and core.loc ~= nil and core.hpPct ~= nil and core.hpPct < U.knob("sup_pull_core_hp", 0.35) then return nil, "core low" end
 	if S.danger(ctx, camp.loc, 900) * S.C(ctx, "missingCare") > U.knob("sup_pull_risk", 0.6) then return nil, "risky" end
-	if not S.roll(ctx, "pull" .. spawnMinute .. half, S.C(ctx, "pullRate"), 25) then return nil, "skipped" end
+	if not (opts and opts.force) and not S.roll(ctx, "pull" .. spawnMinute .. half, S.C(ctx, "pullRate"), 25) then return nil, "skipped" end
 	local err = S.noise(ctx, "pullT", 30) * S.C(ctx, "timeErr")
 	return { camp = camp, to = pc.to, hitAt = window + err, minute = spawnMinute, front = front }, "pull"
 end
@@ -447,7 +450,8 @@ function S.PullAct(ctx, intent)
 	local d = intent.data
 	local t = ctx.t or DotaTime()
 	local act = ctx.act
-	local wait = U.toward(d.camp.loc, d.to, U.knob("sup_pull_wait", 350))
+	-- (a melee hero waits closer: it has to reach the camp in the half second it has)
+	local wait = U.toward(d.camp.loc, d.to, min(U.knob("sup_pull_wait", 350), (ctx.me.range or 150) + U.knob("sup_pull_wait_pad", 120)))
 	if d.hit == nil then
 		if t < d.hitAt then
 			if U.dist(ctx.me.loc, wait) > 80 then act.safeMove(wait) return true end
@@ -977,7 +981,7 @@ end
 
 -- Intent kinds the core knows (they get its mode name, situation and the role's weight); the rest are "custom"
 -- with the mode name they report (INTERFACES rev 2, item 7).
-local KINDS = { ward = true, deward = true, pull = true, stack = true, gank = true }
+local KINDS = { ward = true, deward = true, pull = true, stack = true, gank = true, rune = true }
 local MODEKIND = { save = "attack", dust = "attack", smoke = "roam", block = "farm", shrine = "rune", lotus = "rune" }
 function S.intent(ctx, label, score, why, act, data, ttl)
 	local kind = KINDS[label] and label or "custom"

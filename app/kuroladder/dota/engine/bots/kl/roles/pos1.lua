@@ -9,6 +9,7 @@
 -- P1-LANESTACK P1-FARM P1-ANCIENT P1-SPACE P1-ITEM P1-FIGHT P1-SPLIT P1-LATE P1-BUYBACK
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
+local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
 local R = {}
 R.pos = 1
 local max, min = math.max, math.min
@@ -54,7 +55,8 @@ function R.Lane(ctx)
 	end
 	if r.pushOut then plan.equilibrium = "push" plan.posture = "trade" end
 	if (me.hpPct or 1) < 0.4 then plan.posture, plan.harass, plan.standOff = "safe", 0, max(plan.standOff, 200) end
-	return plan
+	-- (prolane) PL-WEAK, PL-LVL6, PL-SPIKE
+	return PL.CarryLane(ctx, plan)
 end
 
 local function laneRules(ctx, out)
@@ -189,7 +191,11 @@ end
 function R.Propose(ctx, out)
 	local r = CC.mem(ctx)
 	if U.every(ctx.mem, "rc_seecamps", 0.5) then CC.SeeCamps(ctx) CC.SeeWaves(ctx) end
+	PL.Itemize(ctx)
 	if R.InLane(ctx) then
+		CC.LaneRead(ctx)
+		-- (prolane) PL-BIGBLOCK, PL-CARRYPULL, PL-RUNE6
+		PL.CarryPropose(ctx, out)
 		if laneRules(ctx, out) then return end
 	end
 	fightRule(ctx, out)
@@ -203,7 +209,12 @@ function R.Weights(ctx)
 	local t = ctx.t or DotaTime()
 	local since = CC.Spike(ctx)
 	local w = { lane = 1, farm = 1, fight = 1, push = 1, defend = 1, rune = 0.5, gank = 0.6, roshan = 1, base = U.knob("rc_base_w1", 1) }
-	if R.InLane(ctx) then w.fight = 0.85 end
+	if R.InLane(ctx) then
+		w.fight = 0.85
+		-- (prolane PL-WEAK) no fights in a weak lane until the spike; PL-RUNE6: the rune at 6 is worth the walk
+		if PL.mem(ctx).weak then w.fight = U.knob("kl_pl_weak_fight", 0.6) end
+		if PL.on("rune6") and (ctx.me.level or 1) >= 6 then w.rune = 1 end
+	end
 	if since ~= nil and since < U.knob("rc_spike_window", 150) then w.fight, w.push = 1.05, 1.1 end
 	if t > 35 * 60 then w.farm, w.fight = 0.95, 1.05 end
 	return w

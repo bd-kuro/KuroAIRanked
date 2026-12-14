@@ -8,6 +8,7 @@
 -- P2-BOTTLE P2-GANK P2-SPIKE P2-TEMPO P2-FARM P2-FIGHT
 local U = require(GetScriptDirectory() .. "/kl/util")
 local CC = require(GetScriptDirectory() .. "/kl/roles/cores")
+local PL = require(GetScriptDirectory() .. "/kl/roles/prolane")
 local R = {}
 R.pos = 2
 local max, min = math.max, math.min
@@ -45,7 +46,8 @@ function R.Lane(ctx)
 	end
 	if r.pushUntil ~= nil and GameTime() < r.pushUntil then plan.equilibrium = "push" end
 	if (me.hpPct or 1) < 0.35 then plan.posture, plan.harass, plan.standOff = "safe", 0, max(plan.standOff, 200) end
-	return plan
+	-- (prolane) PL-SIEGE, PL-SPIKE
+	return PL.MidLane(ctx, plan)
 end
 
 -- ------------------------------------------------------------------------------------------------ runes
@@ -106,6 +108,8 @@ function R.RuneIntent(ctx)
 	if t > at + U.knob("rc_rune_late", 15) then return nil end
 	if not CC.notices(ctx, "rune" .. at, 0.25, 0.97, 60) then return nil end
 	if (ctx.me.hpPct or 1) < U.knob("rc_rune_hp", 0.35) then return nil end
+	-- (prolane PL-AFTER, runegate) a power rune only with health, mana and the key spell to fight for it
+	if not PL.RuneOk(ctx, kind) then return nil end
 	local risk = CC.Risk(ctx, best.loc, 1200)
 	if risk > U.knob("rc_rune_risk", 0.95) then return nil end
 	local bottle = CC.HasItem(ctx, "item_bottle")
@@ -220,6 +224,9 @@ function R.GankIntent(ctx)
 		r.pushUntil = GameTime() + 4
 		return nil
 	end
+	-- (prolane PL-AFTER, rotate) level 6, a way back in time or a sure TP kill, 40 s at most
+	local okR, whyR = PL.RotateOk(ctx, bestKc)
+	if not okR then CC.note(ctx, "norotate", "no rotation: " .. tostring(whyR), 15) return nil end
 	local why = string.format("pos2 gank %s: kill %.2f, eta %.0fs%s%s", U.short(best.name or "?"), bestKc, bestEta,
 		rune and (" " .. (rune:gsub("modifier_rune_", ""))) or "", sWhy and (" after " .. sWhy) or "")
 	return { kind = "gank", target = best, loc = best.loc, score = U.clamp(0.6 + 0.25 * bestKc, 0.6, 0.86), src = "role", ttl = 4,
@@ -291,6 +298,10 @@ function R.Propose(ctx, out)
 	if rune ~= nil then out[#out + 1] = rune end
 	local gank = R.GankIntent(ctx)
 	if gank ~= nil then out[#out + 1] = gank end
+	PL.RotateClock(ctx, gank ~= nil)
+	PL.Itemize(ctx)
+	-- (prolane) PL-BLOCK, PL-NUKESTACK, PL-AFTER
+	if inLane then PL.MidPropose(ctx, out) end
 	local tempo = R.TempoIntent(ctx)
 	if tempo ~= nil then out[#out + 1] = tempo end
 	if not inLane then
