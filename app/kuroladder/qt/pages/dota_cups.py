@@ -34,7 +34,9 @@ def bracket(c):
                 t = T[i] if i is not None and 0 <= i < len(T) else {}
                 w = m.get("winner")
                 won, lost = w is not None and w == i, w is not None and w != i
-                l = QLabel(str(t.get("name", "")))
+                l = QLabel()
+                l.setTextFormat(Qt.PlainText)
+                l.setText(str(t.get("name", "")))
                 col_ = C["red2"] if t.get("mine") else C["text"] if won else C["mute"]
                 l.setStyleSheet(f"color:{col_}; font-weight:700; padding:7px 10px;"
                                 + (f"border-bottom:1px solid {C['line']};" if k == 0 else "")

@@ -27,6 +27,7 @@ def ask(parent, text, title="Are you sure?"):
     """The old confirm(): Yes / No. Returns True for Yes."""
     box = QMessageBox(parent)
     box.setWindowTitle(title)
+    box.setTextFormat(Qt.PlainText)
     box.setText(str(text))
     box.setIcon(QMessageBox.NoIcon)
     box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
@@ -272,12 +273,10 @@ def zone_cell(text, zone):
 
 
 def banner(text, kind="alert", buttons=(), rich=False):
-    """W.Banner whose text keeps its natural width (up to 560 px) instead of wrapping early next to its buttons."""
-    bn = W.Banner(text, kind=kind, buttons=buttons, rich=rich)
-    lab = bn.text
-    doc_w = lab.fontMetrics().horizontalAdvance(lab.text() if not rich else _strip(lab.text()))
-    lab.setMinimumWidth(min(doc_w + 8, 560))
-    return bn
+    """A banner whose text keeps to one line when it fits, and wraps (instead of widening the page past the window)
+    when it does not: flow.banner. (A fixed minimum width here pushed the Friends page past a 980 px window.)"""
+    from ..flow import banner as line_banner
+    return line_banner(text, kind=kind, buttons=buttons, rich=rich)
 
 
 def _strip(html):

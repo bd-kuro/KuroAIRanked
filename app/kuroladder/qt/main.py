@@ -105,7 +105,7 @@ def main(argv=None):
         def front():
             c = server.nextPendingConnection()
             if c:
-                c.readyRead.connect(c.readAll)
+                c.readyRead.connect(lambda c=c: c.readAll())
             w = win_holder.get("win") or win_holder.get("splash")
             if w is not None:
                 w.showNormal() if w.isMinimized() else None
@@ -187,6 +187,7 @@ def run():
         log("no native window in this copy (" + why + "); opening the browser window")
         from ..__main__ import run as engine_run
         engine_run()
+        return
     try:
         sys.exit(main())
     except SystemExit:

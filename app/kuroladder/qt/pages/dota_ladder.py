@@ -36,7 +36,7 @@ class DotaLadderPage(Page):
         opts += [(m.get("key"), f"{m.get('name')}  {m.get('count', 0)}") for m in reversed(d.get("medals") or [])]
         opts.append(("uncalibrated", f"Placements  {d.get('uncalibrated', 0)}"))
         self.tabs = W.tabs(opts, L["medal"], lambda v: self._set(medal=v, page=0))
-        self.add(D.hscroll(self.tabs))
+        self.add(self.tabs)
         self.regions = W.Seg([("", "All"), ("NA", "NA"), ("EU", "EU"), ("CN", "CN"), ("KR", "KR")], L["region"],
                              lambda v: self._set(region=v, page=0))
         self.q = W.line_edit("Search a name", L["q"], width=190)

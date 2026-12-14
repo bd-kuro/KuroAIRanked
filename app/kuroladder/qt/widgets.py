@@ -10,7 +10,7 @@ from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, Signal, QTime
 from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QImage)
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QStyledItemDelegate, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLayout, QLineEdit, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget, QWidgetItem, QStyle, QStyleOptionButton, QComboBox)
 
@@ -342,9 +342,12 @@ class Seg(QFrame):
         self.setObjectName("seg")
         if kind == "seg":
             self.setStyleSheet(f"QFrame#seg {{ border: 1px solid {C['line2']}; background: transparent; }}")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0 if kind == "seg" else 4)
+        if kind == "tab":
+            row = FlowLayout(self, 4)       # old .tabs: flex-wrap, so a long row of tabs wraps instead of widening the page
+        else:
+            row = QHBoxLayout(self)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(0)
         self.buttons = {}
         self.value = current
         for o in options:
@@ -355,8 +358,6 @@ class Seg(QFrame):
             b.clicked.connect(lambda *_, v=v: self.set(v, emit=True))
             row.addWidget(b)
             self.buttons[v] = b
-        if kind == "tab":
-            row.addStretch(1)
         self.set(current)
         if on_change:
             self.changed.connect(on_change)
@@ -643,28 +644,47 @@ class Tile(Panel):
             self.setToolTip(tip)
 
 
+class _Tiles(QWidget):
+    """The tiles grid: as many equal columns as fit, wrapping onto more rows when the window is narrow."""
+
+    def __init__(self, items, min_w, spacing):
+        super().__init__()
+        self.min_w, self.spacing = min_w, spacing
+        self.g = QGridLayout(self)
+        self.g.setContentsMargins(0, 0, 0, 0)
+        self.g.setSpacing(spacing)
+        self.ws = [Tile(*it) for it in items]
+        self.n = None
+        self._place(900)
+
+    def _place(self, width):
+        n = max(1, min(len(self.ws), (width + self.spacing) // (self.min_w + self.spacing)))
+        if n == self.n:
+            return
+        self.n = n
+        for t in self.ws:
+            self.g.removeWidget(t)
+        for c in range(self.g.columnCount()):
+            self.g.setColumnStretch(c, 0)
+        for i, t in enumerate(self.ws):
+            self.g.addWidget(t, i // n, i % n)
+        for c in range(n):
+            self.g.setColumnStretch(c, 1)
+        self.updateGeometry()
+
+    def minimumSizeHint(self):
+        # one tile wide: the grid re-flows on resize, so it never holds the page wider than the window
+        s = super().minimumSizeHint()
+        return QSize(min(s.width(), self.min_w), s.height())
+
+    def resizeEvent(self, e):
+        self._place(e.size().width())
+        super().resizeEvent(e)
+
+
 def tiles(items, min_w=130, spacing=12):
     """items: [(value, key)] or [(value, key, color)]. Equal-width grid that wraps."""
-    w = QWidget()
-    g = QGridLayout(w)
-    g.setContentsMargins(0, 0, 0, 0)
-    g.setSpacing(spacing)
-    ws = [Tile(*it) for it in items]
-
-    def place(width):
-        n = max(1, min(len(ws), (width + spacing) // (min_w + spacing)))
-        for i, t in enumerate(ws):
-            g.addWidget(t, i // n, i % n)
-        for c in range(n):
-            g.setColumnStretch(c, 1)
-    w._place = place
-    place(900)
-    orig = w.resizeEvent
-
-    def resize(e, orig=orig):
-        place(e.size().width())
-        orig(e)
-    w.resizeEvent = resize
+    w = _Tiles(items, min_w, spacing)
     return w
 
 
@@ -711,7 +731,9 @@ def region_tag(r):
 
 def badge(text, color=None):
     """A thin bordered word: 'friend', 'player', 'playing as', a medal."""
-    l = QLabel(text)
+    l = QLabel()
+    l.setTextFormat(Qt.PlainText)          # badges can hold engine text (an opponent's name, a note)
+    l.setText(str(text))
     c = C.get(color, color) if color else C["line2"]
     fg = C.get(color, color) if color else C["mute"]
     l.setStyleSheet(f"border:1px solid {c}; color:{fg}; padding:1px 7px; font-size:12px; font-weight:700;")
@@ -983,6 +1005,7 @@ class Table(QTableWidget):
             hh.setStretchLastSection(True)
         self._click = {}
         self._me = set()
+        self.setItemDelegate(_MeRowDelegate(self))
         self.cellClicked.connect(self._on_click)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
@@ -1027,16 +1050,7 @@ class Table(QTableWidget):
         if on_click:
             self._click[r] = on_click
         if me:
-            self._me.add(r)
-            for i in range(self.columnCount()):
-                it = self.item(r, i)
-                if it is None:
-                    it = QTableWidgetItem("")
-                    self.setItem(r, i, it)
-                g = QLinearGradient(0, 0, 400, 0)
-                g.setColorAt(0, QColor(224, 25, 62, 52))
-                g.setColorAt(1, QColor(138, 92, 246, 20))
-                it.setBackground(QBrush(g))
+            self._me.add(r)         # painted by _MeRowDelegate (the style sheet's ::item rule hides item backgrounds)
         self._fit()
         return r
 
@@ -1059,6 +1073,22 @@ class Table(QTableWidget):
         r = self.rowAt(e.position().toPoint().y())
         self.viewport().setCursor(Qt.PointingHandCursor if r in self._click else Qt.ArrowCursor)
         super().mouseMoveEvent(e)
+
+
+class _MeRowDelegate(QStyledItemDelegate):
+    """Your own row (old tr.me): a red-to-violet wash under every cell and a red bar on the left edge."""
+
+    def paint(self, p, opt, idx):
+        t = self.parent()
+        if idx.row() in getattr(t, "_me", ()):
+            r = opt.rect
+            g = QLinearGradient(r.left(), 0, r.right(), 0)
+            g.setColorAt(0, QColor(224, 25, 62, 38))
+            g.setColorAt(1, QColor(138, 92, 246, 18))
+            p.fillRect(r, QBrush(g))
+            if idx.column() == 0:
+                p.fillRect(QRect(r.left(), r.top(), 4, r.height()), QColor(C["red2"]))
+        super().paint(p, opt, idx)
 
 
 # ============================================================================ charts

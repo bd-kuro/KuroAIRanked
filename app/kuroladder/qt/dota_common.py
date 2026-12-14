@@ -76,11 +76,14 @@ class Table(W.Table):
 
     def showEvent(self, e):
         super().showEvent(e)
-        QTimer.singleShot(0, self._refit)          # fonts and style sheets are final once the table is on screen
+        QTimer.singleShot(0, self._refit_later)          # fonts and style sheets are final once the table is on screen
 
     def _refit_later(self):
-        self._refit_due = False
-        self._refit()
+        try:
+            self._refit_due = False
+            self._refit()
+        except RuntimeError:        # the page (and this table) was closed before the timer fired
+            pass
 
     def _refit(self):
         """Columns with widget cells get a fixed width from the polished widgets (text columns stay ResizeToContents).
@@ -262,7 +265,8 @@ def ask(parent, text):
         return ASK(text)
     box = QMessageBox(parent)
     box.setWindowTitle("Confirm")
-    box.setText(text)
+    box.setTextFormat(Qt.PlainText)
+    box.setText(str(text))
     box.setIcon(QMessageBox.NoIcon)
     box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
     box.setDefaultButton(QMessageBox.No)

@@ -348,6 +348,7 @@ class PageArea(QScrollArea):
 class Toast(QLabel):
     def __init__(self, parent):
         super().__init__(parent)
+        self.setTextFormat(Qt.PlainText)     # toasts carry engine messages and names
         self.setWordWrap(True)
         self.setStyleSheet(f"background:{C['panel2']}; border:1px solid {C['violet']}; border-left:4px solid {C['red2']};"
                            f" padding:12px 16px; font-weight:700;")

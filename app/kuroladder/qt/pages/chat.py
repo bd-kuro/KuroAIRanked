@@ -3,9 +3,9 @@
 Routes: chat, chat/<channel> and bfriends (StarCraft II bots), dchat, dchat/<channel> and dfriends (Dota 2, with the
 party). Channels: general, party (Dota only) and whisper threads "w:<bot id>". Everyone in them is a bot from that
 game's ladder. New lines are fetched every 2.5 s; the friends page redraws every 15 s unless the pointer is on a button."""
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import QSize, QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QSizePolicy, QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                                QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import widgets as W
@@ -302,8 +302,11 @@ class ChatPage(Page, DotaGate):
             pass
 
     def _bottom(self):
-        sb = self.log.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        try:
+            sb = self.log.verticalScrollBar()
+            sb.setValue(sb.maximum())
+        except RuntimeError:        # the page was closed before the timer fired
+            pass
 
     def line(self, m):
         G = self.G
@@ -429,9 +432,10 @@ class BotFriendsPage(Page, DotaGate):
             p = W.Panel("Friend requests")
             t = Rows(["", "", "", "r"], stretch=2)
             for f in inc:
-                t.add([self.dot_who(f, f.get("state")), rich(soc_medal(G, f), wrap=False),
-                       W.label(f'"{f.get("note") or "add me"}"', muted=True, wrap=False),
-                       W.hbox(self.btn("accept", f["id"], "Accept", "red"), self.btn("decline", f["id"], "Decline", "ghost"), spacing=6)])
+                # (cells wrap and the buttons stack when the window is narrow, like the old table: no row wider than the page)
+                t.add([self.dot_who(f, f.get("state")), rich(soc_medal(G, f), wrap=True),
+                       W.label(f'"{f.get("note") or "add me"}"', muted=True, wrap=True),
+                       _btn_cell([self.btn("accept", f["id"], "Accept", "red"), self.btn("decline", f["id"], "Decline", "ghost")])])
             p.add(t)
             self.add(p)
         party = v.get("party") or []
@@ -464,8 +468,8 @@ class BotFriendsPage(Page, DotaGate):
                 if G["party"] and st == "online":
                     btns.append(self.btn("invite", f["id"], "Invite", "red"))
                 btns.append(self.btn("remove", f["id"], "Remove", "ghost"))
-                t.add([self.dot_who(f, st), W.region_tag(f.get("region")), rich(soc_medal(G, f), wrap=False),
-                       W.label(status, muted=True, small=True, wrap=False), W.hbox(*btns, spacing=6)])
+                t.add([self.dot_who(f, st), W.region_tag(f.get("region")), rich(soc_medal(G, f), wrap=True),
+                       W.label(status, muted=True, small=True, wrap=True), _btn_cell(btns)])
             p.add(t)
         else:
             p.add(rich(f'<p align="center" style="color:{C["mute"]}">No friends yet. Find someone on the ladder or say hi in '
@@ -486,6 +490,30 @@ class BotFriendsPage(Page, DotaGate):
         if isinstance(w, QPushButton) and self.isAncestorOf(w):
             return
         self.load(quiet=True)
+
+
+class _BtnCell(QWidget):
+    """Buttons side by side that stack when there is no room (the old table cell wrapped its buttons)."""
+
+    def __init__(self, btns):
+        super().__init__()
+        self.btns = list(btns)
+        self.fl = W.FlowLayout(self, 6)
+        for b in self.btns:
+            self.fl.addWidget(b)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+
+    def sizeHint(self):
+        hs = [b.sizeHint() for b in self.btns]
+        return QSize(sum(h.width() for h in hs) + 6 * max(0, len(hs) - 1), max((h.height() for h in hs), default=0))
+
+    def minimumSizeHint(self):
+        hs = [b.sizeHint() for b in self.btns]
+        return QSize(max((h.width() for h in hs), default=0), max((h.height() for h in hs), default=0))
+
+
+def _btn_cell(btns):
+    return _BtnCell(btns)
 
 
 @page("chat")
