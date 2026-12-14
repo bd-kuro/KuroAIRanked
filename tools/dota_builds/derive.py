@@ -8,6 +8,7 @@ DOTA = _os.path.join(REPO, "app", "kuroladder", "dota")
 import json, glob, collections, statistics as st, sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 from known_items import known
+import skill_order
 RAW = DATA + "raw/"
 BOTS = _os.path.join(DOTA, "upstream", "bots")
 HEROES = {v["id"]: v["name"] for v in json.load(open(RAW + "const_heroes.json")).values()}
@@ -117,53 +118,9 @@ def herodata(hero):
         return None
 
 def consensus_skills(hero, G):
-    """The order the fifteen ability points are most often spent in, and the talents. Which ability is the ultimate and
-    which can be skilled at all comes from Valve's own hero data (dota2.com datafeed), not from guessing."""
-    hd = herodata(hero)
-    if hd is None: return None, None, None, "no hero data"
-    ults = [a["name"] for a in hd["abilities"] if a["type"] == 1 and a["max_level"] == 3]
-    basics = [a["name"] for a in hd["abilities"] if a["type"] == 0 and a["max_level"] == 4 and not a["ability_is_innate"]]
-    tal = {t["name"]: t["level"] for t in HAB.get(hero, {}).get("talents", [])}
-    seqs, tpicks = [], collections.defaultdict(collections.Counter)
-    for r in G:
-        s = []
-        for a in r["ability_upgrades_arr"]:
-            n = ABIL.get(str(a))
-            if n is None: continue
-            if n in tal: tpicks[tal[n]][n] += 1
-            elif n in ults or n in basics: s.append(n)
-        seqs.append(s)
-    LV = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18]      # the hero level at which the k-th ability point is spent
-    counts = collections.Counter(n for s in seqs for n in s[:15])
-    uc = [n for n, _ in counts.most_common() if n in ults]
-    bc = [n for n, _ in counts.most_common() if n in basics]
-    if not uc or len(bc) < 3: return None, None, None, "abilities do not fit (%d ultimate, %d basic)" % (len(uc), len(bc))
-    if len(bc) > 3 and counts[bc[3]] > 0.15 * counts[bc[2]]: return None, None, None, "more than three basic abilities skilled"
-    ult, top4 = uc[0], bc[:3] + [uc[0]]
-    seqs = [[n for n in s if n in top4] for s in seqs]
-    order, have = [], collections.Counter()
-    for k in range(15):
-        lv = LV[k]
-        def ok(n):
-            j = have[n] + 1
-            return (j <= 3 and lv >= 6 * j) if n == ult else (j <= 4 and lv >= 2 * j - 1)
-        cand = [s for s in seqs if len(s) > k and s[:k] == order]
-        if len(cand) < 5: cand = [s for s in seqs if len(s) > k]
-        c = collections.Counter(s[k] for s in cand if ok(s[k]))
-        if not c:
-            left = [n for n in top4 if ok(n)]
-            if not left: return None, None, None, "no valid pick at %d" % k
-            pick = max(left, key=lambda n: (n == ult, -have[n]))
-        else:
-            pick = c.most_common(1)[0][0]
-        order.append(pick); have[pick] += 1
-    if sorted(have.values()) != [3, 4, 4, 4] or have[ult] != 3: return None, None, None, "not 4/4/4/3"
-    talents = []
-    for tier in (1, 2, 3, 4):
-        c = tpicks.get(tier)
-        if not c or sum(c.values()) < 4: talents.append(None)
-        else: talents.append(c.most_common(1)[0][0])
-    return order, talents, ult, None
+    """The order the fifteen ability points are spent in, and the talents: skill_order.py (which spells, the
+    ultimate's levels and the talent tiers come from the game's own hero data, engine/herodata.json)."""
+    return skill_order.consensus(hero, [[ABIL.get(str(a)) for a in r["ability_upgrades_arr"]] for r in G])
 
 def med(v): return st.median(v) if v else None
 
