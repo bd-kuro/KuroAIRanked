@@ -67,6 +67,7 @@ def app_font():
 
 def qss():
     c = C
+    ICONS = os.path.join(HERE, "icons").replace("\\", "/")
     return f"""
 * {{ color: {c['text']}; }}
 QMainWindow, QWidget#root {{ background: {c['ink']}; }}
@@ -88,7 +89,8 @@ QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{ background: {c['nig
   selection-background-color: {c['violet']}; border-radius: 0; }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {c['violet2']}; }}
 QLineEdit[placeholderText] {{ color: {c['text']}; }}
-QComboBox::drop-down {{ border: 0; width: 24px; }}
+QComboBox::drop-down {{ border: 0; width: 26px; }}
+QComboBox::down-arrow {{ image: url("{ICONS}/down.svg"); width: 10px; height: 6px; }}
 QComboBox QAbstractItemView {{ background: {c['panel2']}; border: 1px solid {c['line2']}; selection-background-color: {c['line2']}; outline: 0; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: 0; }}
 QPushButton {{ background: {c['panel2']}; border: 1px solid {c['line2']}; padding: 8px 17px; font-weight: 700; }}
@@ -114,8 +116,9 @@ QPushButton[kind="navh"] {{ background: transparent; border: 0; padding: 12px 18
   font-size: 11px; font-weight: 800; letter-spacing: 1.3px; }}
 QPushButton[kind="navh"]:hover {{ color: {c['text']}; }}
 QCheckBox {{ spacing: 10px; }}
-QCheckBox::indicator {{ width: 38px; height: 20px; background: {c['line2']}; }}
-QCheckBox::indicator:checked {{ background: {c['red']}; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; background: {c['night']}; border: 1px solid {c['line2']}; }}
+QCheckBox::indicator:hover {{ border-color: {c['violet2']}; }}
+QCheckBox::indicator:checked {{ background: {c['red']}; border-color: {c['red2']}; image: url("{ICONS}/tick.svg"); }}
 QTableWidget {{ background: transparent; border: 0; gridline-color: transparent; outline: 0;
   selection-background-color: transparent; selection-color: {c['text']}; }}
 QTableWidget::item {{ border-bottom: 1px solid {c['line']}; padding: 0 10px; }}

@@ -375,6 +375,28 @@ def tabs(options, current=None, on_change=None):
     return Seg(options, current, on_change, kind="tab")
 
 
+class Switch(QCheckBox):
+    """The settings switch: a dark track that turns red, with a square knob that slides right when on."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(42, 22)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        on = self.isChecked()
+        p.fillRect(self.rect(), QColor(C["red"] if on else C["line2"]))
+        x = 23 if on else 3
+        p.fillRect(QRect(x, 3, 16, 16), QColor("#fff" if on else C["mute"]))
+        if self.hasFocus():
+            p.setPen(QPen(QColor(C["violet2"]), 1))
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+
+
 class Toggle(QWidget):
     """A switch with a bold title and a muted explanation, like the old settings rows."""
     toggled = Signal(bool)
@@ -384,9 +406,8 @@ class Toggle(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 10, 0, 10)
         row.setSpacing(12)
-        self.box = QCheckBox()
+        self.box = Switch()
         self.box.setChecked(bool(checked))
-        self.box.setCursor(Qt.PointingHandCursor)
         row.addWidget(self.box, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(2)

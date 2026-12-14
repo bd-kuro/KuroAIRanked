@@ -283,7 +283,7 @@ def create_shortcut(root: str, where: str = "desktop"):
     q = lambda s: s.replace("'", "''")
     script = (f"$d = {dest}; $p = Join-Path $d '{_SLUG}.lnk'; "
               f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut($p); "
-              f"$s.TargetPath = '{q(target)}'; $s.Arguments = '-m kuroladder'; $s.WorkingDirectory = '{q(root)}'; "
+              f"$s.TargetPath = '{q(target)}'; $s.Arguments = '-m kuroladder.qt'; $s.WorkingDirectory = '{q(root)}'; "
               f"$s.IconLocation = '{q(icon)}'; $s.Description = '{q(_NAME)}'; $s.Save(); Write-Output $p")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
                        capture_output=True, text=True, timeout=30, creationflags=no_window_flags())
