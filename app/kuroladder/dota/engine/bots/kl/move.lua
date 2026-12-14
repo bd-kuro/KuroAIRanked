@@ -101,6 +101,24 @@ function M.SafeTo(ctx, loc)
 			end
 		end
 	end
+	-- (review 15: in their base the nearest tower is not the only one: F19a's Radiant hit the mid tier 3 from inside
+	-- tier 4 range with no wave.) The destination is also kept out of every other enemy tower that would shoot it.
+	if U.knob("kl_safe_all_towers", 1) == 1 then
+		local okT, list = pcall(ctx.bot.GetNearbyTowers, ctx.bot, 1600, true)
+		if okT and type(list) == "table" then
+			for _, t2 in ipairs(list) do
+				if t2 ~= tw and U.valid(t2) then
+					local tl = t2:GetLocation()
+					local range = t2:GetAttackRange() + U.hull(t2) + ctx.me.hull + 80
+					if U.dist(loc, tl) < range and Threat.Tower(ctx, t2, loc) > 0.15 then
+						local ox, oy, ol = U.dir(tl, loc)
+						if ol < 1 then ox, oy = U.dir(tl, ctx.base or me) end
+						loc = Vector(tl.x + ox * (range + 20), tl.y + oy * (range + 20), 0)
+					end
+				end
+			end
+		end
+	end
 	loc = M.RoundNeutrals(ctx, me, loc) or loc
 	return Attack.Move(ctx, loc)
 end

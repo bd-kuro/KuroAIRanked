@@ -298,6 +298,30 @@ def test_highground_late_rule_and_outnumbered_lock_M1_Q9(rig):
     assert not ok2
 
 
+def test_highground_ahead_with_a_wave_and_a_level_entry_is_not_thrown_out(rig):
+    """Review 15 (F19a: Radiant 52-33 up, no tier 3 in 48 minutes; at 37:34 "go: level (a gamble)" then "out:
+    outnumbered after 0s"). From 25:00 a team clearly ahead on kills with its wave at the tier 3 and not down on
+    heroes goes up; an entry made level is not thrown out as "behind" for being level."""
+    v = rig.run(HG_SETUP + """
+        for pid = 0, 4 do g.W.kills[pid] = 3 end
+        for pid = 0, 4 do rig.pin(g, pid, 4300, 3900, 9999) end
+        rig.step(g, 1)
+        local S = rig.teamTick(g, RAD)
+        local ok, why = Obj.MayGoUp(S, K.LANE_MID, 0.4)
+        local outs = {}
+        for i = 1, 5 do
+            rig.step(g, 1)
+            S = rig.teamTick(g, RAD)
+            local o, w = Obj.MayGoUp(S, K.LANE_MID, 0.4)
+            outs[#outs + 1] = tostring(o) .. ":" .. w
+        end
+        return ok, why, table.concat(outs, " ")
+    """, at=60 * 27, mmrAll=2500)
+    ok, why, outs = v
+    assert ok and why == "ahead with a wave", v
+    assert "out" not in outs and "just left" not in outs, outs
+
+
 def test_hold_off_highground_unless_misread_over(rig):
     v = rig.run(HG_SETUP + """
         rig.step(g, 1)
@@ -999,9 +1023,11 @@ def test_no_buyback_for_a_support_in_a_fight_nor_early(rig):
 
 
 def test_buyback_mistakes_at_the_bottom_impulse_and_forgetting(rig):
-    impulses = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 25 + k * 13, mmrAll=200, lineup="L%d" % k))
-    tops = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 25 + k * 13, mmrAll=8000, lineup="L%d" % k))
-    assert impulses >= 2 and tops == 0
+    # (review 15: impulse buybacks are rare now, from 30:00 with 40 s or more to wait)
+    impulses = sum(1 for k in range(80) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 35 + k * 13, mmrAll=200, lineup="L%d" % k))
+    tops = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 35 + k * 13, mmrAll=8000, lineup="L%d" % k))
+    early = sum(1 for k in range(40) if rig.run(BB % (0, 9000, 0, 0, ""), at=60 * 25 + k * 13, mmrAll=200, lineup="L%d" % k))
+    assert 1 <= impulses <= 12 and tops == 0 and early == 0, (impulses, tops, early)
     forgot = sum(1 for k in range(40) if not rig.run(BB % (0, 9000, 0, 0, AT_BASE), at=60 * 25 + k * 13, mmrAll=200, lineup="L%d" % k))
     assert 1 <= forgot <= 15
 

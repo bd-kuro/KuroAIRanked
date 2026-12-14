@@ -201,6 +201,23 @@ def test_tower_shots_forecast_from_its_projectiles(kind):
         assert abs(err) < 0.07 and n_next >= 1, (lag, err, n_next)
 
 
+def test_fight_read_counts_every_tower_and_the_fountain(kind):
+    """Review 15: F19a's Radiant chased into the tier 4s and the fountain and lost five heroes twice. The fight read
+    counts every enemy tower in reach of the fight (two tier 4s stand together) and their fountain."""
+    a = lane(kind, loc=[-400, -300])
+    r = a.run("""
+        local F = require("bots/kl/fight")
+        local t1 = S.tower({ team = TEAM_DIRE, loc = {5000, 4500} })
+        local t2 = S.tower({ team = TEAM_DIRE, loc = {5300, 4200} })
+        S.W.towerIds = { [TEAM_DIRE] = { [TOWER_BASE_1] = t1, [TOWER_BASE_2] = t2 }, [TEAM_RADIANT] = {} }
+        return S.as(hero, function()
+            local ctx = Brain.Context(hero)
+            return F.BaseDps(ctx, Vector(5100, 4300, 0), true), F.BaseDps(ctx, Vector(7000, 6400, 0), true), F.BaseDps(ctx, Vector(0, 0, 0), true)
+        end)""")
+    two, fountain, none = r
+    assert two > 150 and fountain >= 1000 and none == 0, r
+
+
 def test_last_hits_scale_with_rating(kind):
     """Four minutes alone in a lane, three seeds each: the share of creeps taken and the denies fall with the rating,
     and the top is far above the bottom. (Arena numbers, not the real-game benchmark: see core-report.md.)"""

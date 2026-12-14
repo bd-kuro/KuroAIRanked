@@ -176,6 +176,17 @@ function V.Pick(ctx, kind, team)
 	local objLoc, objW, objKind = V.Objective(ctx)
 	objW = objW * S.C(ctx, "objVision")
 	local cands = V.Candidates(team or ctx.team, kind, t)
+	-- spots a bot of ours could not walk to lately are left out for a while (review 15: Shadow Shaman stood about
+	-- 50 s on one ward order)
+	local bad = S.team(ctx).badWard
+	if bad ~= nil then
+		local keep = {}
+		for _, c in ipairs(cands) do
+			local until_ = bad[math.floor(c.loc.x) .. ":" .. math.floor(c.loc.y)]
+			if until_ == nil or GameTime() > until_ then keep[#keep + 1] = c end
+		end
+		cands = keep
+	end
 	if #cands == 0 then return nil end
 	local best, bv, bp
 	local scored = {}
@@ -225,7 +236,21 @@ function V.WardAct(ctx, intent)
 	local t = GameTime()
 	if d.planted then return false end
 	local dist = U.dist(ctx.me.loc, d.loc)
-	if dist > U.knob("ward_cast_r", 450) then ctx.act.safeMove(d.loc) return true end
+	if dist > U.knob("ward_cast_r", 450) then
+		-- no progress toward the spot for ward_stall_s (a spot the path does not reach, or one the tower rule keeps
+		-- the bot out of): give it up and mark it for the team
+		if d.prog == nil or dist < d.progD - 150 or t - (d.lastAct or t) > 1 then d.prog, d.progD = t, dist end
+		d.lastAct = t
+		if t - d.prog > U.knob("ward_stall_s", 5) then
+			local T = S.team(ctx)
+			T.badWard = T.badWard or {}
+			T.badWard[math.floor(d.loc.x) .. ":" .. math.floor(d.loc.y)] = t + U.knob("ward_bad_s", 180)
+			S.note(ctx, "wardstall", string.format("gives up the ward at (%d,%d): no way there", floor(d.loc.x), floor(d.loc.y)), 10)
+			return false
+		end
+		ctx.act.safeMove(d.loc)
+		return true
+	end
 	if d.toggle == "toggle" then
 		local r = ctx.act.cast({ ability = d.item, on = "toggle", why = "ward toggle" })
 		d.toggle = nil

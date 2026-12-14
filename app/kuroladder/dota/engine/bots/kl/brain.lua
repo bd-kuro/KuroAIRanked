@@ -723,7 +723,14 @@ function M.Act(bot)
 			if (kind == "retreat" or kind == "heal") and ctx.fountain ~= nil then
 				want = ctx.fountain
 				m.directHome = t + 10
+			elseif m.stuckAgain ~= nil and t - m.stuckAgain.at < 6 and U.dist(m.stuckAgain.loc, ctx.me.loc) < 150 and ctx.base ~= nil
+				and U.knob("kl_stuck_back", 1) == 1 then
+				-- (review 15: Sand King "stuck push" 13 times in one minute, Shadow Shaman on a ward for about 50 s:
+				-- the same unreachable point ordered again and again.) Stuck twice in the same place: step back toward
+				-- our base first, so the next order starts from somewhere else.
+				want = U.toward(ctx.me.loc, ctx.base, 400)
 			end
+			m.stuckAgain = { at = t, loc = ctx.me.loc }
 			bot:Action_MoveToLocation(want)
 			m.moveLoc, m.moveAt = want, t
 			return

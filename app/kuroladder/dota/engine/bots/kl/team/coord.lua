@@ -153,7 +153,10 @@ function M.Joins(unit, plan)
 		if quick then lo, hi = U.knob("plan_join_gank_lo", 0.75), U.knob("plan_join_gank_hi", 0.95) end
 		-- (a siege is the five of them on one lane: fewer go than for a short call. O2: the leading team was four
 		-- together 44% of 30-40 and 57% after 40, real 22-23%)
-		if plan.goal == "siege" then lo, hi = U.knob("plan_join_siege_lo", 0.55), U.knob("plan_join_siege_hi", 0.8) end
+		-- (review 15: after 25:00 F19a's biggest group averaged 1.5 to 3.5 heroes and 9 of 31 Radiant deaths had no ally
+		-- within 1500. A siege and Roshan are what end a game: most of the team goes, at every rank.)
+		if plan.goal == "siege" then lo, hi = U.knob("plan_join_siege_lo", 0.75), U.knob("plan_join_siege_hi", 0.92) end
+		if plan.goal == "roshan" then lo, hi = U.knob("plan_join_rosh_lo", 0.75), U.knob("plan_join_rosh_hi", 0.95) end
 		local chance = lo + (hi - lo) * s + ((per.team or 0.5) - 0.5) * U.knob("plan_join_team", 0.4)
 		chance = max(U.knob("plan_join_min", 0.35), min(1, chance))
 		-- A defence of the base and a close-out are everyone's (W1: three walked out of a base five of theirs were in)

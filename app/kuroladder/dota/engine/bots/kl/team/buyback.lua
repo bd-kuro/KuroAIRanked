@@ -38,7 +38,10 @@ function M.Need(bot, S, a, respawn)
 	local t = S.t
 	local Obj = require(GetScriptDirectory() .. "/kl/team/objective")
 	local dl, _, n, base = Obj.Threatened(S)
-	if dl ~= nil and base and respawn >= knob("bb_base_min", 12) then return "base", 1 end
+	-- (review 15: 24 buybacks in F19a, 5 with 32 s or less left, 10 dead again within 90 s.) Never with under
+	-- bb_min_left seconds to wait anyway, the base included.
+	if respawn < knob("bb_min_left", 25) then return nil end
+	if dl ~= nil and base and respawn >= knob("bb_base_min", 25) then return "base", 1 end
 	local core = (a and a.pos or 1) <= 3
 	if not core then return nil end
 	if t < 60 * knob("bb_from", 25) then return nil end
@@ -77,7 +80,8 @@ function M.Want(bot, S)
 		return true
 	end
 	-- for nothing: to get back on the map sooner (bb_impulse_lo .. _hi, after minute 15)
-	if S.t > 60 * knob("bb_impulse_from", 15) and respawn >= 20 and Rating.Roll(bot, key .. "i", slope("bb_impulse", 0.2, 0.0, s), respawn + 5) then
+	-- (review 15: 16 of F19a's 24 buybacks were this. A weak player's habit, kept rare: from 30 min, 40 s or more left)
+	if S.t > 60 * knob("bb_impulse_from", 30) and respawn >= knob("bb_impulse_left", 40) and Rating.Roll(bot, key .. "i", slope("bb_impulse", 0.05, 0.0, s), respawn + 5) then
 		U.note(bot, "KLB buyback: impulse, " .. math.floor(respawn) .. "s left")
 		return true
 	end

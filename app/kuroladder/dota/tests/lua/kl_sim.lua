@@ -141,6 +141,7 @@ local Raw = {}
 local ALWAYS = { IsNull = true, IsAlive = true, CanBeSeen = true, GetTeam = true, GetPlayerID = true, IsHero = true, GetUnitName = true,
 	IsCreep = true, IsTower = true, IsBuilding = true, IsIllusion = true }
 -- never of an enemy
+local BUILDING_KNOWN = { GetLocation = true, GetAttackDamage = true, GetSecondsPerAttack = true, GetAttackRange = true, GetUnitName = true, GetBoundingRadius = true }
 local NEVER = { GetGold = true, GetNetWorth = true, HasBuyback = true, GetBuybackCooldown = true, GetAbilityPoints = true, GetStashValue = true, GetCourierValue = true }
 
 function Raw:IsNull() return self._gone == true end
@@ -543,7 +544,9 @@ for k, f in pairs(Raw) do
 					W.violations[#W.violations + 1] = "hidden: " .. k .. " on enemy " .. self._name
 					error("HIDDEN INFORMATION: " .. k .. " on enemy " .. tostring(self._name), 2)
 				end
-				if self._alive and self._kind ~= "ancient" and not visibleTo(self, team) then
+				-- (buildings stand where every player knows them: where a tower is and what it hits for are known in
+				-- the fog too, as on the minimap)
+				if self._alive and self._kind ~= "ancient" and not (self._kind == "tower" and BUILDING_KNOWN[k]) and not visibleTo(self, team) then
 					W.violations[#W.violations + 1] = "fog: " .. k .. " on unseen " .. self._name
 					error("FOG VIOLATION: " .. k .. " on unseen enemy " .. tostring(self._name), 2)
 				end

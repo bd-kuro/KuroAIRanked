@@ -610,6 +610,37 @@ function M.fight(ctx, intent)
 	if tw ~= nil and U.valid(tw) and tw:GetAttackTarget() == ctx.bot and F.odds < U.knob("kl_dive", 0.7) and F.targetWhy ~= "kill" then
 		if Move.LeaveTower(ctx) then return true end
 	end
+	-- Their base (review 15: F19a's Radiant won a fight at 39:50, ran five heroes past the tier 3 into the tier 4s
+	-- and the fountain after Bristleback and lost all five; at 45:00 four of them hit the mid tier 3 from inside tier
+	-- 4 range with no wave). The fountain is never entered; a tier 4 is entered only with a creep of ours in its range
+	-- to take its shots; a tier 3 or lower only for a kill or a fight that is clearly won (above).
+	if U.knob("kl_base_guard", 1) == 1 and v.loc ~= nil then
+		local stop = false
+		local fl = Fight.Fountain(GetOpposingTeam())
+		if fl ~= nil and U.dist(v.loc, fl) < U.knob("kl_fountain_r", 1500) then stop = true end
+		if not stop then
+			for _, tw in ipairs(ctx.bot:GetNearbyTowers(1600, true)) do
+				if U.valid(tw) and string.find(tw:GetUnitName() or "", "tower4", 1, true) ~= nil then
+					local r = U.reach(tw, ctx.bot) + 60
+					if U.dist(tw:GetLocation(), v.loc) < r then
+						local tank = false
+						for _, c in ipairs(ctx.creeps.ally) do
+							if U.valid(c) and U.dist(c:GetLocation(), tw:GetLocation()) < r then tank = true break end
+						end
+						if not tank then stop = true end
+					end
+				end
+			end
+		end
+		if stop then
+			ctx.stats.baseStop = (ctx.stats.baseStop or 0) + 1
+			if ctx.mem.baseStopNote == nil or GameTime() - ctx.mem.baseStopNote > 10 then
+				ctx.mem.baseStopNote = GameTime()
+				U.note(ctx.bot, "KLW base guard: not following into their base")
+			end
+			return Move.To(ctx, U.away(me.loc, v.loc, 500))
+		end
+	end
 	-- stance: the team's call (focus, who goes first), then the role's (line)
 	local stance = nil
 	if ctx.teamMod ~= nil and ctx.teamMod.Stance then

@@ -222,6 +222,41 @@ function M.Odds(us, them)
 	return U.sigmoid(lo), lo
 end
 
+-- Buildings that shoot at a place: the towers of a side within reach of it and that side's fountain. Every player
+-- knows where the buildings are. enemy = theirs (true) or ours. Returns damage a second.
+local FOUNT = nil
+local TOWER_IDS = nil
+function M.Fountain(team)
+	if FOUNT == nil then FOUNT = { [TEAM_RADIANT] = Vector(-7456, -6938, 0), [TEAM_DIRE] = Vector(7152, 6592, 0) } end
+	return FOUNT[team]
+end
+local function baseDps(loc, enemy)
+	local team = enemy and GetOpposingTeam() or GetTeam()
+	if TOWER_IDS == nil then
+		TOWER_IDS = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3, TOWER_MID_1, TOWER_MID_2, TOWER_MID_3, TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3,
+			TOWER_BASE_1, TOWER_BASE_2 }
+	end
+	local dps = 0
+	for _, id in ipairs(TOWER_IDS) do
+		local tw = GetTower(team, id)
+		-- (a building is known where it stands whether or not it is in sight; GetTower gives only standing ones)
+		if tw ~= nil and not tw:IsNull() and tw:IsAlive() and U.dist(tw:GetLocation(), loc) < U.knob("kl_tower_fight_r", 850) then
+			dps = dps + tw:GetAttackDamage() / max(0.3, tw:GetSecondsPerAttack()) * 0.8
+		end
+	end
+	local f = M.Fountain(team)
+	if f ~= nil and U.dist(f, loc) < U.knob("kl_fountain_r", 1500) then dps = dps + U.knob("kl_fountain_dps", 1000) end
+	return dps
+end
+function M.BaseDps(ctx, loc, enemy)
+	local ok, v = pcall(baseDps, loc, enemy)
+	if ok and type(v) == "number" then return v end
+	-- (a world without the building list: the nearest tower the bot sees, as before)
+	local tw = enemy and ctx.towers.enemy or ctx.towers.ally
+	if tw ~= nil and U.valid(tw) and U.dist(tw:GetLocation(), loc) < 850 then return tw:GetAttackDamage() / max(0.3, tw:GetSecondsPerAttack()) * 0.8 end
+	return 0
+end
+
 -- The fight around `center` (default: the bot) as this bot reads it. Cached for 0.25 s.
 function M.Read(ctx, center, radius)
 	local bot, P = ctx.bot, ctx.P
@@ -270,14 +305,10 @@ function M.Read(ctx, center, radius)
 		them.heroes[#them.heroes + 1] = v
 	end
 	F.seen = seenN
-	-- towers shoot whoever fights under them
-	local tw = ctx.towers
-	if tw.enemy ~= nil and U.valid(tw.enemy) and U.dist(tw.enemy:GetLocation(), center) < 850 then
-		them.tower = tw.enemy:GetAttackDamage() / max(0.3, tw.enemy:GetSecondsPerAttack()) * 0.8
-	end
-	if tw.ally ~= nil and U.valid(tw.ally) and U.dist(tw.ally:GetLocation(), center) < 850 then
-		us.tower = tw.ally:GetAttackDamage() / max(0.3, tw.ally:GetSecondsPerAttack()) * 0.8
-	end
+	-- towers shoot whoever fights under them: every tower in reach of the fight (two tier 4s stand together), and
+	-- the fountain (review 15: F19a's Radiant chased into the tier 4s and the fountain twice and lost five each time)
+	them.tower = M.BaseDps(ctx, center, true)
+	us.tower = M.BaseDps(ctx, center, false)
 	local odds, lo = M.Odds(us, them)
 	F.oddsTrue = odds
 	-- (review 6: Jugg's read went 0.19 -> 0.80 in nine seconds and he walked back in.) The bot's own read moves

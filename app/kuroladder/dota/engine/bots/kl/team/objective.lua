@@ -61,13 +61,17 @@ function M.MayGoUp(S, lane, s)
 		local diff = S.mine - S.theirs
 		-- (but not once the game is late: "late" lets a level team in, and leaving it at once made the team walk up and
 		-- out every second, Q9 2700 on 2.9d, 57-63 min "go: late" / "out: outnumbered after 1s")
-		local behind = diff < 0 or (diff <= 0 and knob("hg_out_level", 1) == 1 and not S.aegis and not (knob("end_open", 1) == 1 and S.t4sDown)
-			and t / 60 <= late + knob("late_all", 14))
+		-- (review 15, F19a 37:34: "go: level (a gamble)" then "out: outnumbered after 0s" and a 60-90 s lockout. Level
+		-- counts as behind only for an entry that was made on a hero lead; an entry made level on purpose (the
+		-- gamble, the scoreboard lead with a wave, late) leaves when it is outnumbered or takes nothing.)
+		local onLead = hg.entryWhy == "lead lasts" or hg.entryWhy == "still up" or hg.entryWhy == nil
+		local behind = diff < 0 or (diff <= 0 and onLead and knob("hg_out_level", 1) == 1 and not S.aegis and not (knob("end_open", 1) == 1 and S.t4sDown)
+			and t / 60 <= late + knob("late_all", 9))
 		-- (an entry with the Aegis is not timed: it lasts until the Aegis is used or something falls; N1 37:34 walked
 		-- out after 3 s with it. The Ancient does not fall in 20 s: with their T4s down only being outnumbered counts.)
 		local aegisIn = (knob("hg_aegis_stay", 1) == 1 and S.aegis) or (knob("end_open", 1) == 1 and S.t4sDown)
 		if (behind or (tried > limit and not died and S.theirStanding >= (hg.standing or S.theirStanding) and not aegisIn)) and not S.finishing then
-			hg.latch, hg.since = nil, nil
+			hg.latch, hg.since, hg.entryWhy = nil, nil, nil
 			hg.outUntil = t + (S.anyRaxOpen and knob("hg_reentry", 90) or knob("hg_out", 60))
 			note(S, "KLH " .. (NAME[lane] or "?") .. " out: " .. (behind and "outnumbered" or "nothing taken") .. " after " .. floor(tried) .. "s", PING.hg_out, tried)
 			latched = false
@@ -76,10 +80,10 @@ function M.MayGoUp(S, lane, s)
 	-- (the lockout used to end at the late minute, so after it a team told "out: outnumbered" was let back in the same
 	-- second, every second: M1 48:02-48:05. It holds then too, and "late" does not send an outnumbered team up.)
 	local lockLate = knob("hg_late_lock", 1) == 1
-	if hg.outUntil ~= nil and t < hg.outUntil and (lockLate or t / 60 <= late + knob("late_all", 14)) then
+	if hg.outUntil ~= nil and t < hg.outUntil and (lockLate or t / 60 <= late + knob("late_all", 9)) then
 		why = "just left"
 	elseif S.aegis then ok, why = true, "aegis"
-	elseif t / 60 > late + knob("late_all", 14) and not (lockLate and S.mine < S.theirs) then ok, why = true, "late"
+	elseif t / 60 > late + knob("late_all", 9) and not (lockLate and S.mine < S.theirs) then ok, why = true, "late"
 	else
 		local open = S.anyRaxOpen
 		local need = open and knob("hg_need_open", 1) or knob("hg_need", 2)
@@ -93,6 +97,12 @@ function M.MayGoUp(S, lane, s)
 		elseif latched and lead >= 0 and edge > -knob("hg_finish_time", 8) and S.finishing then ok, why = true, "finishing"
 		elseif open and lead >= knob("hg_open_lead", 1) and S.ahead then ok, why = true, "ahead, barracks down"
 		elseif lead >= need then why = "lead too short"
+		-- (review 15: F19a's Radiant led 52-33 and took no tier 3 in 48 minutes. Real pubs go up at 25 to 35 minutes
+		-- with a clear scoreboard lead and a wave at the tier 3, without waiting for a two-hero edge.) Clearly ahead
+		-- on kills or towers, not down on heroes, our wave at the building: go.
+		elseif t / 60 >= knob("hg_ahead_from", 25) and S.mine >= S.theirs and S.creepsAt[lane]
+			and ((S.kills - S.theirKills) >= knob("hg_ahead_kills", 10) or (S.towersUp - S.theirTowersUp) >= knob("hg_ahead_towers", 3)) then
+			ok, why = true, "ahead with a wave"
 		elseif not open and t / 60 >= knob("hg_first", 24) and S.front[lane] >= knob("hg_wave", 0.6) then
 			-- Fewer than two up. One up: real teams go when they are also ahead on the scoreboard (it works about half
 			-- the time: always at the top, three in four in the middle, one in two at the bottom). Level: about one real
@@ -118,7 +128,8 @@ function M.MayGoUp(S, lane, s)
 	-- the lane the team is up: the first one allowed with the wave at their base, kept until it is no longer allowed
 	if ok and hg.latch == nil and S.front[lane] >= knob("hg_amount", 0.7) then
 		hg.latch = lane
-	elseif not ok and latched then hg.latch, hg.since = nil, nil end
+		hg.entryWhy = why
+	elseif not ok and latched then hg.latch, hg.since, hg.entryWhy = nil, nil, nil end
 	-- the entry's clock starts when the first of the team is on their high ground
 	if hg.latch == lane and hg.since == nil and (knob("hg_creeps", 1) ~= 1 or strong or S.creepsAt[lane]) then
 		for _, a in ipairs(S.allies) do
@@ -305,7 +316,7 @@ function M.GroupLane(S)
 	local function off() tm.lastGroup = nil return nil end
 	local aegis = S.aegis and knob("group_aegis", 1) == 1
 	if t < 60 * knob("group_from", 30) and not aegis and t < 60 * knob("group_ahead_from", 24) then return off() end
-	if S.mine < max(knob("group_min", 4), S.theirs) then return off() end
+	if S.mine < max(knob("group_min", 3), S.theirs) then return off() end
 	-- their Ancient open (both base towers down): everyone on it, by mid, whoever is "ahead"
 	if knob("end_open", 1) == 1 and S.t4sDown and St.Standing(S.ancient) then
 		if tm.lastGroup ~= LANE_MID then note(S, "KLG group mid: the Ancient", PING.group, LANE_MID) end
@@ -464,7 +475,7 @@ function M.PushWanted(S)
 	local need = knob("objective_lead", 2)
 	if t > knob("one_lo", 20) + (knob("one_hi", 14) - knob("one_lo", 20)) * s then need = 1 end
 	local late = knob("late_lo", 29) + (knob("late_hi", 26) - knob("late_lo", 29)) * s
-	if t > late + knob("late_all", 14) then need = 0 end
+	if t > late + knob("late_all", 9) then need = 0 end
 	if S.aegis and knob("aegis_push", 1) == 1 then need = min(need, 1) end
 	-- a team behind on the board goes together only with two up (O2: Radiant's push plans had a median of one hero
 	-- and lasted 12 s)
