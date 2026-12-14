@@ -230,7 +230,7 @@ class Match:
             # one miss is allowed: the human may take a hero KuroLadder planned for a bot, and that bot picks another
             if len(missing) > 1 or (missing and len(want) <= 2):
                 nice = missing[0].replace("npc_dota_hero_", "").replace("_", " ").title()
-                return self._void("Wrong bots played: %s was missing from the %s team, so KuroLadder's lineup didn't load. "
+                return self._void("Wrong bots played: %s was missing from the %s team, so the app's lineup didn't load. "
                                   "Check the lobby: Server Location Local Host, both teams Local Dev Script." % (nice, team.capitalize()))
         for name, w in (("live stats", self.gsi_winner()), ("console", self.console_winner())):
             if w and w != rw:
