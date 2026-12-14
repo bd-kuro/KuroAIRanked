@@ -918,3 +918,55 @@ With perfect hands the 2v2 cores landed 63 to 73% of their tries. Three causes, 
    in ten minutes); what he deals fell from 1160 to about 860 mostly through the half-health rule, since he is
    under half for a good part of the lane. The ratio gate (2) will not be met by trading more; it needs him to take
    less, which is a posture question (range of the supports while he last-hits) and is not solved here.
+
+
+# Addendum 15: L16 (where the lane creeps go; prolane 4811fa3 merged)
+
+## The arena now shows the same leak as the real games
+Counted by killer type in the 2v2 arena (10 min, 4 seeds), before any change in this build:
+
+| | hero last hit | hero deny | creeps | towers |
+|---|---|---|---|---|
+| real games (PM, 6 games) | 45% | 5% | 32% | 17% |
+| arena at 6000 | 45% | 5% | 42% | 8% |
+| arena, perfect hands at 8000 | 42% | 23% | 26% | 8% |
+
+So even with perfect hands a quarter of the creeps died to creeps: the ceiling was in the rules.
+
+## What changed
+1. **Priming on the known timeline.** `Predict.Window` plays the timeline on from a hit now: if the bot's next swing
+   can then land with the creep at or under its damage before the creep dies, it primes. Tower shots and creep
+   swings alike.
+2. **Tower aggro instead of "never inside".** A creep inside their tower's range is taken while the tower shoots a
+   creep and two of ours stand in its range. No hero is attacked from there. The bot leaves when the tower turns on
+   it or fewer than two of ours are left. Ranged heroes may stand there; a melee hero goes in for the creep and out.
+3. **One safety budget.** Time off the wave for safety is booked per rule (`aw=exposed/careful/retreat/drag` in
+   KLS). Past 8% of lane time at the top rating (25% at the bottom), careful, exposed, the return guard, the damage
+   budget, danger and creep retreats and the walk out of the creeps stop, unless they can take all the bot has left
+   (or it is under 15 to 30% for the creep rules). NOT done from the PM's list: "may only shift sideways" (the rules
+   are switched off instead), and the role layer's spike skip, weak-lane freeze and overrun no-walk do not book or
+   check the budget yet.
+4. **A support takes what its core cannot reach** (the core is more than his reach + 600 from the creep).
+5. **Arena:** towers turn on a hero that attacks a hero under them; creep deaths are tallied by killer.
+   `tools/creep_deaths.py` is in the repo.
+
+## Result (arena, perfect hands at 8000): the gate is NOT met
+| | heroes (last hit + deny) | creeps | towers |
+|---|---|---|---|
+| before | 65% | 26% | 8% |
+| now | 70% (53 + 17) | 23% | 7% |
+| gate | 85% | | 5% |
+
+At 6000: 49% -> 49% (45 + 4), creeps 42%, towers 8%: no change.
+
+## Where the rest goes (perfect cores, per ten minutes, of about 77 enemy creeps each)
+- About 25 die more than 900 from the core, or while it is away: the lane time of a perfect core is still only
+  80 to 85% (trips home after trades; both sides trade at full rate in the mirror).
+- Of the 52 that die near it: 6 the plan forbids (most of them the old tower rule), 4 never offer a moment, 3 are
+  lost races, 2 to 3 while it is doing something else; 28 to 33 are taken.
+- Denies: 30 chances seen, 16 tried, 13 got.
+- So the next steps are presence (fewer trips home at the top: regen use, not standing in harass), and denying
+  everything at the ceiling. Neither is in this build.
+
+## Open from the earlier queue (dropped on the PM's word)
+Outworld Destroyer's late hits, the 4500 / 6000 order in the rating gate, the carry's damage taken.

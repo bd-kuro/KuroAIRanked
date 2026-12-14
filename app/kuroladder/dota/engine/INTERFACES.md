@@ -6,6 +6,16 @@ Status marks: **[built]** exists on `engine` with tests, **[stub]** exists with 
 **[yours]** is written by the named agent against this shape.
 
 ## Changelog
+- **14 Dec, rev 16 (L16: where the lane creeps go).** Tower rule in lane is tower aggro, not "never inside": a creep
+  inside their tower's range may be taken while `Threat.Tower` there is 0.15 or less (tower on a creep, two of ours
+  in its range); `ctx.avoidTower` is set for melee heroes only (they go in for the creep and out); no hero is
+  attacked from inside. `Predict.Window` primes on any known timeline (tower shots, creep swings), not only a
+  single killing hit. One safety budget: `Brain.AwaySpend(ctx, rule, dt)` / `Brain.AwayOver(ctx)`; rules of other
+  layers that pull a core off its wave should book and check it too. `KLS` gains `aw=exposed/careful/retreat/drag`
+  (seconds). A support takes an enemy creep its core is more than reach + 600 from (`kl_sup_take` 1). Arena: tower
+  aggro on a hero that attacks a hero under it, `S.W.creepDeaths` by killer type. `tools/creep_deaths.py` (real-game
+  gate). Knobs: `kl_away_budget` 0.08 (x3.1 at the bottom rating), `kl_away_grace` 8, `kl_tower_farm` 0.15,
+  `kl_sup_take_far` 600.
 - **14 Dec, rev 15 (L14: hit prediction).** `Predict.Window(bot, target, dmg, delay, cooldown, horizon, margin)`: a hit
   counts as landed before the bot's own only if it lands `margin` earlier; `res.near` = waiting out a hit that lands
   with its own; timeline events may carry a third field `true` (a swing seen exactly at its attack point: unsure
