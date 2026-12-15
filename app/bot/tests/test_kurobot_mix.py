@@ -29,8 +29,10 @@ def third_mix(league, race, n=5000, seed=2):
 
 @pytest.mark.parametrize("league", ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master"])
 @pytest.mark.parametrize("race", "TP")
-def test_third_base_mix_matches_the_league(league, race):
+def test_third_base_mix_matches_the_league(league, race, monkeypatch):
     """Macro games (third by 6:00) and two-base games (no third by 8:00), Terran and Protoss."""
+    # Compare the historical distribution before modern expansion deadlines.
+    monkeypatch.setattr(kb, "base_latest", lambda *_: (float("inf"),) * 3)
     by6, no8 = third_mix(league, race)
     m = EXTRACT[league]["style"]["by_race"][race]
     assert by6 == pytest.approx(m["third_by_600"] / 100, abs=0.10)
@@ -46,7 +48,22 @@ def test_zerg_and_the_top_take_thirds_early():
         assert by6 >= 0.6
 
 
-def test_terran_and_protoss_thirds_are_later_than_before_from_gold_to_master():
+def test_deadlines_preserve_early_thirds_and_limit_late_draws(monkeypatch):
+    for league, mmr in ANCHORS.items():
+        for race in "TPZ":
+            cap = kb.base_latest(mmr, race)[0]
+            def sample():
+                rng = random.Random(17)
+                return [kb.draw_base_times(mmr, race, rng.random(), rng)[0] for _ in range(500)]
+            actual = sample()
+            with monkeypatch.context() as patch:
+                patch.setattr(kb, "base_latest", lambda *_: (float("inf"),) * 3)
+                raw = sample()
+            assert actual == [min(t, cap) for t in raw], (league, race)
+
+
+def test_historical_terran_and_protoss_thirds_are_later_than_old_fixed_times(monkeypatch):
+    monkeypatch.setattr(kb, "base_latest", lambda *_: (float("inf"),) * 3)
     # the old fixed times: gold T 360 / P 400, plat T 320 / P 360, diamond T 295 / P 320, masters T 280 / P 300
     old = {"Gold": (360, 400), "Platinum": (320, 360), "Diamond": (295, 320), "Master": (280, 300)}
     for league, (t_old, p_old) in old.items():

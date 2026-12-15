@@ -16,6 +16,7 @@ class FakeUnit:
         FakeUnit._next += 1
         self.tag = tag or FakeUnit._next
         self.type_id = type_id
+        self.is_ready = True
         self.position = Point2(pos)
         self.value, self.supply = value, supply
         self.is_flying = self.is_snapshot = self.is_hallucination = False

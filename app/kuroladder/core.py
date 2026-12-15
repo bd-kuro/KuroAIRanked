@@ -10,7 +10,7 @@ import time
 
 from .brand import NAME as APP_NAME, SLUG as DATA_SLUG, OLD_SLUG
 
-VERSION = "2.0.1.2"
+VERSION = "2.0.1.3"
 
 # --------------------------------------------------------------------------- leagues
 # Your rank IS your MMR: cross a line and the league changes right away, up or down.

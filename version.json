@@ -1,7 +1,7 @@
 {
- "version": "2.0.1.2",
- "notes": "Your SC2 Profile and Stats now refresh every minute and show separate MMR charts for each race. A dashed line connects the last game recorded on this PC to your latest rating when they differ. Switching charts keeps your queue race unchanged.",
+ "version": "2.0.1.3",
+ "notes": "SC2 bots handle blocked expansions and interrupted construction better, share supply between army and worker production, and reconsider raids against visible defenses. Scouting, reactions under pressure and fog-of-war handling have also changed. Rating rules are unchanged.",
  "file": "update/KuroLadder_update.zip",
- "size": 2466521,
- "sha256": "5e3c1838a9b8bb5cc2e5d179eb794671193ad0cd5c123c6d4f5d62d2a7583126"
+ "size": 2470259,
+ "sha256": "10773128df468f1630427e0439134a6a21860176b38a12a0d4ffa6ba11bb8df0"
 }

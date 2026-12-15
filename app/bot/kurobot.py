@@ -162,6 +162,7 @@ OPENERS = {
     "P": [(14, T.PYLON), (16, T.GATEWAY), (17, "gas"), (19, "hall"), (20, T.CYBERNETICSCORE), (21, "gas"), (22, T.PYLON)],
 }
 OPENER_END_S = 240
+OPENER_RESERVE_S = 16   # allow several placement attempts before resuming army production
 OPENER_SLACK = [(1500, 6.0), (2400, 4.0), (2900, 2.5), (3600, 1.5), (4800, 0.5), (6500, 0.0)]   # (E) seconds late per step
 OPENER_THREAT = 150          # enemy army worth this much at its base: the build order is over, it defends
 OPENER_WORKERS = 22          # workers it trains without a pause on one base (16 minerals + 2 gases)
@@ -1196,10 +1197,15 @@ class KuroBot(BotAI):
         self.attack_threshold = self.cfg["attack_supply"]
         self.addon_tries = {}
         self.addon_last = {}
+        self.addon_checked = {}   # attempts already checked for a blocked pad, by tag
+        self.lift_issued_at = {}  # a lift does not change the observed unit until a later frame
         self.lift_reason = {}   # tag -> "relocate" | "escape"
         self.lift_home = {}     # tag -> where it stood before an escape lift
         self.land_order_time = {}
         self.scout_targets = []
+        self.unchecked_starts = []
+        self.scouted_sites = {}  # last visible grounded structure type by position, never a live Unit
+        self.observed_race = Race.Random
         self.order_times = {}
         self.lair_time = -999.0
         self.build_progress = {}    # tag -> (progress, time last seen moving)
@@ -1227,6 +1233,8 @@ class KuroBot(BotAI):
         self.lapse_until, self.lapses, self.lapse_total, self.lapse_dropped, self.lapse_look = -1.0, [], 0.0, 0, -99.0
         self.next_lapse_at = (random.expovariate(self.lapse_rate()[0]) if LAPSES_ON and self.lapse_rate()[0] > 0
                               else None)
+        self.last_damage_at = -999.0
+        self.lapse_alerted = False
         self.last_alarm = -999.0                            # LAPSE_CALM_S
         self.lapse_queue_due = self.lapse_queueing = False  # LAPSE_QUEUE
         # saving for the next base (SAVE_FOR_BASE) and the minerals held for it this macro check
@@ -1317,6 +1325,11 @@ class KuroBot(BotAI):
         if self.incident and self.incident.get("noticed"):
             # defending a drop eats attention: a lot at low ranks, barely any at the top
             mult *= 0.55 + 0.45 * self.base_attention
+        elif self.time - self.last_damage_at < 5.0:
+            # Fighting draws the eye away from macro for a few seconds. Fade
+            # smoothly; do not stack with raid distraction or delay defense.
+            focus = 1.0 - (self.time - self.last_damage_at) / 5.0
+            mult *= 1.0 - focus * (0.02 + 0.20 * (1.0 - self.base_attention))
         self.cfg["attention"] = max(0.15, self.base_attention * mult)
 
     def chat_line(self, event: str):
@@ -1541,8 +1554,20 @@ class KuroBot(BotAI):
     async def on_unit_took_damage(self, unit, amount_damage_taken: float):
         # the game's own "under attack" alert: its units and buildings being hit (its own state only)
         self.note_alarm()
+        self.last_damage_at = self.time
         if getattr(unit, "is_structure", False) or getattr(unit, "type_id", None) in WORKERS:
             self.home_hit_t = self.time      # its economy is being hit (hard_pressed)
+            # A worker/building hit can pull attention back from a long lapse.
+            # Draw once per lapse, never per hit. Normal notice and defense
+            # rules still apply after looking back. No attacker info required.
+            if not self.lapse_alerted and self.lapsing() and self.lapses:
+                self.lapse_alerted = True
+                refocus = (0.8 + 3.0 * (1.0 - self.base_attention)) * random.uniform(0.75, 1.25)
+                resume = min(self.lapse_until, self.time + refocus)
+                self.lapse_total -= self.lapse_until - resume
+                self.lapse_until = resume
+                started, _ = self.lapses[-1]
+                self.lapses[-1] = (started, round(resume - started, 1))
 
     def quiet_moment(self) -> bool:
         """No fight going on, nothing attacking its bases or buildings, and LAPSE_CALM_S since it last
@@ -1567,6 +1592,7 @@ class KuroBot(BotAI):
         due = self.next_lapse_at
         dur = min(LAPSE_MAX_S, LAPSE_MIN_S + random.expovariate(1.0 / scale))
         self.lapse_until = now + dur
+        self.lapse_alerted = False
         self.lapse_queue_due = LAPSE_QUEUE
         self.lapses.append((round(now, 1), round(dur, 1)))
         self.lapse_total += dur
@@ -1695,7 +1721,13 @@ class KuroBot(BotAI):
         exps = sorted(self.expansion_locations_list, key=lambda p: p.distance_to(self.start_location))
         self.my_expansions = exps
         self.natural = exps[1] if len(exps) > 1 else self.start_location
-        self.enemy_start = self.enemy_start_locations[0]
+        # In a duel the requested race is public. Burny can resolve Random from
+        # the first raw enemy, including a cloaked shadow, before our first step.
+        self.observed_race = next((p.race for p in self.game_info.players
+                                   if p.id == 3 - self.player_id), Race.Random)
+        starts = list(self.enemy_start_locations)
+        self.unchecked_starts = starts if len(starts) > 1 else []
+        self.enemy_start = starts[0]
         self.scout_targets = sorted(exps, key=lambda p: p.distance_to(self.enemy_start))
         self.log(f"Game start: {self.race.name} at level {self.level_name}")
 
@@ -1907,11 +1939,41 @@ class KuroBot(BotAI):
             if self.error_count <= 20:
                 self.log("Error in step:\n" + traceback.format_exc())
 
+    def observe_opponent(self):
+        """Separate current contacts from remembered locations before any decisions."""
+        def contact(e):
+            # is_visible alone describes vision of the tile, not detection.
+            return e.is_visible and e.can_be_attacked and (not e.is_burrowed or e.is_revealed)
+
+        self.enemy_units = self.enemy_units.filter(contact)
+        self.enemy_structures = self.enemy_structures.filter(contact)
+        if self.observed_race == Race.Random:
+            visible = self.enemy_units or self.enemy_structures
+            if visible:
+                self.observed_race = visible.first.race
+        self.enemy_race = self.observed_race
+
+        # A snapshot must never reveal new tech or refresh a mobile contact.
+        # Remember scouted coordinates until we see the site empty.
+        current = {s.position: s.type_id for s in self.enemy_structures if not s.is_flying}
+        for pos in list(self.scouted_sites):
+            if pos not in current and self.is_visible(pos):
+                del self.scouted_sites[pos]
+        self.scouted_sites.update(current)
+
+        if self.unchecked_starts:
+            found = next((p for p in self.unchecked_starts if current.get(p) in TOWNHALLS), None)
+            if found is not None:
+                self.unchecked_starts = []
+            else:
+                self.unchecked_starts = [p for p in self.unchecked_starts if not self.is_visible(p)]
+            guess = found or (self.unchecked_starts or [self.enemy_start])[0]
+            if guess != self.enemy_start:
+                self.enemy_start = guess
+                self.scout_targets = sorted(self.my_expansions, key=lambda p: p.distance_to(guess))
+
     async def _step(self, iteration: int):
-        # Fair information only: the API reports burrowed enemy units a human could not see.
-        hidden = self.enemy_units.filter(lambda e: e.is_burrowed and not e.is_revealed)
-        if hidden:
-            self.enemy_units = self.enemy_units.tags_not_in(hidden.tags)
+        self.observe_opponent()
         try:
             if await self.maybe_gg():
                 return
@@ -2407,7 +2469,7 @@ class KuroBot(BotAI):
                     w.build(prod, pos)
         for b in prods.ready.idle:
             if self.can_afford(unit) and self.supply_left >= 2:
-                b.train(unit)
+                self.train_at(b, unit)
         units = self.units(unit)
         if units.amount >= 4 or (units and self.time > 200):
             self.attacking = True
@@ -2424,7 +2486,7 @@ class KuroBot(BotAI):
         if pool.ready:
             for h in self.townhalls.ready.idle:
                 if self.units(T.QUEEN).amount + self.already_pending(T.QUEEN) < 1 and self.can_afford(T.QUEEN):
-                    h.train(T.QUEEN)
+                    self.train_at(h, T.QUEEN)
             for _ in range(self.larva.amount):
                 if self.can_afford(T.ZERGLING) and self.supply_left >= 1:
                     self.train(T.ZERGLING)
@@ -2499,7 +2561,7 @@ class KuroBot(BotAI):
         # a couple of stalkers to hold the front until DTs
         for g in self.structures(T.GATEWAY).ready.idle:
             if self.units(T.STALKER).amount < 2 and self.can_afford(T.STALKER):
-                g.train(T.STALKER)
+                self.train_at(g, T.STALKER)
         if self.structures(T.DARKSHRINE).ready:
             wgs = self.structures(T.WARPGATE).ready
             if wgs:
@@ -2732,22 +2794,50 @@ class KuroBot(BotAI):
         per_base = self.mineral_slots() + 3 * self.gas_buildings.ready.amount
         cap = self.cfg["max_workers"] + (ZERG_CAP_EXTRA if self.race == Race.Zerg else 0)
         if self.time < 180:
-            # opening: everyone builds workers
-            return int(min(cap, max(22, per_base + 4), 12 + 3.6 * self.time / 60))
+            opening = int(min(cap, max(22, per_base + 4), 12 + 3.6 * self.time / 60))
+            if (self.time < 150 or self.race not in (Race.Terran, Race.Protoss)
+                    or self.townhalls.amount < 2 or self.cheese or self.early_rush):
+                return opening
+            # The scripted opener trains 22, but the old curve asked for 21 at
+            # 2:30, idling the main until 3:00 even with a natural underway.
+            # Bridge toward this game's actual 3:00 draw, not a universal quota.
+            trained = macro_targets(self.cfg.get("mmr", 3000), self.race_letter(), 180, self.macro_u)[1]
+            goal = worker_goal(180, trained, per_base + 4, cap)
+            bridge = OPENER_WORKERS + 1 + int((self.time - 150) // 12)
+            return max(opening, min(goal, bridge))
         consumed = 0
         if self.race == Race.Zerg:
             # drones that became buildings count as trained (the data counts workers trained)
             consumed = max(0, self.structures.exclude_type({T.CREEPTUMOR, T.CREEPTUMORBURROWED, T.CREEPTUMORQUEEN}).amount - 1)
         return worker_goal(self.time, self.targets()[1], per_base + 4, cap, consumed)
 
+    def train_at(self, building, unit: T, **kwargs):
+        # Unlike BotAI.train and warp_in, Unit.train charges resources but not
+        # supply. Reserve accepted orders until the next engine observation.
+        before = self.supply_left
+        if building.train(unit, **kwargs) and self.supply_left == before:
+            used = self.calculate_supply_cost(unit)
+            self.supply_left -= used
+            self.supply_used += used
+
     def make_workers(self, worker_type: T):
         if getattr(self, "distracted", False) or self.opener_active():
             return
-        if self.supply_workers + self.already_pending(worker_type) >= self.worker_target():
+        committed = self.supply_workers + self.already_pending(worker_type)
+        # SCVs and probes each cost one supply. Unit.train reserves minerals only.
+        needed = min(self.worker_target() - committed, self.supply_left)
+        if needed <= 0:
+            return
+        if (150 <= self.time < 180 and committed >= OPENER_WORKERS
+                and self.noticed_threats()):
             return
         for th in self.townhalls.ready.idle:
             if self.can_afford(worker_type) and self.supply_left > 0:
-                th.train(worker_type)
+                self.train_at(th, worker_type)
+                # A second idle hall sees the same pending count this step.
+                needed -= 1
+                if needed <= 0:
+                    break
 
     async def build_supply(self, supply_type: T):
         if self.supply_cap >= 200 or getattr(self, "distracted", False) or self.opener_active():
@@ -2957,11 +3047,18 @@ class KuroBot(BotAI):
             if not th.is_ready and tag not in building:
                 building[tag] = th.position
 
+    def known_enemy_sites(self):
+        """Plan with remembered positions and live contacts, never stale Unit objects."""
+        known = self.scouted_sites.copy()
+        known.update((s.position, s.type_id) for s in self.enemy_structures)
+        return known
+
     def expansion_candidates(self) -> list:
         """Free expansion spots: none of ours, no known enemy building near, minerals left, not failed lately."""
         self.note_lost_halls()
         failed = getattr(self, "exp_failed", {})
         army = self.enemy_units.filter(lambda u: u.type_id not in NON_ARMY) if self.enemy_units else None
+        known = self.known_enemy_sites()
         out = []
         for spot in self.expansion_locations_list:
             if any(th.distance_to(spot) < self.EXPANSION_GAP_THRESHOLD for th in self.townhalls):
@@ -2969,7 +3066,7 @@ class KuroBot(BotAI):
             if army and self.unit_value(army.closer_than(EXPAND_ARMY_CLEAR, spot)) > EXPAND_ARMY_VALUE:
                 continue                # an enemy army is standing there (seen: three command centers in a
                                         # row started under one and killed in seconds)
-            if self.enemy_structures and self.enemy_structures.closer_than(EXPAND_ENEMY_CLEAR, spot):
+            if any(pos.distance_to(spot) < EXPAND_ENEMY_CLEAR for pos in known):
                 continue
             if self.mineral_field.closer_than(10, spot).amount < 3:
                 continue
@@ -2998,8 +3095,9 @@ class KuroBot(BotAI):
     def far_minerals(self, near):
         """Mineral fields anywhere with no known enemy building close, nearest to `near` first."""
         fields = self.mineral_field
-        if self.enemy_structures:
-            fields = fields.filter(lambda m: not self.enemy_structures.closer_than(EXPAND_ENEMY_CLEAR, m))
+        known = self.known_enemy_sites()
+        if known:
+            fields = fields.filter(lambda m: all(m.distance_to(pos) >= EXPAND_ENEMY_CLEAR for pos in known))
         return fields.sorted_by_distance_to(near) if fields else fields
 
     def live_bases(self) -> int:
@@ -3173,7 +3271,11 @@ class KuroBot(BotAI):
         cost = self.townhall_type if what == "hall" else (self.gas_type if what == "gas" else what)
         reached = self.supply_used >= due and self.opener_tech_ready(what)
         # the natural is due: hold units back for it (workers still go; the build assumes them)
-        self.opener_hold = what == "hall" and self.supply_used >= due - 1
+        # A blocked natural must not silence production until the four-minute timeout.
+        # Keep retrying the expansion, but let normal macro spend after the grace period.
+        self.opener_hold = (what == "hall" and self.supply_used >= due - 1
+                            and (self.opener_ready is None
+                                 or self.time - self.opener_ready < OPENER_RESERVE_S))
         if reached and self.can_afford(cost):
             if self.opener_ready is None:
                 self.opener_ready = self.time
@@ -3193,10 +3295,16 @@ class KuroBot(BotAI):
             self.opener_tried = self.time
             await self.opener_order(supply_type)
         # workers, one after another from every finished town hall
-        if self.supply_workers + self.already_pending(worker) < OPENER_WORKERS + 16 * max(0, self.townhalls.ready.amount - 1):
+        target = OPENER_WORKERS + 16 * max(0, self.townhalls.ready.amount - 1)
+        left = target - self.supply_workers - self.already_pending(worker)
+        if left > 0:
             for th in self.townhalls.ready.idle:
                 if self.can_afford(worker) and self.supply_left > 0:
-                    th.train(worker)
+                    before = self.supply_left
+                    self.train_at(th, worker)
+                    left -= before - self.supply_left
+                    if left <= 0:
+                        break
 
     # ------------------------------------------------------------------ TERRAN
     async def terran_macro(self):
@@ -3349,8 +3457,18 @@ class KuroBot(BotAI):
     def resume_abandoned_buildings(self):
         """Terran buildings stop when their SCV dies or gets pulled. A half-built factory still
         counts as a factory, so without this the bot never makes tanks/starport (seen in a replay)."""
-        for b in self.structures.not_ready:
-            if b.type_id in (T.SUPPLYDEPOTLOWERED,):
+        # Merging an add-on or upgrading a Command Center needs no SCV.
+        sites = self.structures.not_ready
+        tags = sites.tags
+        self.build_progress = {tag: progress for tag, progress in self.build_progress.items() if tag in tags}
+        assigned = set(getattr(self, "unit_tags_received_action", ()))
+        assigned.add(self.cheese_worker)
+        if self.time < getattr(self, "scout_until", 0):
+            assigned.add(self.scout_tag)
+        for b in sites:
+            if b.type_id not in {T.SUPPLYDEPOT, T.BARRACKS, T.FACTORY, T.STARPORT, T.COMMANDCENTER,
+                                 T.REFINERY, T.REFINERYRICH, T.BUNKER, T.ENGINEERINGBAY, T.MISSILETURRET,
+                                 T.ARMORY, T.SENSORTOWER, T.GHOSTACADEMY, T.FUSIONCORE}:
                 continue
             prog, last_move = self.build_progress.get(b.tag, (-1.0, self.time))
             if b.build_progress > prog + 1e-4:
@@ -3361,27 +3479,29 @@ class KuroBot(BotAI):
             # Abandoned: low ranks take a while to notice (attention), then send the closest SCV.
             if random.random() > self.cfg.get("attention", 1.0):
                 continue
-            free = self.workers.filter(lambda w: not w.is_constructing_scv)
+            # A replacement may need more than four seconds to walk over. Wait
+            # for the observed order to disappear rather than piling on workers.
+            if any(w.order_target == b.tag for w in self.workers):
+                continue
+            if (any(e.can_attack_ground for e in self.enemy_units.closer_than(10, b))
+                    or any(s.type_id == T.BUNKER or s.can_attack_ground
+                           for s in self.enemy_structures.closer_than(10, b) if s.is_ready)):
+                continue
+            free = self.workers.filter(lambda w: w.type_id == T.SCV and w.tag not in assigned
+                                       and not w.is_constructing_scv and not w.is_carrying_resource
+                                       and (w.is_idle or w.is_gathering) and len(w.orders) <= 1)
             if not free:
                 continue                    # (its last SCV is the one building: closest_to on nothing raised)
             scv = free.closest_to(b)
-            if scv:
-                scv.smart(b)
+            if scv and scv.smart(b):
+                assigned.add(scv.tag)
                 self.build_progress[b.tag] = (b.build_progress, self.time)
                 self.log(f"{self.time_formatted} resuming abandoned {b.type_id.name}")
 
     async def terran_lift_manager(self, main_spot: Point2):
         """Lift buildings whose add-on spot is blocked and land them somewhere with room,
         and (gold+) lift burning buildings away from ground-only attackers, landing back later."""
-        # 1) Relocate: add-on failed twice -> the spot is blocked, so move the building.
-        for b in self.structures.of_type({T.BARRACKS, T.FACTORY, T.STARPORT}).ready.idle:
-            if not b.has_add_on and self.addon_tries.get(b.tag, 0) >= 2:
-                b(LIFTABLE[b.type_id][1])
-                self.lift_reason[b.tag] = "relocate"
-                self.addon_tries[b.tag] = 0
-                self.log(f"Lifting {b.type_id.name} to find room for an add-on")
-
-        # 2) Escape: a dying building under ground-only attack lifts off (skipped at bronze/silver).
+        # 1) Escape: a dying building under ground-only attack lifts off (skipped at bronze/silver).
         if self.cfg["micro"] >= 1:
             for b in self.structures.of_type(set(LIFTABLE)).ready:
                 if b.health_percentage > 0.35:
@@ -3392,9 +3512,32 @@ class KuroBot(BotAI):
                 if b.orders:
                     continue  # don't throw away an SCV in production
                 b(LIFTABLE[b.type_id][1])
+                self.lift_issued_at[b.tag] = self.time
                 self.lift_reason[b.tag] = "escape"
                 self.lift_home[b.tag] = b.position
                 self.log(f"Lifting burning {b.type_id.name} away from ground units")
+
+        # 2) Two build requests are not evidence of a blocked pad. Check the same
+        # 2x2 footprint as find_placement(addon_place=True) once per pair of tries.
+        # Keep the ten-try production fallback reachable across relocations.
+        for b in self.structures.of_type({T.BARRACKS, T.FACTORY, T.STARPORT}).ready.idle:
+            if b.has_add_on:
+                self.addon_tries.pop(b.tag, None)
+                self.addon_checked.pop(b.tag, None)
+                continue
+            tries = self.addon_tries.get(b.tag, 0)
+            if (self.lift_issued_at.get(b.tag) == self.time or tries >= 10
+                    or tries - self.addon_checked.get(b.tag, 0) < 2):
+                continue
+            clear = await self.can_place_single(A.TERRANBUILD_SUPPLYDEPOT, b.add_on_position)
+            self.addon_checked[b.tag] = tries
+            if clear:
+                continue
+            b(LIFTABLE[b.type_id][1])
+            self.lift_issued_at[b.tag] = self.time
+            self.lift_reason[b.tag] = "relocate"
+            self.log(f"{self.time_formatted} Lifting {b.type_id.name} to find room for an add-on "
+                     f"tag={b.tag} from={b.position} tries={tries}")
 
         # 3) Flying buildings: move to safety / find a landing spot.
         for f in self.structures.of_type(set(FLYING_TO_GROUND)):
@@ -3416,13 +3559,15 @@ class KuroBot(BotAI):
             pos = await self.find_placement(ground, target, max_distance=30, placement_step=2, addon_place=needs_addon)
             if pos:
                 f(land, pos)
+                if needs_addon:
+                    self.log(f"{self.time_formatted} Land requested {ground.name} tag={f.tag} at={pos}")
                 self.land_order_time[f.tag] = self.time
                 if reason == "escape":
                     self.lift_reason[f.tag] = "relocate"
 
     def terran_addons(self):
         for b in self.structures.of_type({T.BARRACKS, T.FACTORY, T.STARPORT}).ready.idle:
-            if b.has_add_on:
+            if b.has_add_on or self.lift_issued_at.get(b.tag) == self.time:
                 continue
             tries = self.addon_tries.get(b.tag, 0)
             if tries >= 10 or self.time - self.addon_last.get(b.tag, -99) < 6:
@@ -3444,6 +3589,8 @@ class KuroBot(BotAI):
         marines = self.units(T.MARINE).amount
         marauders = self.units(T.MARAUDER).amount
         for b in self.structures(T.BARRACKS).ready:
+            if self.lift_issued_at.get(b.tag) == self.time:
+                continue
             if not b.has_add_on and self.addon_tries.get(b.tag, 0) < 10 and self.vespene >= 50:
                 continue    # about to get its add-on; with no gas for one it makes marines meanwhile
             slots = 2 if b.has_reactor else 1
@@ -3456,33 +3603,37 @@ class KuroBot(BotAI):
             if self.gas_banked():
                 ratio = 1                       # gas sink (GAS_BANK): marauders 1:1
             if b.has_techlab and marauders * ratio < marines and self.can_afford(T.MARAUDER):
-                b.train(T.MARAUDER)
+                self.train_at(b, T.MARAUDER)
                 marauders += 1
                 continue
             for _ in range(slots - len(b.orders)):
                 if self.can_afford(T.MARINE):
-                    b.train(T.MARINE, queue=True)
+                    self.train_at(b, T.MARINE, queue=True)
                     marines += 1
         tanks = self.units.of_type({T.SIEGETANK, T.SIEGETANKSIEGED}).amount
         for f in self.structures(T.FACTORY).ready.idle:
+            if self.lift_issued_at.get(f.tag) == self.time:
+                continue
             if f.has_techlab and tanks < self.cfg["tank_cap"] + (2 if self.gas_banked() else 0) \
                     and self.can_afford(T.SIEGETANK):
-                f.train(T.SIEGETANK)
+                self.train_at(f, T.SIEGETANK)
                 tanks += 1
             elif not f.has_add_on and self.addon_tries.get(f.tag, 0) >= 10 and self.can_afford(T.WIDOWMINE):
-                f.train(T.WIDOWMINE)
+                self.train_at(f, T.WIDOWMINE)
         medivacs = self.units(T.MEDIVAC).amount
         enemy_air = self.enemy_units.filter(lambda u: u.is_flying and u.type_id not in IGNORE_ENEMY).amount
         for s in self.structures(T.STARPORT).ready:
+            if self.lift_issued_at.get(s.tag) == self.time:
+                continue
             slots = 2 if s.has_reactor else 1
             if len(s.orders) >= slots:
                 continue
             vikings = self.units.of_type({T.VIKINGFIGHTER, T.VIKINGASSAULT}).amount
             want_vikings = enemy_air >= 3 or (self.cfg["react"] and self.air_threat and vikings < 4)
             if want_vikings and self.can_afford(T.VIKINGFIGHTER):
-                s.train(T.VIKINGFIGHTER, queue=True)
+                self.train_at(s, T.VIKINGFIGHTER, queue=True)
             elif medivacs < max(2, (marines + marauders) // 7) and self.can_afford(T.MEDIVAC):
-                s.train(T.MEDIVAC, queue=True)
+                self.train_at(s, T.MEDIVAC, queue=True)
                 medivacs += 1
 
     # ------------------------------------------------------------------ ZERG
@@ -3494,12 +3645,18 @@ class KuroBot(BotAI):
         await self.build_supply(T.OVERLORD)
 
         under_attack = bool(self.threats_near_bases())
-        drones_needed = self.supply_workers + self.already_pending(T.DRONE) < self.worker_target()
-        # Drone first unless being attacked or we have plenty of drones for our stage.
-        if drones_needed and not under_attack and not getattr(self, "distracted", False) and self.larva and self.can_afford(T.DRONE) and self.supply_left > 0:
-            for _ in range(min(self.larva.amount, 3 if self.supply_used < 60 else 2)):
-                if self.can_afford(T.DRONE):
-                    self.train(T.DRONE)
+        deficit = self.worker_target() - self.supply_workers - self.already_pending(T.DRONE)
+        drones_needed = deficit > 0
+        # One library batch skips larvae already spent on supply this frame.
+        if drones_needed and not under_attack and not getattr(self, "distracted", False) and self.larva:
+            before = self.supply_left
+            batch = int(min(deficit, before, self.larva.amount, 3 if self.supply_used < 60 else 2))
+            if batch > 0:
+                ordered = self.train(T.DRONE, amount=batch)
+                # With direct Unit commands BotAI.do receives a bool and skips supply accounting.
+                missing = max(0, ordered - (before - self.supply_left))
+                self.supply_left -= missing
+                self.supply_used += missing
 
         # Opener: hatch first, gas, pool
         if self.want_next_base():
@@ -3515,7 +3672,7 @@ class KuroBot(BotAI):
             queens = self.units(T.QUEEN).amount + self.already_pending(T.QUEEN)
             for h in hatch_like.ready.idle:
                 if queens < min(hatch_like.amount + 1, 7) and self.can_afford(T.QUEEN):
-                    h.train(T.QUEEN)
+                    self.train_at(h, T.QUEEN)
                     queens += 1
             self.research_list([U.ZERGLINGMOVEMENTSPEED])
 
@@ -3793,13 +3950,13 @@ class KuroBot(BotAI):
         observers = self.units(T.OBSERVER).amount + self.already_pending(T.OBSERVER)
         for robo in self.structures(T.ROBOTICSFACILITY).ready.idle:
             if observers < (1 if self.cfg["micro"] < 2 else 2) and self.can_afford(T.OBSERVER):
-                robo.train(T.OBSERVER)
+                self.train_at(robo, T.OBSERVER)
                 observers += 1
             elif self.structures(T.ROBOTICSBAY).ready and colossi < immortals and self.can_afford(T.COLOSSUS):
-                robo.train(T.COLOSSUS)
+                self.train_at(robo, T.COLOSSUS)
                 colossi += 1
             elif self.can_afford(T.IMMORTAL):
-                robo.train(T.IMMORTAL)
+                self.train_at(robo, T.IMMORTAL)
                 immortals += 1
 
         def pick_gate_unit():
@@ -3830,7 +3987,7 @@ class KuroBot(BotAI):
                 break
             u = pick_gate_unit()
             if u and self.supply_left >= 2:
-                g.train(u)
+                self.train_at(g, u)
             elif self.army_short() and self.time - getattr(self, "prod_idle_log", -99.0) >= PROD_IDLE_LOG_S:
                 self.prod_idle_log = self.time
                 self.log(f"{self.time_formatted} gateways idle, army short: "
@@ -3932,9 +4089,22 @@ class KuroBot(BotAI):
             return
         self.fight_log = [x for x in self.fight_log if now - x[0] <= FIGHT_WINDOW] + [(now, killed, lost)]
         _, k0, l0 = self.fight_log[0]
+        # A counterattack can wipe out the advantage while the first victory
+        # still dominates the rolling totals. Compare our own score since the
+        # win, not since the start of that fight. Never cancel ordinary attacks.
+        if self.close_roll and now - self.won_fight_at <= WON_FIGHT_MEMORY:
+            kw, lw = getattr(self, "win_score", (killed, lost))
+            if (lost - lw >= DECISIVE_KILLED and killed - kw <= DECISIVE_LOSS * (lost - lw)
+                    and decisive_win(lost - lw, killed - kw, self.unit_value(self.army_units()) + lost - lw)):
+                self.close_roll = False
+                self.won_fight_at = -999.0
+                self.close_at = None
+                self.fight_log = self.fight_log[-1:]  # no second roll for the same fight
+                return
         dk = killed - k0
         if decisive_win(dk, lost - l0, self.enemy_seen_value() + dk):
             if now - self.won_fight_at > FIGHT_WINDOW:
+                self.win_score = (killed, lost)
                 # a new decisive win: decide once whether to act on it
                 self.close_roll = random.random() < close_notice(self.cfg.get("mmr", 3000))
                 self.log(f"{self.time_formatted} decisive fight won (killed {dk}, lost {lost - l0}); "
@@ -3974,28 +4144,66 @@ class KuroBot(BotAI):
     def cloak_threat(self) -> bool:
         return bool(self.seen_enemy_types & CLOAK_THREATS)
 
+    def scout_route(self):
+        # The army rotates scout_targets as it sweeps. Recover the natural
+        # from map geometry instead of assuming index 1 still means natural.
+        sites = sorted(self.scout_targets, key=self.enemy_start.distance_to)
+        outer = [pos for pos in sites if pos.distance_to(self.enemy_start) > 6]
+        front = outer[:1] + [self.enemy_start]
+        defenses = [pos for pos, kind in self.scouted_sites.items()
+                    if kind in (T.BUNKER, T.PHOTONCANNON, T.SPINECRAWLER)]
+        def open_site(target):
+            return not self.is_visible(target) and all(pos.distance_to(target) > 11 for pos in defenses)
+
+        # Once the front is fortified or the natural has been confirmed,
+        # check an expansion rather than repeating the same dive through it.
+        guarded = any(pos.distance_to(target) <= 11 for target in front for pos in defenses)
+        expanded = outer and any(kind in TOWNHALLS and pos.distance_to(outer[0]) < 6
+                                 for pos, kind in self.scouted_sites.items())
+        flanks = [pos for pos in outer[1:4] if open_site(pos)
+                  and pos.distance_to(self.enemy_start) < pos.distance_to(self.start_location)]
+        if guarded or (expanded and self.next_scout and flanks):
+            last = getattr(self, "last_scout_site", None)
+            return sorted(flanks, key=lambda pos: pos == last)[:1]
+        return [pos for pos in front if open_site(pos)] + flanks[:1]
+
     def do_scouting(self):
         due = self.next_scout < len(self.scout_times) and self.time >= self.scout_times[self.next_scout]
         every = self.cfg["rescout_every"]
         if not due and every and self.time > 330 and self.time >= getattr(self, "last_scout_time", 0) + every:
             due = True
-        if not due:
+        if not due or self.time < getattr(self, "scout_retry", 0):
             return
+        # Keep defenders home and never cancel a builder or sacrifice a
+        # replacement worker just because the scheduled scout was due.
+        scout = None
+        if not self.noticed_threats():
+            busy = getattr(self, "unit_tags_received_action", set())
+            if self.time <= 240:
+                pool = self.workers.filter(lambda w: w.tag != self.cheese_worker and
+                                           (w.is_idle or w.is_gathering) and not w.is_carrying_resource)
+            else:
+                pool = self.units.of_type({T.MARINE, T.ZERGLING, T.ADEPT, T.REAPER, T.HELLION, T.ZEALOT})
+                pool = pool.tags_not_in(self.harass_tags).filter(lambda u: not u.is_attacking and u.health_percentage > .5)
+            pool = pool.tags_not_in(busy)
+            if pool:
+                scout = pool.closest_to(self.enemy_start)
+        route = self.scout_route() if scout else []
+        if not route:
+            if getattr(self, "scout_deadline", None) is None:
+                self.scout_deadline = self.time + 30
+            if self.time < self.scout_deadline:
+                self.scout_retry = self.time + 5
+                return
+        self.scout_deadline = None
         self.next_scout += 1
         self.last_scout_time = self.time
-        enemy_nat = self.scout_targets[1] if len(self.scout_targets) > 1 else self.enemy_start
-        # Early: a worker. Later: one cheap army unit.
-        cheap = self.units.of_type({T.MARINE, T.ZERGLING, T.ADEPT, T.REAPER, T.HELLION, T.ZEALOT})
-        scout = cheap.closest_to(self.enemy_start) if cheap and self.time > 240 else None
-        if scout is None and self.workers:
-            scout = self.workers.closest_to(self.enemy_start)
-        if scout:
+        if route:
+            self.last_scout_site = route[0]
             self.scout_tag = scout.tag
             self.scout_until = self.time + 75
-            scout.move(enemy_nat)
-            scout.move(self.enemy_start, queue=True)
-            for exp in self.scout_targets[2:4]:
-                scout.move(exp, queue=True)
+            for i, target in enumerate(route):
+                scout.move(target, queue=i > 0)
             scout.move(self.start_location, queue=True)
 
     async def react_to_enemy(self):
@@ -4029,16 +4237,6 @@ class KuroBot(BotAI):
                 if self.units(T.OVERSEER).amount + self.already_pending(T.OVERSEER) < 2 and self.units(T.OVERLORD):
                     if self.can_afford(T.OVERSEER):
                         self.units(T.OVERLORD).closest_to(self.start_location)(A.MORPH_OVERSEER)
-            if self.race == Race.Terran:
-                cloaked = self.enemy_units.filter(lambda e: e.is_cloaked and not e.is_revealed)
-                army = self.army_units()
-                if cloaked and army:
-                    target = cloaked.closest_to(army.center)
-                    if target.distance_to(army.closest_to(target)) < 12:
-                        for oc in self.townhalls(T.ORBITALCOMMAND).ready:
-                            if oc.energy >= 50:
-                                oc(A.SCANNERSWEEP_SCAN, target.position)
-                                break
         # Anti-rush: one defensive structure at the natural, hold the expansion
         if self.early_rush and self.time < 360 and self.bases() <= 2:
             nat_th = self.townhalls.closest_to(self.natural) if self.townhalls else None
@@ -4092,16 +4290,15 @@ class KuroBot(BotAI):
         return total
 
     def attack_target(self, army_center: Point2) -> Point2:
-        known = self.enemy_structures
+        known = self.known_enemy_sites()
         if known and getattr(self, "dead_spots", None):
-            known = known.filter(lambda s: not self.written_off(s.position))
+            known = {p: kind for p, kind in known.items() if not self.written_off(p)}
         if self.closing_now():
-            # ending the game: go for the nearest base it knows of, not the nearest building
-            bases = known.of_type(TOWNHALLS)
+            bases = [p for p, kind in known.items() if kind in TOWNHALLS]
             if bases:
-                return bases.closest_to(army_center).position
+                return min(bases, key=army_center.distance_to)
         if known:
-            return known.closest_to(army_center).position
+            return min(known, key=army_center.distance_to)
         # Nothing known: sweep expansions closest to the enemy start.
         if self.scout_targets:
             for _ in range(len(self.scout_targets)):
@@ -4117,13 +4314,13 @@ class KuroBot(BotAI):
         """Multi-prong / base denial: a small squad hits the enemy base furthest from the main fight."""
         squad = army.tags_in(self.harass_tags)
         self.harass_tags = set(squad.tags)
-        enemy_ths = self.enemy_structures.of_type(TOWNHALLS)
+        enemy_ths = [pos for pos, kind in self.known_enemy_sites().items() if kind in TOWNHALLS]
         start_new = False
         if not squad:
             army_supply = sum(self.calculate_supply_cost(u.type_id) for u in army)
             if self.cfg["multiprong"] and self.attacking and army_supply >= 30:
                 start_new = True
-            if self.cfg["deny"] and enemy_ths.amount >= 3 and army_supply >= 20 and not self.threats_near_bases():
+            if self.cfg["deny"] and len(enemy_ths) >= 3 and army_supply >= 20 and not self.threats_near_bases():
                 start_new = True
             if self.harass_always and self.time > 300 and army_supply >= 16 and not self.threats_near_bases() \
                     and self.time - getattr(self, "last_harass_time", -99) > 100:
@@ -4137,17 +4334,18 @@ class KuroBot(BotAI):
             squad = pool.take(self.cfg["harass_size"])
             if squad.amount >= 4:
                 self.harass_tags = set(squad.tags)
-                self.harass_target = target.position
+                self.harass_target = target
                 self.last_harass_time = self.time
                 med = self.units(T.MEDIVAC).idle.first if self.units(T.MEDIVAC).idle else None
                 if med:
-                    med.move(target.position)
-                self.log(f"{self.time_formatted} harass squad of {squad.amount} -> base at {target.position.rounded}")
+                    med.move(target)
+                self.log(f"{self.time_formatted} harass squad of {squad.amount} -> base at {target.rounded}")
             else:
                 squad = army.tags_in(set())
         if squad:
             done = self.harass_target is None or (
-                not self.enemy_structures.closer_than(8, self.harass_target) and squad.closer_than(10, self.harass_target)
+                squad.closer_than(10, self.harass_target) and self.is_visible(self.harass_target)
+                and not self.enemy_structures.closer_than(8, self.harass_target)
             )
             if done:
                 self.harass_tags = set()
@@ -4199,7 +4397,18 @@ class KuroBot(BotAI):
         if squad:
             near = self.enemy_units.filter(lambda e: e.type_id not in IGNORE_ENEMY and e.type_id not in WORKERS
                                            and e.distance_to(squad.center) < 12)
-            bigger = bool(near) and self.judged(self.unit_value(near)) > 1.5 * self.unit_value(squad)
+            # A small ground raid should back off from a fortified mineral line even
+            # when there are no mobile defenders. Only count visible, working defenses.
+            center = squad.center
+            ground = any(not u.is_flying for u in squad)
+            fort = sum(STATIC_VALUE[s.type_id.name] for s in self.enemy_structures
+                       if s.type_id in (T.PHOTONCANNON, T.SPINECRAWLER, T.PLANETARYFORTRESS)
+                       and (ground or s.type_id == T.PHOTONCANNON) and not s.is_snapshot
+                       and s.is_ready and s.distance_to(center) < 10
+                       and (s.type_id != T.PHOTONCANNON or s.is_powered))
+            bigger = bool(near or fort) and self.judged(self.unit_value(near) + fort) > 1.5 * self.unit_value(squad)
+            if bigger and fort and center.distance_to(self.poke_target) < 12:
+                self.poke_rebuff = (self.poke_target, self.time + 90)
             home_hit = self.unit_value(self.noticed_threats()) > 300      # its own bases attacked: come home
             if (self.time > self.poke_until or squad.amount < 0.5 * self.poke_start or bigger or home_hit
                     or self.closing_now()):           # a closing push takes the squad along
@@ -4221,6 +4430,10 @@ class KuroBot(BotAI):
             self.next_poke_at = self.time + 15           # not enough units yet: look again shortly
             return army
         targets = self.scout_targets[1:3] or self.scout_targets[:1]
+        # After seeing a stronghold, check the other base on the next raid.
+        avoided, until = getattr(self, "poke_rebuff", (None, 0))
+        if self.time < until:
+            targets = [p for p in targets if p != avoided] or targets
         self.poke_target = random.choice(targets)
         squad = pool.sorted(lambda u: u.distance_to(self.poke_target)).take(int(knob(POKE_SIZE, self.cfg.get("mmr", 3000))))
         self.poke_tags, self.poke_start, self.poke_until = set(squad.tags), squad.amount, self.time + POKE_S
