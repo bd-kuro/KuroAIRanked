@@ -43,21 +43,23 @@ def split_table(obj, label_fn):
 @page("stats")
 class StatsPage(Page):
     def load(self):
+        self._rating_epoch = object()
         self.busy()
         self.fetch("stats", ok=self.render)
 
     def render(self, d):
+        S.watch_ratings(self, "stats")
         self.clear()
         a, r, se = d.get("all") or {}, d.get("recent") or {}, d.get("season") or {}
         if not a.get("games"):
             self.add(page_head("Stats"))
-            p = W.Panel()
-            p.add(W.empty("Your stats and MMR graph show up here once you have played."))
+            p = (S.history_panel(self.state, d, self) if d.get("rating_by_race") else W.Panel())
+            p.add(W.empty("Match stats appear after you play on this PC."))
             self.add(p)
             self.finish()
             return
         self.add(page_head("Stats", f"Peak {d.get('peak') or '–'} MMR. Best win streak {d.get('best_streak')}, worst losing streak {d.get('worst_streak')}."))
-        self.add(S.history_panel(self.state, d))
+        self.add(S.history_panel(self.state, d, self))
 
         avg = S.GridTable([("", ""), ("Last 20 games", "r"), ("This act", "r"), ("All time", "r")])
 

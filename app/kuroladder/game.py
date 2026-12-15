@@ -640,6 +640,10 @@ class Ladder:
         out["vs"], out["maps"] = vs, maps
         history = self.stats()
         out["graphs_by_race"] = history["graphs_by_race"]
+        out["rating_by_race"] = history["rating_by_race"]
+        out["rating_synced"] = history["rating_synced"]
+        if out.get("ranked") and out.get("mmr") is not None:
+            out["peak"] = max(out.get("peak") or 0, out["mmr"])
         out["graph_race"] = history["graph_race"]
         out["graph"] = [dict(ts=g["ts"], mmr=g["mmr"]) for g in history["graph"] if not g["placement"]] if pv.get("ranked") else []
         out["h2h"] = []
@@ -1603,6 +1607,13 @@ class Ladder:
                 win=g["outcome"] == "win", placement=bool(g["placement"] and seen[key] < PLACEMENTS),
                 season=g["season"]))
         graph = graphs.get(p["race"], [])
+        # Synced race ratings can include matches played elsewhere. Keep them out of the match log.
+        ratings = {race: round(entry["mmr"]) if entry.get("ranked") and entry.get("mmr") is not None else None
+                   for race, entry in (p.get("races") or {}).items()
+                   if race in RACE_KEYS and (entry.get("ranked") or entry.get("wins") or entry.get("losses"))}
+        if p.get("ranked") and p.get("mmr") is not None:
+            ratings[p["race"]] = round(p["mmr"])
+        synced = getattr(self, "_rating_synced", 0) if getattr(self, "online", False) else None
         streak_best_l = cur = 0
         for g in rows:
             cur = cur + 1 if g["outcome"] == "loss" else 0
@@ -1615,7 +1626,8 @@ class Ladder:
             by_map={MAP_NAMES.get(m, m): a for m, a in split(rows, "map", sorted({g["map"] for g in rows})).items()},
             by_kind=split(rows, "kind", ["ranked", "unranked", "event", "friend"]),
             graph=graph, graph_race=p["race"], graphs_by_race=graphs, best_streak=career(p)["best_streak"], worst_streak=streak_best_l,
-            peak=round(p.get("peak", 0)) if p.get("ranked") or p.get("peak") else None,
+            rating_by_race=ratings, rating_synced=synced,
+            peak=max(round(p.get("peak") or 0), ratings.get(p["race"]) or 0) if p.get("ranked") or p.get("peak") else None,
             seasons=[json.loads(r["summary"]) for r in self.store.q("SELECT summary FROM seasons ORDER BY key DESC")],
             trophies=p.get("trophies", {}),
             length_buckets=[

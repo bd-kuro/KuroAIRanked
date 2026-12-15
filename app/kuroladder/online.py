@@ -459,6 +459,8 @@ class OnlineLadder(Ladder):
                             self.net_friends = friends
                             if not self.store.get("pending_result"):
                                 self.take_me(r.get("me"))
+                                if r.get("me"):
+                                    self._rating_synced = time.time()
                         self.sync_webhook()
                     else:
                         world = self.net.call("/world") or {}

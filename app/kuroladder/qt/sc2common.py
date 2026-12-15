@@ -259,25 +259,110 @@ def mmr_chart(state, points, empty_text=None):
     return W.mmr_chart(points or [], league_lines(state), **({"empty_text": empty_text} if empty_text else {}))
 
 
-def history_panel(state, data):
+def watch_ratings(page, route):
+    """One page-owned timer. The engine already syncs the shared ladder independently."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    if hasattr(page, "_rating_timer"):
+        return
+
+    def editing():
+        return any(w is not None and page.win.isAncestorOf(w)
+                   for w in (QApplication.activePopupWidget(), QApplication.activeModalWidget()))
+
+    def refresh():
+        if (page.win.page is not page or page._rating_busy or editing() or getattr(page.win, "_picture_pending", False)):
+            return
+        params = {"id": page.pid, "page": page.page_no} if route == "profile" else None
+        epoch = page._rating_epoch
+        page._rating_busy = True
+
+        def failed(_):
+            page._rating_busy = False
+            if page.win.page is page and epoch is page._rating_epoch:
+                page.toast("Rating refresh unavailable. Retrying in one minute.")
+
+        def got(data):
+            page._rating_busy = False
+            if (page.win.page is not page or epoch is not page._rating_epoch or not data
+                    or getattr(page.win, "_picture_pending", False) or editing()):
+                return
+            bar = page.win.area.verticalScrollBar()
+            position = bar.value()
+            if route == "profile":
+                page.render(data, page._rating_catalog)
+            else:
+                page.render(data)
+            QTimer.singleShot(0, page, lambda: bar.setValue(position) if page.win.page is page else None)
+
+        page.fetch(route, params, ok=got, fail=failed)
+
+    page._rating_busy = False
+    page._rating_timer = page.every(60000, refresh)
+    page._rating_timer.setTimerType(Qt.PreciseTimer)
+
+
+def history_panel(state, data, page=None):
+    """Local rated games by queued race, plus a distinct reading from the ladder."""
     from PySide6.QtWidgets import QStackedWidget
     panel = W.Panel("MMR over time")
-    current = data.get("graph_race") or data.get("race") or "terran"
-    histories = data.get("graphs_by_race") or {current: data.get("graph") or []}
-    histories = {current: [], **histories}
-    races = sorted(histories)
+    active = data.get("graph_race") or data.get("race") or "terran"
+    histories = data.get("graphs_by_race") or {active: data.get("graph") or []}
+    ratings = data.get("rating_by_race") or {}
+    races = sorted(set(histories) | set(ratings) | {active})
     stack = QStackedWidget()
+    stamp = data.get("rating_synced")
     for race in races:
-        points = [x for x in histories[race] if not x.get("placement")]
-        hint = (f"{points[0]['mmr']} MMR · Play another rated game to draw the line."
-                if points else f"Finish placements with {W.cap(race)} to see your rating.")
-        stack.addWidget(mmr_chart(state, points, empty_text=hint))
-    key = current if current in races else races[0]
+        points = [p for p in histories.get(race, []) if not p.get("placement")]
+        rating = ratings.get(race)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 4, 0, 0)
+        if rating is not None:
+            text = f"{W.cap(race)}   {rating} MMR"
+            if stamp:
+                text += "   ·   Synced " + W.date_str(stamp)
+            elif stamp == 0:
+                text += "   ·   Last saved rating"
+            layout.addWidget(W.label(text, bold=True))
+        hint = ("No rated games recorded on this PC." if rating is not None else
+                f"Finish placements with {W.cap(race)} to see your rating.")
+        if points and rating is not None and points[-1]["mmr"] != rating:
+            # A live rating may include games on a different PC. It is not a match.
+            dots = [C["violet2"] if p.get("win") is None else C["win"] if p["win"] else C["loss"] for p in points]
+            pts = [(i, p["mmr"]) for i, p in enumerate(points)]
+            end = (len(pts), rating)
+            tips = [f"{p['mmr']} MMR · {W.date_str(p.get('ts'))}" for p in points]
+            tips.append(f"{rating} MMR · Latest rating")
+            chart = W.LineChart([
+                dict(points=pts + [end], color="#00000000", dots=dots + [C["violet2"]]),
+                dict(points=pts, color=C["red2"]),
+                dict(points=[pts[-1], end], color=C["violet2"], dashed=True)],
+                hlines=[(v, W.league_color(n.lower()), n) for v, n in league_lines(state) if v is not None],
+                tips=tips, foot=(W.date_str(points[0].get("ts")), "Latest rating"))
+            layout.addWidget(chart)
+            layout.addWidget(W.label("Dashed line from the last recorded game to the latest rating.", muted=True, small=True))
+        else:
+            if len(points) == 1:
+                hint = f"{points[0]['mmr']} MMR · Play another rated game to draw the line."
+            layout.addWidget(mmr_chart(state, points, empty_text=hint))
+        stack.addWidget(body)
+    key = getattr(page, "_graph_race", None)
+    if key not in races:
+        key = active
+
+    def choose(race):
+        stack.setCurrentIndex(races.index(race))
+        if page is not None:
+            page._graph_race = race
+
     stack.setCurrentIndex(races.index(key))
-    panel.add(W.Seg([(r, W.cap(r)) for r in races], key,
-                    lambda r: stack.setCurrentIndex(races.index(r)), kind="tab"))
+    tabs = W.Seg([(r, W.cap(r)) for r in races], key, choose, kind="tab")
+    tabs.setObjectName("rating_races")
+    panel.add(tabs)
     panel.add(stack)
     return panel
+
 
 
 def is_rival(state, oid):

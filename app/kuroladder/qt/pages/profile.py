@@ -65,6 +65,7 @@ def read_picture(path):
 @page("profile")
 class ProfilePage(Page):
     def load(self, page_no=None):
+        self._rating_epoch = object()
         self.pid = int(self.arg.split("/")[0] or 0) if self.arg.split("/")[0].isdigit() else 0
         if page_no is None:
             page_no = getattr(self, "page_no", 0)
@@ -78,6 +79,8 @@ class ProfilePage(Page):
 
     def render(self, p, cat):
         self.p = p
+        self._rating_catalog = cat
+        S.watch_ratings(self, "profile")
         self.clear()
         st = self.state
         self.friendbar = QWidget()
@@ -180,9 +183,11 @@ class ProfilePage(Page):
 
         # ---- graph | story, scouting, records
         cols = W.Columns((1.45, 1))
-        extra = W.cap(p.get("race")) if p.get("is_player") and p.get("races") else None
-        gp = W.Panel("MMR over time", extra=extra)
-        gp.add(S.mmr_chart(st, p.get("graph"), "Not enough games yet." if p.get("ranked") else "Hidden until placements are finished."))
+        if p.get("is_player"):
+            gp = S.history_panel(st, p, self)
+        else:
+            gp = W.Panel("MMR over time")
+            gp.add(S.mmr_chart(st, p.get("graph"), "Not enough games yet." if p.get("ranked") else "Hidden until placements are finished."))
         cols.cols[0].addWidget(gp)
         sp = self.story_panel(p)
         if sp:

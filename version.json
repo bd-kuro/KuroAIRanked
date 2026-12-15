@@ -1,7 +1,7 @@
 {
- "version": "2.0.1.1",
- "notes": "Switch between race charts in Stats. Delayed friend results keep your selected race. Older games without a confirmed friend race stay in match history. This update also fixes avatar loading, tournament vacancies and forfeit scores, improves Scene stories and adds a Terran macro drill. Rating rules are unchanged.",
+ "version": "2.0.1.2",
+ "notes": "Your SC2 Profile and Stats now refresh every minute and show separate MMR charts for each race. A dashed line connects the last game recorded on this PC to your latest rating when they differ. Switching charts keeps your queue race unchanged.",
  "file": "update/KuroLadder_update.zip",
- "size": 2464873,
- "sha256": "039e078e573378d3bccda199e8eeb2ff552dfc583a318c8193d6cf2e07919c71"
+ "size": 2466521,
+ "sha256": "5e3c1838a9b8bb5cc2e5d179eb794671193ad0cd5c123c6d4f5d62d2a7583126"
 }
