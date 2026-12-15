@@ -638,7 +638,10 @@ class Ladder:
             vs.setdefault(m["opp_race"][0].upper(), [0, 0])[0 if m["outcome"] == "win" else 1] += 1
             maps.setdefault(MAP_NAMES.get(m["map"], m["map"]), [0, 0])[0 if m["outcome"] == "win" else 1] += 1
         out["vs"], out["maps"] = vs, maps
-        out["graph"] = [dict(ts=g["ts"], mmr=g["mmr"]) for g in self.stats()["graph"] if not g["placement"]] if pv.get("ranked") else []
+        history = self.stats()
+        out["graphs_by_race"] = history["graphs_by_race"]
+        out["graph_race"] = history["graph_race"]
+        out["graph"] = [dict(ts=g["ts"], mmr=g["mmr"]) for g in history["graph"] if not g["placement"]] if pv.get("ranked") else []
         out["h2h"] = []
         return out
 
@@ -1555,7 +1558,8 @@ class Ladder:
         p = self.player()
         legacy = p.get("legacy_race") or p["race"]
         for g in rows:
-            g["rated_race"] = g.get("rated_race") or legacy        # games from before 1.7.0 counted for the old single rating
+            if g["kind"] == "ranked":
+                g["rated_race"] = g.get("rated_race") or legacy        # games from before 1.7.0 counted for the old single rating
 
         def agg(games):
             n = len(games)
@@ -1573,23 +1577,32 @@ class Ladder:
 
         for g in rows:
             try:
-                g["bench"] = (json.loads(g.pop("stats") or "{}")).get("bench", {}) or {}
+                details = json.loads(g.pop("stats") or "{}")
+                g["bench"] = details.get("bench", {}) or {}
+                g["confirmed"] = (details.get("rating") or {}).get("rated") is True
             except Exception:
                 g["bench"] = {}
 
         def split(games, key, values):
             return {v: agg([g for g in games if g[key] == v]) for v in values}
 
-        ranked = [g for g in rows if (g["kind"] == "ranked" or (g["kind"] == "friend" and g["delta"])) and g["rated_race"] == p["race"]]
+        rated = [g for g in rows if g["kind"] == "ranked" or (
+            g["kind"] == "friend" and g.get("rated_race") in RACE_KEYS
+            and (g["delta"] or g.get("confirmed")))]
+        ranked = [g for g in rated if g["rated_race"] == p["race"]]
         # the game that finishes placements is the first point of that season's graph
         seen = {}
-        for g in ranked:
+        graphs = {}
+        for g in rated:
+            race = g["rated_race"]
+            key = (race, g["season"])
             if g["placement"]:
-                seen[g["season"]] = seen.get(g["season"], 0) + 1
-                if seen[g["season"]] >= PLACEMENTS:
-                    g["placement"] = 0
-        graph = [dict(ts=g["ts"], mmr=round(g["mmr_after"]), id=g["id"], delta=round(g["delta"], 1), win=g["outcome"] == "win",
-                      placement=bool(g["placement"]), season=g["season"]) for g in ranked]
+                seen[key] = seen.get(key, 0) + 1
+            graphs.setdefault(race, []).append(dict(
+                ts=g["ts"], mmr=round(g["mmr_after"]), id=g["id"], delta=round(g["delta"], 1),
+                win=g["outcome"] == "win", placement=bool(g["placement"] and seen[key] < PLACEMENTS),
+                season=g["season"]))
+        graph = graphs.get(p["race"], [])
         streak_best_l = cur = 0
         for g in rows:
             cur = cur + 1 if g["outcome"] == "loss" else 0
@@ -1601,7 +1614,7 @@ class Ladder:
             by_race_recent=split(rows[-30:], "opp_race", ["terran", "zerg", "protoss"]),
             by_map={MAP_NAMES.get(m, m): a for m, a in split(rows, "map", sorted({g["map"] for g in rows})).items()},
             by_kind=split(rows, "kind", ["ranked", "unranked", "event", "friend"]),
-            graph=graph, graph_race=p["race"], best_streak=career(p)["best_streak"], worst_streak=streak_best_l,
+            graph=graph, graph_race=p["race"], graphs_by_race=graphs, best_streak=career(p)["best_streak"], worst_streak=streak_best_l,
             peak=round(p.get("peak", 0)) if p.get("ranked") or p.get("peak") else None,
             seasons=[json.loads(r["summary"]) for r in self.store.q("SELECT summary FROM seasons ORDER BY key DESC")],
             trophies=p.get("trophies", {}),
@@ -1746,10 +1759,10 @@ class Ladder:
                                friend_before=round(f_before), friend_after=round(f["rating"]))
         self.store.run(
             "INSERT INTO matches (ts,season,kind,event_id,opp_id,opp_name,opp_race,opp_mmr,opp_style,my_race,map,outcome,reason,"
-            "mmr_before,mmr_after,delta,placement,duration,replay,stats) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mmr_before,mmr_after,delta,placement,duration,replay,stats,rated_race) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (mtime, season_bounds(mtime)[0], "friend", None, -f["id"], opp["name"], c["bot_race"], f_before, "", c["race"],
              info["map"], "win" if won else "loss", "" if rated else "before you added them", before, p["mmr"], delta, placement,
-             info["duration"], path, json.dumps(score)))
+             info["duration"], path, json.dumps(score), p["race"] if rated and p.get("race") in RACE_KEYS else None))
         f["wins" if won else "losses"] += 1          # your record against them
         self.store.run("UPDATE friends SET rating=?, wins=?, losses=?, last_ts=? WHERE id=?",
                        (f["rating"], f["wins"], f["losses"], max(mtime, f.get("last_ts") or 0), f["id"]))

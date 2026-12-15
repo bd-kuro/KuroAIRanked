@@ -921,14 +921,18 @@ def _load_image(url, cb):
 
     def fetch():
         import urllib.request
-        with urllib.request.urlopen(urllib.request.Request(full, headers={"Host": "127.0.0.1"}), timeout=20) as r:
+        # urllib supplies the actual host (including the port for local engines).
+        from ..core import VERSION
+        with urllib.request.urlopen(urllib.request.Request(full, headers={"User-Agent": "KuroLadder/" + VERSION}), timeout=20) as r:
             return r.read()
 
     def ok(data):
         img = QImage.fromData(data)
-        _IMG_CACHE[url] = img
-        cb(img)
-    win.api._run(fetch, ok, lambda _e: None, None)
+        if not img.isNull():
+            _IMG_CACHE[url] = img
+            cb(img)
+    owner = getattr(cb, "__self__", None)
+    win.api._run(fetch, ok, lambda _e: None, owner if isinstance(owner, QWidget) else None)
 
 
 def emblem_svg(league, tier=None, size=64):

@@ -153,6 +153,7 @@ def forfeit_player(st):
     r, m = pm
     pi = player_index(st)
     idx = st["bracket"][r].index(m)
+    m["forfeit"] = pi
     _settle(st, r, idx, m, m["b"] if m["a"] == pi else m["a"])
     return st
 

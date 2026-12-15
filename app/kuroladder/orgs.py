@@ -649,7 +649,8 @@ class Orgs:
             s["me"] = None
             s["failed"] = now
             why = f"you played {n} of the {TRIAL_GAMES} games they wanted" if n < TRIAL_GAMES else f"{w}–{n - w}, {_signed(d)} MMR"
-            self._log(s, now, "trial_fail", f"{o['name']} pass on {self._name(0)} after the trial.", [0], o["name"])
+            result = f"{n} of {TRIAL_GAMES} required games played" if n < TRIAL_GAMES else why
+            self._log(s, now, "trial_fail", f"{o['name']} pass on {self._name(0)} after the trial ({result}).", [0], o["name"])
             self._inbox(f"{o['name']} passed on you after the trial: {why}.", now)
 
     def answer(self, accept, now=None):

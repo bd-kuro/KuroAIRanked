@@ -1,7 +1,7 @@
 {
- "version": "2.0.1",
- "notes": "The shared ladder and the downloads moved to their new names (Kuro's AI Ranked System). Nothing changes for you: your ladder, friends and settings stay as they are.\nIf you have not switched yet, the Play page still has the \"Get the installer\" button.",
+ "version": "2.0.1.1",
+ "notes": "Switch between race charts in Stats. Delayed friend results keep your selected race. Older games without a confirmed friend race stay in match history. This update also fixes avatar loading, tournament vacancies and forfeit scores, improves Scene stories and adds a Terran macro drill. Rating rules are unchanged.",
  "file": "update/KuroLadder_update.zip",
- "size": 2515335,
- "sha256": "31ab96f38e834f30e4950fad012b092d67cb64707f842be2dcb1db442731d17b"
+ "size": 2464873,
+ "sha256": "039e078e573378d3bccda199e8eeb2ff552dfc583a318c8193d6cf2e07919c71"
 }

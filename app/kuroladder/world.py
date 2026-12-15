@@ -167,7 +167,13 @@ class World:
         top_now = min(snap.items(), key=lambda kv: kv[1][0], default=None)
         top_old = min(old.items(), key=lambda kv: kv[1][0], default=None)
         if top_now and top_old and top_now[0] != top_old[0] and top_now[1][0] == 1:
-            say("top1", f"{name(top_now[0])} is the new number one on the ladder at {top_now[1][1]} MMR.", [int(top_now[0])], cap=False)
+            leader, previous = top_now[0], top_old[0]
+            story = f"{name(leader)} took #1 at {top_now[1][1]:,} MMR."
+            ids = [int(leader)]
+            if top_old[1][0] == 1 and previous in snap and int(previous) in bots:
+                story += f" Former leader {name(previous)} now sits at #{snap[previous][0]}."
+                ids.append(int(previous))
+            say("top1", story, ids, cap=False)
         for bid, (rank, mmr, streak) in snap.items():
             was = old.get(bid)
             n = name(bid)
@@ -190,9 +196,9 @@ class World:
                         say("friend", f"Your friend {n} reached {LEAGUE_NAMES[k1]}.", [iid], to_me=True, cap=False)
                 # streaks at the top of the ladder or around you
                 if rank <= WATCH_TOP or near or watched:
-                    for s in (10, 15, 20):
-                        if streak >= s > o_streak:
-                            say("streak", f"{n} is on a {streak} game win streak.", [iid], to_me=watched)
+                    if any(streak >= s > o_streak for s in (10, 15, 20)):
+                        climb = f", up from #{o_rank}" if rank < o_rank else ""
+                        say("streak", f"{n} has won {streak} straight and sits at #{rank}{climb}.", [iid], to_me=watched)
                     if streak <= -8 < o_streak:
                         say("slump", f"{n} has lost {-streak} in a row.", [iid], to_me=watched)
                 # your rivals passing you, and you passing them

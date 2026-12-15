@@ -449,6 +449,11 @@ class Circuit:
         info = self.L.act_info(now)
         if not info:                       # the shared ladder has not been reached yet
             return 0
+        # Act metadata can arrive before the shared roster. Don't settle the
+        # previous act or spend this week's draw against an empty mirror.
+        if getattr(self.L, "online", False) and len(self.L.sim.bots) < 50:
+            self._at = 0
+            return 0
         key = info["key"]
         c = self.state()
         self._migrate(c, now)
@@ -478,9 +483,9 @@ class Circuit:
         ep = episode_of(info["no"])
         if (len(c["t1"]) >= T1_SIZE and info["no"] % 3 == 2 and now >= info["end"] - KWC_DAYS * 86400
                 and ep not in c["kwc"]):
-            c["kwc"].append(ep)
-            self._kwc(c, key, ep, now)
-            made += 1
+            if self._kwc(c, key, ep, now) is not None:
+                c["kwc"].append(ep)
+                made += 1
         self.save(c)
         self._report_tier()
         return made
@@ -493,7 +498,7 @@ class Circuit:
         if not c["t1"]:
             return
         gone = [pid for pid in c["t1"] if not self._alive(pid)]
-        if not gone:
+        if not gone and len(c["t1"]) >= T1_SIZE:
             return
         c["t1"] = [pid for pid in c["t1"] if pid not in gone]
         ups = [r["pid"] for r in self._member_rows(c["t2"], ("challengers",), c["key"]) if r["pid"] != 0][:T1_SIZE - len(c["t1"])]
@@ -607,7 +612,9 @@ class Circuit:
                     mine.append(f"You made Challengers: you finished {top.index(0) + 1} of the Legend League. "
                                 "Your Challengers Week bracket opens every Saturday at 20:00.")
         else:
-            chl = [r for r in self._member_rows(c["t2"], ("challengers",), old_key) if alive(r["pid"])]
+            # Departed members must not consume a seat when we refill from Legend.
+            c["t2"] = [pid for pid in c["t2"] if alive(pid)]
+            chl = self._member_rows(c["t2"], ("challengers",), old_key)
             if not c["t1"]:
                 if c["t2_since"] and c["t2_since"] <= old_key and len(chl) >= T1_SIZE:
                     # the Pro League forms: Challengers' top 16 after a full act
@@ -620,10 +627,14 @@ class Circuit:
                     if 0 in pros:
                         mine.append("You made it: you are one of the first 16 pros. The Pro League starts this act.")
             else:
+                # Fill vacant pro seats by the finished act's standings before
+                # exchanging the usual four, without relegating departed pros.
+                c["t1"] = [pid for pid in c["t1"] if alive(pid)]
                 t1 = set(c["t1"])
-                ups = [r for r in chl if r["pid"] not in t1][:MOVERS]
-                table = self.league_rows(old_key)
-                downs = list(reversed(table))[:len(ups)]
+                vacancies = max(0, T1_SIZE - len(t1))
+                ups = [r for r in chl if r["pid"] not in t1][:vacancies + MOVERS]
+                table = self._member_rows(c["t1"], LEAGUE_KINDS, old_key)
+                downs = list(reversed(table))[:max(0, len(ups) - vacancies)]
                 down_ids = {r["pid"] for r in downs}
                 up_ids = {r["pid"] for r in ups}
                 c["t1"] = [pid for pid in c["t1"] if pid not in down_ids] + [r["pid"] for r in ups]
@@ -636,8 +647,10 @@ class Circuit:
                              chl_down=[nm(r["pid"], r["points"]) for r in drop],
                              champion=nm(table[0]["pid"], table[0]["points"]) if table else None)
                 if ups:
-                    self._news([f"Up to the Pro League: {', '.join(x['name'] for x in entry['up'])}. "
-                                f"Down to Challengers: {', '.join(x['name'] for x in entry['down'])}."],
+                    story = f"Up to the Pro League: {', '.join(x['name'] for x in entry['up'])}."
+                    if downs:
+                        story += f" Down to Challengers: {', '.join(x['name'] for x in entry['down'])}."
+                    self._news([story],
                                [x["pid"] for x in entry["up"] + entry["down"] if x["pid"]], now)
                 if 0 in up_ids:
                     mine.append("You made it: you are a pro in the Pro League next act.")

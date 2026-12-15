@@ -15,18 +15,17 @@ only filled in where PiG's notes give a number; otherwise the app only checks th
 
 PATCH_NAME = "5.0.17"
 PATCH_NOTE = (
-    "The live game is patch 5.0.17, which kept the balance of 5.0.15 (the 5.0.16 economy experiment with 8 starting "
-    "workers was rolled back). PiG recorded this series on patch 5.0.11 in 2023. Builds and timings below still work; "
-    "where a later patch changed a unit or ability the series relies on, the step is updated and marked **Patch**."
+    "These guides use 5.0.17 as a reference. Treat the 2023 build timings as practice targets. "
+    "Check costs and ability details in your game before adjusting an opening."
 )
 
 CREDIT = dict(
     who="PiG",
     text=("These guides follow PiG's free Bronze to GM series from 2023. The build orders and the league-by-league plan "
-          "are his; the wording is ours, and anything the balance patches changed since then is updated. His videos go "
+          "are his; the wording is ours, with local practice drills. His videos go "
           "far deeper than any text can, so watch along."),
     links=[
-        ["Terran Bronze to GM (2023)", "https://www.youtube.com/playlist?list=PLOrKQEirgvjC6wYzKFAYaIBI5kaIS9NX5"],
+        ["Terran #1 · Macro cycle 1:55:21", "https://www.youtube.com/watch?v=sXTmJ8W5hXc&t=6921s"],
         ["Protoss Bronze to GM (2023)", "https://www.youtube.com/playlist?list=PLOrKQEirgvjCQ6jqwTI48TsG8G-kFJ0Vf"],
         ["Zerg Bronze to GM (2023)", "https://www.youtube.com/playlist?list=PLOrKQEirgvjD0h2N70b__CNnBkypGp0oz"],
         ["Protoss Bronze to GM (2021, chargelot style)", "https://youtube.com/playlist?list=PLOrKQEirgvjBJrKM31yhwA8v54pcBuXsx"],
@@ -119,9 +118,16 @@ RACES = {
     "terran": dict(
         name="Terran",
         style=("PiG's 2023 Terran path opens **1-1-1** (one Barracks, Factory and Starport) and adds a safety Siege Tank and "
-               "Bunker by default. That gets you tanks and air units early and makes almost every rush easy to hold. "
+               "Bunker by default. That gets you tanks and air units early to help defend the natural. "
                "From there it's a 2-base marine-tank-medivac push, sharpened league by league into matchup-specific "
-               "styles."),
+               "styles.\n\n"
+               "**Returning from Diamond Protoss?** Keep your camera habits. Replace the warp-in check with a "
+               "production check. When you look home, queue SCVs, check each production building and start a "
+               "Depot before the next round would block. Leave room on the right for add-ons.\n\n"
+               "**Three-game drill** Play the same opening. At your first move-out, rally reinforcements somewhere "
+               "safe and run that cycle again. In each replay, time the first idle Barracks while you had minerals "
+               "and supply. Was it waiting for an add-on, or did you forget it while moving the army? "
+               "Try to shorten the first avoidable gap. PiG episode 1 covers groups at 36:54 and macro at 1:55:21."),
         basics=[
             dict(title="Terran setup", text=(
                 "- Production on **5** (Barracks) and **6** (Factories and Starports). Many pros put everything on one key; "

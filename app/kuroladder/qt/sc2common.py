@@ -259,6 +259,27 @@ def mmr_chart(state, points, empty_text=None):
     return W.mmr_chart(points or [], league_lines(state), **({"empty_text": empty_text} if empty_text else {}))
 
 
+def history_panel(state, data):
+    from PySide6.QtWidgets import QStackedWidget
+    panel = W.Panel("MMR over time")
+    current = data.get("graph_race") or data.get("race") or "terran"
+    histories = data.get("graphs_by_race") or {current: data.get("graph") or []}
+    histories = {current: [], **histories}
+    races = sorted(histories)
+    stack = QStackedWidget()
+    for race in races:
+        points = [x for x in histories[race] if not x.get("placement")]
+        hint = (f"{points[0]['mmr']} MMR · Play another rated game to draw the line."
+                if points else f"Finish placements with {W.cap(race)} to see your rating.")
+        stack.addWidget(mmr_chart(state, points, empty_text=hint))
+    key = current if current in races else races[0]
+    stack.setCurrentIndex(races.index(key))
+    panel.add(W.Seg([(r, W.cap(r)) for r in races], key,
+                    lambda r: stack.setCurrentIndex(races.index(r)), kind="tab"))
+    panel.add(stack)
+    return panel
+
+
 def is_rival(state, oid):
     return any(r.get("id") == oid for r in ((state or {}).get("rivals") or []))
 

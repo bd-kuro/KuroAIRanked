@@ -19,7 +19,7 @@ PRO = '<span style="color:#f3cd62">★</span>'
 
 # ============================================================================ the bracket
 class MatchBox(QFrame):
-    def __init__(self, e, m):
+    def __init__(self, e, m, best_of=None):
         super().__init__()
         self.setObjectName("mbox")
         self.setStyleSheet(f"QFrame#mbox {{ border:1px solid {C['line2']}; background:{C['night']}; }}")
@@ -29,6 +29,11 @@ class MatchBox(QFrame):
         ents = e.get("entrants") or []
         games = m.get("games") or []
         wins = m.get("wins") or [0, 0]
+        win = m.get("winner")
+        forfeited = m.get("forfeit")
+        # Older saves settled abandoned series without a forfeit flag.
+        if forfeited is None and win is not None and best_of and max(wins) < best_of // 2 + 1:
+            forfeited = m.get("b") if win == m.get("a") else m.get("a")
         for k, (i, w) in enumerate(((m.get("a"), wins[0]), (m.get("b"), wins[1]))):
             line = QWidget()
             line.setObjectName("mline")
@@ -37,7 +42,6 @@ class MatchBox(QFrame):
             row = QHBoxLayout(line)
             row.setContentsMargins(10, 6, 10, 6)
             row.setSpacing(8)
-            win = m.get("winner")
             color = C["red2"] if (i is not None and i == e.get("player")) else (C["dim"] if (win is not None and win != i) else C["text"])
             weight = 900 if (win is not None and win == i) else 500
             if i is None:
@@ -47,7 +51,10 @@ class MatchBox(QFrame):
                 name.setStyleSheet(f"color:{color};")
             name.setFont(W.font(14, weight))
             row.addWidget(name, 1)
-            sc = W.label("" if (win is None and not games) else str(w), wrap=False)
+            score = "" if (win is None and not games) else str(w)
+            if forfeited is not None:
+                score = "FF" if i == forfeited else "W"
+            sc = W.label(score, wrap=False)
             sc.setFont(W.font(14, weight))
             sc.setStyleSheet(f"color:{color if i is not None else C['dim']};")
             row.addWidget(sc)
@@ -75,7 +82,7 @@ class Bracket(QScrollArea):
             col.setContentsMargins(0, 0, 0, 0)
             col.setSpacing(12)
             title = (rounds[r] if r < len(rounds) else "") + (f" (best of {bo[r]})" if r < len(bo) and bo[r] > 1 else "")
-            items = [W.h3(title)] + [MatchBox(e, m) for m in rnd]
+            items = [W.h3(title)] + [MatchBox(e, m, bo[r] if r < len(bo) else None) for m in rnd]
             col.addStretch(1)
             for k, it in enumerate(items):
                 col.addWidget(it)

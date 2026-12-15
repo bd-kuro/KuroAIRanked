@@ -97,7 +97,18 @@ def _event_results(L, since):
             continue
         cn = me["name"] if ce["pid"] == 0 else ce["name"]
         on = me["name"] if oe["pid"] == 0 else oe["name"]
-        out.append(dict(ts=r["finished"], game="sc2", kind="result", text=f"{cn} won {r['name']}, beating {on} {cw}–{ow} in the final.",
+        # Old saves have no forfeit flag. A settled series below the win
+        # threshold cannot be reported as a played-out final.
+        need = (st.get("bo") or [1])[-1] // 2 + 1
+        if final.get("forfeit") is not None or cw < need:
+            story = f"{cn} won {r['name']} after {on} forfeited the final."
+        elif ow == need - 1 and need > 1:
+            story = f"{cn} edged {on} {cw}–{ow} in the deciding game of the {r['name']} final."
+        elif ce.get("seed", 0) > oe.get("seed", 0) > 0:
+            story = f"Seeded #{ce['seed']}, {cn} beat #{oe['seed']} {on} {cw}–{ow} to win {r['name']}."
+        else:
+            story = f"{cn} won {r['name']}, beating {on} {cw}–{ow} in the final."
+        out.append(dict(ts=r["finished"], game="sc2", kind="result", text=story,
                         ids=[ce["pid"], oe["pid"]], mine=0 in (ce["pid"], oe["pid"]), link="event/%d" % r["id"]))
     return out
 

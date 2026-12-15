@@ -752,10 +752,10 @@ class OnlineLadder(Ladder):
                     raise
         raise last
 
-    def apply_result(self, p, r):
+    def apply_result(self, p, r, *, select_race=True):
         me = r.get("me") or {}
-        if r.get("race") in RACE_KEYS and r["race"] != p["race"] and isinstance(me.get("races"), dict):
-            self.set_race(p, r["race"])         # a friend game rated for another race: show that race's result
+        if select_race and r.get("race") in RACE_KEYS and r["race"] != p["race"] and isinstance(me.get("races"), dict):
+            self.set_race(p, r["race"])
         take_rating(p, me)
         self.take_extras(p, me)
         self._progress = r.get("progress")
@@ -972,9 +972,21 @@ class OnlineLadder(Ladder):
         """The service rated a friend game: put it in my match history with a score screen."""
         with self.lock:
             p = self.player()
-            before = float(r.get("before") or p["mmr"])
-            self.apply_result(p, r)
+            # A report can settle after a race change. Random may differ from the race played.
+            rated_race = next((race for race in (r.get("race"), item["body"].get("race"))
+                               if race in RACE_KEYS), None)
+            entry = p["races"].get(rated_race) or p
+            before = float(r["before"] if r.get("before") is not None else entry["mmr"])
+            self.apply_result(p, r, select_race=False)
             self.save_player(p)
+            # Score the specific game without writing its historical values into the live player.
+            # A retried response may include newer ratings in "me" than this game's "after".
+            p = {**p, **p["races"].get(rated_race, {})}
+            if rated_race:
+                p["race"] = rated_race
+            for key, field in (("after", "mmr"), ("ranked", "ranked"), ("placements_left", "placements_left")):
+                if r.get(key) is not None:
+                    p[field] = r[key]
             opp = r.get("opp") or {}
             won = bool(r.get("won"))
             c = dict(race=item["body"]["my_race"], bot_race=item["body"]["opp_race"], map=item["map"],
@@ -996,10 +1008,10 @@ class OnlineLadder(Ladder):
             self.take_progress(score["rating"])
             self.store.run(
                 "INSERT INTO matches (ts,season,kind,event_id,opp_id,opp_name,opp_race,opp_mmr,opp_style,my_race,map,outcome,reason,"
-                "mmr_before,mmr_after,delta,placement,duration,replay,stats) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "mmr_before,mmr_after,delta,placement,duration,replay,stats,rated_race) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (item["mtime"], season_bounds(item["mtime"])[0], "friend", None, int(opp.get("id") or 0), c["card"]["name"], c["bot_race"],
                  opp.get("before"), "", c["race"], item["map"], "win" if won else "loss", "", before, p["mmr"], delta, placement,
-                 item["duration"], item["path"], json.dumps(score)))
+                 item["duration"], item["path"], json.dumps(score), rated_race))
             self.last_roster = 0
             if time.time() - item["mtime"] < 3600:
                 where = (f"{'+' if delta >= 0 else ''}{round(delta)} MMR → {round(p['mmr'])} ({score['rating']['league']})"

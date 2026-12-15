@@ -57,9 +57,7 @@ class StatsPage(Page):
             self.finish()
             return
         self.add(page_head("Stats", f"Peak {d.get('peak') or '–'} MMR. Best win streak {d.get('best_streak')}, worst losing streak {d.get('worst_streak')}."))
-        g = W.Panel("MMR over time")
-        g.add(S.mmr_chart(self.state, [x for x in (d.get("graph") or []) if not x.get("placement")]))
-        self.add(g)
+        self.add(S.history_panel(self.state, d))
 
         avg = S.GridTable([("", ""), ("Last 20 games", "r"), ("This act", "r"), ("All time", "r")])
 
