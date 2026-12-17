@@ -61,9 +61,8 @@ const pname = (r) => `${r.clan ? `<span class="clan">&lt;${esc(r.clan)}&gt;</spa
 /* ---------------------------------------------------------------- navigation */
 // one section per game, then the things that belong to the app as a whole
 const NAV = [["", "StarCraft II"], ["play", "Play"], ["ladder", "Ladder"], ["chat", "Chat"], ["friends", "Friends"], ["matches", "Matches"], ["stats", "Stats"], ["learn", "Learn"], ["events", "Tournaments"], ["orgs", "Orgs"], ["clans", "Clans"], ["profile/0", "Profile"],
-  ["", "Dota 2"], ["dota", "Play"], ["dladder", "Ladder"], ["dchat", "Chat"], ["dfriends", "Friends"], ["dteams", "Teams"], ["dmatches", "Matches"], ["dstats", "Stats"], ["dlearn", "Learn"], ["dcups", "Tournaments"], ["dprofile", "Profile"],
   ["", "KuroLadder"], ["scene", "Scene"], ["inbox", "Inbox"], ["settings", "Settings"], ["dev", "Dev tools"]];
-const NAV_ALSO = { match: "matches", event: "events", dmatch: "dmatches", dbot: "dladder", bfriends: "chat", dteam: "dteams", clan: "clans" };      // pages that light up another entry
+const NAV_ALSO = { match: "matches", event: "events", bfriends: "chat", clan: "clans" };
 // each game's section of the menu can be folded away; the choice is remembered on this PC
 function navShut() { if (S.navShut) return S.navShut; try { return JSON.parse(localStorage.getItem("kl_nav_shut") || "{}") || {}; } catch (e) { return {}; } }
 document.addEventListener("click", (e) => {
@@ -76,10 +75,8 @@ function drawRail() {
   const st = S.state; const base = S.route.split("/")[0];
   let sec = "", secOn = false; const shut = navShut(); const parts = []; let head = -1, pending = 0;
   const closeHead = () => { if (head >= 0 && shut[sec] && pending) parts[head] = parts[head].replace("<!--n-->", `<span class="tag">${pending}</span>`); };
-  let hideSec = false;
   NAV.forEach(([k, label]) => {
-    if (!k) hideSec = label === "Dota 2" && !(st && st.dota);          // sections this copy does not have
-    if (hideSec || (k === "dev" && !(st && st.dev))) return;
+    if (k === "dev" && !(st && st.dev)) return;
     if (!k) {
       closeHead(); sec = label; pending = 0; head = parts.length;
       parts.push(`<button type="button" class="navh${shut[sec] ? " shut" : ""}" data-sec="${esc(label)}" aria-expanded="${shut[sec] ? "false" : "true"}" title="${shut[sec] ? "Show" : "Hide"} ${esc(label)}"><span class="chev">${shut[sec] ? "▸" : "▾"}</span>${label}<!--n--></button>`);
@@ -88,7 +85,6 @@ function drawRail() {
     const on = (k.split("/")[0] === base || NAV_ALSO[base] === k) && (k !== "profile/0" || S.route === "profile/0");
     const n = k === "events" && st && st.event && st.event.waiting ? "match"
       : k === "inbox" && st && st.inbox_unread ? st.inbox_unread
-      : k === "dchat" && SOC.dota.unread ? SOC.dota.unread : k === "dfriends" && SOC.dota.requests ? SOC.dota.requests
       : k === "chat" && SOC.sc2.unread + SOC.sc2.requests ? SOC.sc2.unread + SOC.sc2.requests
       : k === "clans" && st && st.clan && st.clan.alerts ? st.clan.alerts : "";
     if (typeof n === "number") pending += n; else if (n) pending += 1;
@@ -113,7 +109,7 @@ async function render() {
     if (!S.state) await refreshState();
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
-    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, dota: pageDota, dmatch: pageDotaMatch, dladder: pageDotaLadder, dmatches: pageDotaMatches, dstats: pageDotaStats, dprofile: pageDotaProfile, dbot: pageDotaBot, dchat: pageDotaChat, dfriends: pageDotaFriends, dcups: pageDotaCups, dteams: pageDotaTeams, dteam: pageDotaTeam, dlearn: pageDotaLearn, orgs: pageSc2Orgs, scene: pageScene, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
+    const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, orgs: pageSc2Orgs, scene: pageScene, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
     // a page that takes long to answer (the ladder is working out the days the app was closed) says so instead of sitting silent
     const slow = setTimeout(() => toast("Catching up on what happened while the app was closed. One moment."), 1800);
     try { await fn(arg); } finally { clearTimeout(slow); }
@@ -1142,226 +1138,36 @@ function buildCheckPanel(m, chk) {
 }
 
 
-/* ---------------------------------------------------------------- Dota 2 (solo ladder) */
-const MEDAL_COLOR = { herald: "#8a7f6a", guardian: "#7fa37a", crusader: "#5fa3a8", archon: "#6e8fd8", legend: "#b48cff", ancient: "#e0a44a", divine: "#ffd36a", immortal: "#ff4264", uncalibrated: "#6c637b" };
-const medalChip = (key, label) => `<span class="badge" style="border-color:${MEDAL_COLOR[key] || "#6c637b"};color:${MEDAL_COLOR[key] || "#aaa"}">${esc(label)}</span>`;
-function dotaSide(list, title, mine) {
-  return `<div class="panel"><h2>${title}</h2><table><tbody>${list.map((b) => `<tr><td><b>${esc(b.name)}</b> ${b.party ? `<span class="badge" style="border-color:var(--violet);color:var(--violet2)">party</span>` : `<span class="dim small">bot</span>`}<div class="small muted">${esc(b.habit)}</div></td>
-    <td>${medalChip(b.medal_key, b.medal)}</td><td class="small">${esc(b.role_name)}</td><td><b>${esc(b.hero_name)}</b></td></tr>`).join("")}
-    ${mine ? `<tr><td><b>You</b></td><td></td><td class="small">${esc(mine)}</td><td class="muted small">your pick</td></tr>` : ""}</tbody></table></div>`;
-}
-function dotaChecklist(c) {
-  return `<div class="panel red cut"><h2>Make the lobby in Dota</h2><ol class="small" style="line-height:1.9;margin:0;padding-left:20px">
-    <li><b>Play Dota</b> (bottom right), then <b>Custom Lobbies</b>, then <b>+ Create</b>.</li>
-    <li>Game name: anything. Game mode: <b>All Pick</b>. <b>Server Location: Local Host</b> (this one matters most).</li>
-    <li>Set a password, and leave <b>Enable Cheats off</b>.</li>
-    <li>Open <b>Advanced lobby settings</b> and tick <b>Fill empty slots with bots</b>.</li>
-    <li>Radiant and Dire difficulty: <b>${esc(c.difficulty)}</b>. Radiant bots and Dire bots: <b>Local Dev Script</b>.</li>
-    <li><b>Create lobby</b>, take a slot on <b>The Radiant</b>, press <b>Start game</b>, and pick your hero.</li></ol>
-    <div class="small muted mt8">Want out of a lost game? Type <b>gg</b> (or <b>ff</b>) in chat: your team concedes, it counts as a loss, and you can leave right away. Only you can call it; the bots never give up.</div>
-    <div class="small muted mt8">The app finds the game by itself. If the bots don't have the names above, the lobby settings are wrong and the game won't count.</div></div>`;
-}
-async function pageDota() {
-  clearTimeout(pageDota.t);
-  const v = await api("dota"); const p = v.profile; const c = v.current;
-  if (!v.dota.found) { $("#page").innerHTML = `<div class="panel"><h2>Dota 2 isn't installed</h2><p class="muted">Install Dota 2 through Steam (it's free), launch it once, then come back here.</p></div>`; return; }
-  if (v.dota.reader && v.dota.reader.startsWith("missing")) { $("#page").innerHTML = `<div class="panel"><h2>The replay reader didn't load</h2><p class="muted">Results can't be read without it, so Dota games are off for now. Details: ${esc(v.dota.reader)}</p></div>`; return; }
-  if (!p.onboarded) {
-    $("#page").innerHTML = `<div class="panel red cut" style="max-width:620px"><h2>Set up your Dota 2 ladder</h2>
-      <p class="muted">A separate ladder from StarCraft II: medals from Herald to Immortal, ${5} placement games, and named bot teammates and opponents. Everything stays on this PC.</p>
-      <label class="field">Name<input id="dname" maxlength="24" value="${esc((S.state && S.state.player.name) || "")}"></label>
-      <div class="field">How much Dota have you played?<div class="seg mt8" id="dstart">${v.start_options.map(([k, t]) => `<button data-k="${k}">${esc(t)}</button>`).join("")}</div></div></div>`;
-    $("#dstart").onclick = async (e) => { const k = e.target.dataset.k; if (!k) return; try { await api("dota_onboard", { name: $("#dname").value, start: k }); pageDota(); } catch (err) { toast(err.message); } };
-    return;
-  }
-  const rank = p.ranked ? `<div class="row gap6" style="align-items:baseline"><div style="font-size:30px;font-weight:800;color:${MEDAL_COLOR[p.medal]}">${esc(p.medal_name)}</div><div class="muted num">${p.mmr} MMR</div></div>`
-    : `<div style="font-size:26px;font-weight:800">Uncalibrated</div><div class="muted">${p.placements_total - p.placements_left} of ${p.placements_total} placement games played</div>`;
-  const record = `<div class="tiles mt"><div class="tile"><div class="v num">${p.wins}–${p.losses}</div><div class="k">record</div></div><div class="tile"><div class="v num">${pct(p.wins, p.losses)}</div><div class="k">win rate</div></div>
-    <div class="tile"><div class="v num ${p.streak > 0 ? "win" : p.streak < 0 ? "loss" : ""}">${p.streak > 0 ? "W" + p.streak : p.streak < 0 ? "L" + -p.streak : "–"}</div><div class="k">streak</div></div><div class="tile"><div class="v num">${p.peak || "–"}</div><div class="k">peak</div></div></div>`;
-  const roles = Object.entries(v.roles).map(([k, n]) => `<button class="${+k === p.role ? "on" : ""}" data-r="${k}">${k}. ${esc(n)}</button>`).join("");
-  let body = ""; const pn = (v.social && v.social.party_names) || [];
-  if (!c) body = `<div class="panel"><div class="row gap6 wrap"><span class="muted small">Your role</span><div class="seg" id="droles">${roles}</div></div>
-      <div class="row mt" style="margin-top:22px"><button class="btn red big" id="dfind">${pn.length ? "Find match with your party" : "Find match"}</button><div class="small muted">${pn.length ? `Your party is on your team: <b>${pn.map(esc).join(", ")}</b>.${pn.length < 4 ? ` The other ${4 - pn.length} ${pn.length === 3 ? "seat is a ladder player" : "seats are ladder players"}.` : ""}` : "You get 4 named bot teammates and play 5 named bots."}<br>${p.ranked ? "Ranked: your medal moves with every game." : "Placement game."}</div></div>
-      <div class="small muted mt8" id="dparty">${pn.length ? `Party of ${pn.length + 1}. <a href="#/dfriends">Change your party</a> or <a href="#/dchat/party">open party chat</a>.` : `Playing solo. <a href="#/dfriends">Invite friends to a party</a> to have them on your team.`}</div></div>`;
-  else if (c.phase === "found") body = `<div class="panel"><div class="row spread wrap"><h2 style="margin:0">${c.cup ? `Cup ${esc(c.cup.round_name.toLowerCase())} against ${esc(c.cup.opp)}` : c.tmatch ? `${c.tmatch.league ? esc(c.tmatch.league) + ": " : "Team Ranked: "}${esc(c.tmatch.team)} against ${esc(c.tmatch.opp_name)}` : "Match found" + (c.placement ? " (placement)" : "")}</h2><span class="muted small">Opponents around ${esc(c.avg_enemy)}</span></div>
-      <div class="row mt"><button class="btn red big" id="dgo">Start Dota and load the bots</button><button class="btn ghost" id="dcancel">Cancel</button></div>
-      <div class="small muted mt8">This puts KuroLadder's bot script and this lineup into your Dota folder, then opens Dota. Steam may ask once whether to allow the launch options: click OK.</div></div>
-      <div class="grid g2 mt">${dotaSide(c.team, "Your team (Radiant)", c.my_role_name)}${dotaSide(c.enemy, "Opponents (Dire)")}</div>`;
-  else if (c.phase === "launching" || c.phase === "playing") {
-    const lv = c.live || {}; const me = lv.me || {};
-    const st = c.phase === "playing" ? `<b class="win">Game found.</b> ${lv.clock != null ? "Game clock " + fmtDur(Math.max(0, lv.clock)) + "." : ""} ${me.kills != null ? `You: ${me.kills}/${me.deaths}/${me.assists}, ${me.last_hits} last hits.` : ""}`
-      : `Waiting for your game to start. ${lv.seen ? "Dota is talking to the app." : "Dota isn't sending live stats yet: if Dota was already open, close it and press Start again."}`;
-    body = `<div class="banner violet"><span>${st}</span><button class="btn ghost" id="dcancel">${c.phase === "playing" ? "Game running" : "Cancel"}</button></div>${dotaChecklist(c)}
-      <div class="grid g2 mt">${dotaSide(c.team, "Your team (Radiant)", c.my_role_name)}${dotaSide(c.enemy, "Opponents (Dire)")}</div>`;
-    pageDota.t = setTimeout(() => { if (S.route === "dota") pageDota(); }, 3000);
-  } else if (c.phase === "done" || c.phase === "void") body = `<div class="banner ${c.phase === "void" ? "" : "violet"}"><span>${c.phase === "void" ? "That game didn't count: " + esc(c.reason) : "Game over. Your score screen is ready."}</span>
-      ${c.result_id ? `<button class="btn red" onclick="go('dmatch/${c.result_id}')">Score screen</button>` : ""}<button class="btn" id="ddismiss">OK</button></div>`;
-  const recent = v.recent.length ? `<table><tbody>${v.recent.map((m) => `<tr class="link" onclick="go('dmatch/${m.id}')"><td class="${m.outcome}"><b>${m.outcome === "win" ? "Win" : m.outcome === "loss" ? "Loss" : "No result"}</b></td>
-      <td>${esc(m.hero_name || "?")}</td><td class="small muted">${esc(m.role_name)}</td><td class="num ${m.delta >= 0 ? "win" : "loss"}">${m.outcome === "void" ? "" : m.placement ? "placement" : signed(m.delta)}</td><td class="small muted">${fmtDur(m.duration || 0)}, ${ago(m.ts)}</td></tr>`).join("")}</tbody></table>`
-    : `<div class="empty">No Dota games yet.</div>`;
-  $("#page").innerHTML = `<div class="grid g2"><div class="panel red cut"><div class="small muted">Dota 2 · ${esc(p.name)}</div>${rank}${record}</div>
-      <div class="panel"><h2>Your last games</h2>${recent}</div></div><div class="mt">${body}</div>`;
-  const on = (id, f) => { if ($(id)) $(id).onclick = async () => { try { await f(); pageDota(); } catch (err) { toast(err.message); } }; };
-  if ($("#droles")) $("#droles").onclick = async (e) => { const r = e.target.dataset.r; if (!r) return; try { await api("dota_role", { role: +r }); pageDota(); } catch (err) { toast(err.message); } };
-  on("#dfind", () => api("dota_find", {})); on("#dgo", () => api("dota_launch", {})); on("#dcancel", () => api("dota_cancel", {})); on("#ddismiss", () => api("dota_dismiss", {}));
-}
-async function pageDotaMatch(id) {
-  const m = await api("dota_match?id=" + (+id));
-  setTimeout(() => {      // owner's copy: call off one of your own games (a bug, a bot in your lane, you had to leave)
-    if (!(S.state && S.state.dev) || !["win", "loss"].includes(m.outcome) || !$("#page") || $("#dvoid")) return;
-    const b = document.createElement("button"); b.id = "dvoid"; b.className = "btn ghost mt"; b.textContent = "Dev: call off this game";
-    b.onclick = async () => { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Click again"; return; }
-      try { const r = await api("dota_void", { id: +id }); toast(`Called off. MMR back to ${Math.round(r.mmr)}.`); pageDotaMatch(id); } catch (e) { toast(e.message); } };
-    $("#page").appendChild(b);
-  }, 50);
-  const word = m.outcome === "win" ? "VICTORY" : m.outcome === "loss" ? "DEFEAT" : "NO RESULT";
-  const rating = m.outcome === "void" ? `<div class="muted">${esc(m.reason)}</div>` : m.tmatch ? `<div><div class="delta">${m.tmatch.league ? esc(m.tmatch.league) : "Team Ranked"}</div><div class="muted">${esc(m.tmatch.team)} against ${esc(m.tmatch.opp_name)}. Team games move your team's standing, not your solo MMR.</div></div>` : m.cup ? `<div><div class="delta">Cup ${esc(m.cup.round_name.toLowerCase())}</div><div class="muted">against ${esc(m.cup.opp)}. Cup games don't move MMR.</div></div>` : m.placement ? `<div><div class="delta">Placement game</div><div class="muted">MMR stays hidden until placements are done</div></div>`
-    : `<div><div class="delta num ${m.delta >= 0 ? "win" : "loss"}">${signed(m.delta)} MMR</div><div class="muted num">${Math.round(m.mmr_before)} to ${Math.round(m.mmr_after)}, ${esc(m.medal_after)}</div></div>`;
-  const row = (x) => `<tr class="${x.me ? "t" : ""}"><td class="nm">${x.bot_id ? `<a href="#/dbot/${x.bot_id}"><b>${esc(x.player)}</b></a>` : `<b>${esc(x.player)}</b>`}${x.medal ? ` <span class="small muted">${esc(x.medal)}</span>` : ""}</td><td>${esc(x.hero_name)}</td>
-    <td class="num">${x.k}/${x.d}/${x.a}</td><td class="num">${fmtNum(x.lh)}</td><td class="num">${x.lh10 == null ? "–" : x.lh10}</td><td class="num">${fmtNum(x.dn)}</td>
-    <td class="num">${fmtNum(x.nw)}</td><td class="num">${fmtNum(x.gpm)}</td><td class="num">${fmtNum(x.xpm)}</td><td class="num">${fmtNum(x.hero_damage)}</td><td class="num">${fmtNum(x.wards)}</td></tr>`;
-  const head = `<thead><tr><th>Player</th><th>Hero</th><th>K/D/A</th><th>Last hits</th><th>LH @10</th><th>Denies</th><th>Net worth</th><th>GPM</th><th>XPM</th><th>Hero dmg</th><th>Wards</th></tr></thead>`;
-  const side = (t) => m.players.filter((x) => x.team === t).map(row).join("");
-  $("#page").innerHTML = `<div class="result"><div class="word ${m.outcome}">${word}</div>${rating}
-      <div style="margin-left:auto" class="right"><div><b>${esc(m.hero_name || "?")}</b> <span class="muted">${esc(m.role_name)}</span></div><div class="muted small">${fmtDur(m.duration || 0)}, ${dateStr(m.ts)}, bots on ${esc(m.difficulty || "?")}</div></div></div>
-    <div class="row mb"><button class="btn red" onclick="go('${m.cup ? "dcups" : m.tmatch ? "dteams" : "dota"}')">${m.cup ? "Back to the cup" : m.tmatch ? "Back to your team" : "Next match"}</button></div>
-    <div class="panel mb" style="overflow-x:auto"><h2>Radiant (your team)</h2><table class="score">${head}<tbody>${side("radiant")}</tbody></table></div>
-    <div class="panel" style="overflow-x:auto"><h2>Dire</h2><table class="score">${head}<tbody>${side("dire")}</tbody></table></div>`;
-}
-
-/* ---------------------------------------------------------------- Dota 2: ladder, matches, stats, profile */
-const medalText = (r) => `<span style="color:${MEDAL_COLOR[r.medal_key] || "var(--mute)"};font-weight:700">${esc(r.medal)}</span>`;
-const streakTd = (n) => `<td class="r num ${n > 0 ? "win" : n < 0 ? "loss" : "muted"}">${n > 0 ? "W" + n : n < 0 ? "L" + -n : "–"}</td>`;
-const DL = { medal: "", q: "", page: 0, region: "" };
-async function dotaReady() {
-  const v = await api("dota");
-  if (!v.profile.onboarded) { $("#page").innerHTML = `<div class="panel"><h2>Set up your Dota 2 ladder first</h2><p class="muted">Pick a name and how much Dota you have played.</p><button class="btn red" onclick="go('dota')">Set up</button></div>`; return null; }
-  return v;
-}
-async function pageDotaLadder() {
-  const d = await api(`dota_ladder?medal=${encodeURIComponent(DL.medal)}&q=${encodeURIComponent(DL.q)}&page=${DL.page}&region=${DL.region}`);
-  DL.page = d.page;
-  const tabs = [["", "Everyone", d.ranked]].concat(d.medals.slice().reverse().map((m) => [m.key, m.name, m.count])).concat([["uncalibrated", "Placements", d.uncalibrated]])
-    .map(([k, n, c]) => `<button class="${DL.medal === k ? "on" : ""}" data-l="${k}">${n}<small>${c}</small></button>`).join("");
-  const rows = d.rows.map((r) => `<tr class="click ${r.me ? "me" : ""}" onclick="go('${r.me ? "dprofile" : "dbot/" + r.id}')"><td class="num">${r.rank || "–"}</td>
-      <td><span class="on-dot ${r.in_game ? "game" : r.online ? "on" : ""}" title="${r.in_game ? "In a game" : r.online ? "Online" : "Offline"}"></span>${esc(r.name)}${r.me ? ' <span class="badge red">you</span>' : ""}</td>
-      <td>${regionTag(r.region)}</td><td class="small muted">${esc(r.role_name)}</td><td>${r.ranked ? medalText(r) : `<span class="lg-unranked">Placements ${r.wins + r.losses}/5</span>`}</td><td class="r num"><b>${r.mmr == null ? "–" : r.mmr}</b></td><td class="r num">${r.wins}–${r.losses}</td><td class="r num muted">${pct(r.wins, r.losses)}</td>${streakTd(r.streak)}</tr>`).join("");
-  const pages = Math.max(1, Math.ceil(d.total / d.per));
-  $("#page").innerHTML = `<h1>Dota 2 ladder</h1><p class="sub">${d.ranked} ranked, ${d.uncalibrated} still in placements. ${d.online} online, ${d.playing} in a game. ${d.season ? `<b>${esc(d.season.name.split(" (")[0])}</b>, ${d.season.days_left} days left, then ${d.season.next_hard ? "a new episode" : "a soft reset"}: the same world and calendar as the StarCraft II ladder, opened ${ago(d.opened)}.` : `This ladder opened ${ago(d.opened)}.`} Everyone started unranked at the same MMR; the first 20 games calibrate, reading how well you played as well as who won, so medals spread out fast. One ladder for every region. Bot games here are worked out from each bot's hidden skill; only your own games run in Dota.</p>
-    <div class="row spread wrap mb"><div class="tabs" id="dtabs" style="margin:0">${tabs}</div><div class="row gap6"><div class="seg" id="dregs">${[["", "All"], ["NA", "NA"], ["EU", "EU"], ["CN", "CN"], ["KR", "KR"]].map(([k, n]) => `<button class="${DL.region === k ? "on" : ""}" data-r="${k}">${n}</button>`).join("")}</div><input type="text" id="dq" placeholder="Search a name" value="${esc(DL.q)}" style="width:190px"><button class="btn" id="dfindme">Find me</button></div></div>
-    <div class="panel" style="padding:6px 8px">${rows ? `<table><thead><tr><th>Rank</th><th>Player</th><th>Server</th><th>Role</th><th>Medal</th><th class="r">MMR</th><th class="r">Record</th><th class="r">Win rate</th><th class="r">Streak</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">${DL.q ? "Nobody matches that search." : "Nobody here yet."}</div>`}</div>
-    <div class="pager"><button class="btn" id="dprev" ${d.page <= 0 ? "disabled" : ""}>Previous</button><span class="muted num">Page ${d.page + 1} of ${pages}</span><button class="btn" id="dnext" ${d.page >= pages - 1 ? "disabled" : ""}>Next</button></div>`;
-  $("#dtabs").onclick = (e) => { const b = e.target.closest("button"); if (b) { DL.medal = b.dataset.l; DL.page = 0; pageDotaLadder(); } };
-  $("#dregs").onclick = (e) => { const b = e.target.closest("button"); if (b) { DL.region = b.dataset.r; DL.page = 0; pageDotaLadder(); } };
-  $("#dq").onchange = (e) => { DL.q = e.target.value.trim(); DL.page = 0; pageDotaLadder(); };
-  $("#dprev").onclick = () => { DL.page--; pageDotaLadder(); }; $("#dnext").onclick = () => { DL.page++; pageDotaLadder(); };
-  $("#dfindme").onclick = () => { DL.medal = ""; DL.q = ""; DL.page = -1; pageDotaLadder(); };
-}
-const dotaMatchRows = (list) => list.map((m) => `<tr class="click" onclick="go('dmatch/${m.id}')"><td class="${m.outcome}"><b>${m.outcome === "win" ? "Win" : m.outcome === "loss" ? "Loss" : "No result"}</b></td>
-    <td>${esc(m.hero_name || "?")}</td><td class="small muted">${esc(m.role_name)}</td><td class="r num ${m.delta >= 0 ? "win" : "loss"}">${m.outcome === "void" ? "" : m.cup ? "cup" : m.tmatch ? "team" : m.placement ? "placement" : signed(m.delta)}</td>
-    <td class="r num">${m.outcome === "void" || m.placement || m.cup || m.tmatch ? "" : Math.round(m.mmr_after)}</td><td class="r small muted">${fmtDur(m.duration || 0)}</td><td class="r small muted">${ago(m.ts)}</td></tr>`).join("");
-async function pageDotaMatches() {
-  if (!(await dotaReady())) return;
-  const d = await api("dota_matches?limit=200");
-  $("#page").innerHTML = `<h1>Dota 2 matches</h1><p class="sub">Every Dota game you played through KuroLadder. Click one for its score screen.</p>
-    <div class="panel" style="padding:6px 8px">${d.matches.length ? `<table><thead><tr><th>Result</th><th>Hero</th><th>Role</th><th class="r">MMR change</th><th class="r">MMR</th><th class="r">Length</th><th class="r">When</th></tr></thead><tbody>${dotaMatchRows(d.matches)}</tbody></table>` : `<div class="empty">No Dota games yet.</div>`}</div>`;
-}
-const dotaSplit = (title, col, list) => `<div class="panel"><h2>${title}</h2>${list.length ? `<table><thead><tr><th>${col}</th><th class="r">Games</th><th class="r">Record</th><th class="r">Win rate</th><th class="r">Average K/D/A</th></tr></thead><tbody>${list.map((t) => `<tr><td><b>${esc(t.name)}</b></td><td class="r num">${t.games}</td><td class="r num">${t.wins}–${t.games - t.wins}</td><td class="r num">${pct(t.wins, t.games - t.wins)}</td>
-    <td class="r num">${(t.k / t.games).toFixed(1)} / ${(t.d / t.games).toFixed(1)} / ${(t.a / t.games).toFixed(1)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Play a game first.</div>`}</div>`;
-async function pageDotaStats() {
-  if (!(await dotaReady())) return;
-  const s = await api("dota_stats"); const a = s.avg;
-  const tile = (v, k) => `<div class="tile"><div class="v num">${v}</div><div class="k">${k}</div></div>`;
-  $("#page").innerHTML = `<h1>Dota 2 stats</h1><p class="sub">Your own numbers, read from the replays of the games you played here.</p>
-    <div class="tiles mb">${tile(s.games, "games")}${tile(pct(s.wins, s.losses), "win rate")}${tile(s.games ? `${a.k} / ${a.d} / ${a.a}` : "–", "average K/D/A")}${tile(s.games ? a.gpm : "–", "gold per minute")}${tile(a.lh10 == null ? "–" : a.lh10, "last hits at 10:00")}${tile(s.games ? fmtDur(a.dur) : "–", "average game")}</div>
-    <div class="grid g2">${dotaSplit("By hero", "Hero", s.heroes)}${dotaSplit("By role", "Role", s.roles)}</div><div id="dcompare" class="mt"></div><div id="dtuning" class="mt"></div>`;
-  api("dota_tuning").then((t) => {
-    const rows = t.bands.map((b) => `<tr><td>${esc(b.name)}</td><td class="r num">${b.samples}</td><td class="r num">${b.samples ? Math.round(b.lh_ratio * 100) + "%" : "–"}</td><td class="r num">${b.samples ? (b.lh_shift > 0 ? "+" : "") + Math.round(b.lh_shift * 100) + " pts" : "–"}</td><td class="r num">${b.samples ? Math.round(b.farm_ratio * 100) + "%" : "–"}</td><td class="r num">${b.samples ? "x" + b.farm_mult.toFixed(2) : "–"}</td></tr>`).join("");
-    const el = $("#dtuning"); if (!el) return;
-    el.innerHTML = `<div class="panel"><h3>What the bots have learned</h3><p class="small muted">After every game you finish, each bot core is compared with real players of its medal (last hits at 10:00, farm over the whole game) and its skill band is nudged toward them. 100% means the bots of that band farmed exactly like real players. Bot script ${esc(t.script)}.</p>
-      <table><thead><tr><th>Skill band</th><th class="r">Bot games seen</th><th class="r">Last hits at 10 vs real</th><th class="r">Last-hit chance change</th><th class="r">Whole-game farm vs real</th><th class="r">Farming time</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  }).catch(() => {});
-  try { const L = await api("dota_learn"); if ($("#dcompare")) $("#dcompare").innerHTML = dotaCompare(L); } catch (e) { /* no reference */ }
-}
-const dotaCompare = (L) => `<div class="panel" style="overflow-x:auto"><h2>How you compare <span class="small muted">position ${L.role}, medians from real ranked games</span></h2>
-    <table><thead><tr><th></th><th class="r">You</th>${L.compare[0].medals.map((m) => `<th class="r">${m.name}</th>`).join("")}</tr></thead><tbody>
-    ${L.compare.map((r) => `<tr><td><b>${r.label}</b>${r.like ? ` <span class="small muted">closest to ${r.like}</span>` : ""}</td><td class="r num"><b>${r.you == null ? "–" : r.you}</b></td>${r.medals.map((m) => `<td class="r num muted">${m.v == null ? "–" : m.v}</td>`).join("")}</tr>`).join("")}</tbody></table>
-    <div class="small muted mt8">${esc(L.source)}. Games read per medal: ${Object.entries(L.sample).map(([k, n]) => k + " " + n).join(", ")}.</div></div>`;
-async function pageDotaLearn() {
-  if (!(await dotaReady())) return;
-  const L = await api("dota_learn");
-  const bench = (key) => { const r = L.compare.find((x) => x.key === key); return r ? `<div class="small muted mt8">Real medians, position ${L.role}: ${r.medals.map((m) => `${m.name} <b>${m.v}</b>`).join(" · ")}${r.you != null ? ` · you <b style="color:var(--red2)">${r.you}</b>` : ""}</div>` : ""; };
-  $("#page").innerHTML = `<h1>Learn Dota 2</h1><p class="sub">A short course for someone new, with real numbers from ranked games at every medal.</p>
-    ${L.focus ? `<div class="banner violet"><span><b>Work on this next:</b> ${esc(L.focus.text)}</span><button class="btn" onclick="document.getElementById('les-${L.focus.lesson}').scrollIntoView({behavior:'smooth'})">Show me</button></div>` : L.games ? "" : `<div class="banner"><span>Play a game and this page starts comparing your numbers with each medal.</span></div>`}
-    ${(L.links || []).map((x) => `<div class="banner"><span><b>${esc(x.title)}</b></span><a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">Open</a></div>`).join("")}
-    ${L.lessons.map((l, i) => `<div class="panel mt" id="les-${l.id}"><h2>${i + 1}. ${esc(l.title)}</h2>${l.text.map((t) => `<p>${esc(t)}</p>`).join("")}${l.metric ? bench(l.metric) : ""}</div>`).join("")}
-    <div class="mt">${dotaCompare(L)}</div>`;
-}
-async function pageDotaProfile() {
-  const v = await dotaReady(); if (!v) return;
-  const p = v.profile; const s = await api("dota_stats");
-  const tile = (x, k) => `<div class="tile"><div class="v num">${x}</div><div class="k">${k}</div></div>`;
-  const head = p.ranked ? `<div class="row gap6" style="align-items:baseline"><div style="font-size:30px;font-weight:800;color:${MEDAL_COLOR[p.medal]}">${esc(p.medal_name)}</div><div class="muted num">${p.mmr} MMR</div></div>`
-    : `<div style="font-size:26px;font-weight:800">Uncalibrated</div><div class="muted">${p.placements_total - p.placements_left} of ${p.placements_total} placement games played</div>`;
-  $("#page").innerHTML = `<div class="panel red cut mb"><div class="small muted">Dota 2 profile</div><h1 style="margin:2px 0 6px">${esc(p.name)}</h1>${head}
-      <div class="tiles mt">${tile(p.rank ? "#" + p.rank : "–", p.rank ? "of " + p.ranked_players + " ranked" : "rank")}${tile(`${p.wins}–${p.losses}`, "record")}${tile(pct(p.wins, p.losses), "win rate")}${tile(p.peak || "–", "peak MMR")}${tile(esc(p.role_name), "role")}</div></div>
-    <div class="grid g2">${dotaSplit("Your heroes", "Hero", s.heroes)}<div class="panel"><h2>Last games</h2>${v.recent.length ? `<table><tbody>${dotaMatchRows(v.recent)}</tbody></table>` : `<div class="empty">No Dota games yet.</div>`}</div></div>`;
-}
-async function pageDotaBot(id) {
-  const b = await api("dota_bot?id=" + (+id));
-  const tile = (x, k) => `<div class="tile"><div class="v num">${x}</div><div class="k">${k}</div></div>`;
-  const recent = b.recent.length ? `<table><thead><tr><th>Result</th><th>Hero</th><th class="r">MMR change</th><th class="r">Length</th><th class="r">When</th></tr></thead><tbody>${b.recent.map((g) => `<tr><td class="${g.won ? "win" : "loss"}"><b>${g.won ? "Win" : "Loss"}</b></td><td>${esc(g.hero_name)}</td>
-      <td class="r num ${g.delta >= 0 ? "win" : "loss"}">${g.delta == null ? "placement" : signed(g.delta)}</td><td class="r small muted">${g.dur ? fmtDur(g.dur) : ""}</td><td class="r small muted">${ago(g.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No games yet.</div>`;
-  const you = b.with_you.length ? `<table><tbody>${b.with_you.map((m) => `<tr class="click" onclick="go('dmatch/${m.id}')"><td>${m.side === "team" ? "On your team" : "Against you"}</td><td class="${m.outcome}"><b>${m.outcome === "win" ? "You won" : m.outcome === "loss" ? "You lost" : "No result"}</b></td><td class="r small muted">${ago(m.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">You haven't played with or against ${esc(b.name)} yet.</div>`;
-  $("#page").innerHTML = `<div class="panel red cut mb"><div class="small muted">Dota 2 · ${esc(b.role_name)} · ${b.state === "party" ? "in your party" : b.in_game ? "in a game" : b.online ? "online" : "offline"}</div><h1 style="margin:2px 0 6px">${esc(b.name)}</h1>
-      <div class="row gap6" style="align-items:baseline"><div style="font-size:26px;font-weight:800;color:${MEDAL_COLOR[b.medal_key] || "var(--text)"}">${esc(b.medal)}</div>${b.mmr == null ? "" : `<div class="muted num">${b.mmr} MMR</div>`}</div>
-      <div class="tiles mt">${tile(b.rank ? "#" + b.rank : "–", "rank")}${tile(`${b.wins}–${b.losses}`, "record")}${tile(pct(b.wins, b.losses), "win rate")}${tile(b.peak || "–", "peak MMR")}</div>
-      <div class="small muted mt8">Plays ${b.heroes.map((h) => esc(h.hero_name)).join(", ")}. Known for: ${esc(b.habit)}.</div>
-      <div class="row mt">${b.friend === "friend" ? `<button class="btn red" onclick="go('dchat/w:${b.id}')">Whisper</button>${b.state === "party" ? `<button class="btn" id="bkick">Remove from party</button>` : b.state === "online" ? `<button class="btn" id="binvite">Invite to party</button>` : `<span class="muted small">${b.state === "game" ? "In a game: invite them when it ends" : "Offline"}</span>`}<button class="btn ghost" id="bremove">Remove friend</button>`
-        : b.friend === "outgoing" ? `<span class="muted">Friend request sent</span>` : `<button class="btn red" id="badd">${b.friend === "incoming" ? "Accept friend request" : "Add friend"}</button>`}</div></div>
-    <div class="grid g2"><div class="panel"><h2>Last ladder games</h2>${recent}</div><div class="panel"><h2>Games with you</h2>${you}</div></div>`;
-  const act = (sel, what, msg) => { if ($(sel)) $(sel).onclick = async () => { try { await api("dota_social", { what, id: b.id }); if (msg) toast(msg); pageDotaBot(id); } catch (e) { toast(e.message); } }; };
-  act("#badd", "request", b.friend === "incoming" ? "You are now friends." : "Friend request sent."); act("#bremove", "remove"); act("#bkick", "kick");
-  if ($("#binvite")) $("#binvite").onclick = async () => { try { inviteToast(await api("dota_social", { what: "invite", id: b.id }), b.id); pageDotaBot(id); } catch (e) { toast(e.message); } };
-}
-
-/* ---------------------------------------------------------------- chat, friends, party: one set of pages for both games.
-   Everyone in them is a bot from that game's ladder; the chat is kept on this PC (social.py says where the bots' conversations come from). */
 const SOC = {
-  dota: { api: "dota_social", chat: "dchat", friends: "dfriends", prof: "dbot/", title: "Dota 2", party: true, unread: 0, requests: 0, channel: "general", last: 0 },
-  sc2: { api: "sc2_social", chat: "chat", friends: "bfriends", prof: "profile/", title: "StarCraft II", party: false, unread: 0, requests: 0, channel: "general", last: 0 },
+  sc2: { api: "sc2_social", chat: "chat", friends: "bfriends", prof: "profile/", title: "StarCraft II", unread: 0, requests: 0, channel: "general", last: 0 },
 };
-const DS = SOC.dota; let socTimer = null;
-// what an invite did, in words: the answer comes back with the party list
-const inviteToast = (v, id) => { const f = (v.party || []).find((x) => x.id === +id) || (v.friends || []).find((x) => x.id === +id) || {}; const name = f.name || "They";
-  toast((v.party || []).some((x) => x.id === +id) ? `${name} joined your party (${v.party.length} of ${v.max_party}).` : `${name} did not join. Their answer is in your whispers.`); };
+let socTimer = null;
 async function socialPoll() {
-  for (const G of Object.values(SOC)) { if (G === SOC.dota && !(S.state && S.state.dota)) continue; try { const v = await api(G.api); G.unread = v.unread - v.incoming.length; G.requests = v.incoming.length; } catch (e) { /* that game is not set up */ } }
+  for (const G of Object.values(SOC)) { try { const v = await api(G.api); G.unread = v.unread - v.incoming.length; G.requests = v.incoming.length; } catch (e) { /* that game is not set up */ } }
   drawRail();
 }
-setInterval(() => { if (!["dchat", "dfriends", "chat", "bfriends"].includes((S.route || "").split("/")[0])) socialPoll(); }, 20000); setTimeout(socialPoll, 4000);
+setInterval(() => { if (!["chat", "bfriends"].includes((S.route || "").split("/")[0])) socialPoll(); }, 20000); setTimeout(socialPoll, 4000);
 const stateDot = (st) => `<span class="on-dot ${st === "game" ? "game" : st === "offline" ? "" : "on"}" title="${st === "game" ? "In a game" : st === "party" ? "In your party" : st === "online" ? "Online" : "Offline"}"></span>`;
-const socMedal = (G, f) => (G === SOC.dota ? (f.ranked ? medalText(f) : `<span class="lg-unranked">Placements ${f.wins + f.losses}/5</span>`) : `<span class="${f.ranked ? "" : "lg-unranked"}">${esc(f.medal)}</span>`);
+const socMedal = (G, f) => `<span class="${f.ranked ? "" : "lg-unranked"}">${esc(f.medal)}</span>`;
 async function pageChat(G, arg) {
   clearInterval(socTimer);
-  if (G === SOC.dota && !(await dotaReady())) return;
   if (arg) G.channel = decodeURIComponent(arg);
-  if (G.channel === "party" && !G.party) G.channel = "general";
+  if (G.channel === "party") G.channel = "general";
   const v = await api(G.api + "?channel=" + encodeURIComponent(G.channel));
   const line = (m) => `<div class="cl ${m.sender === 0 ? "mine" : ""}"><span class="ct">${new Date(m.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> ${m.sender === 0 ? `<b class="cn me">${esc(m.name)}</b>` : `<a class="cn" href="#/${G.prof}${m.sender}">${esc(m.name)}</a>${m.tag ? ` <span class="small muted">(${esc(m.tag)})</span>` : ""}`}: ${esc(m.text)}</div>`;
   const th = v.threads.find((t) => t.channel === G.channel);
   const friend = G.channel.startsWith("w:") ? v.friends.find((f) => "w:" + f.id === G.channel) : null;
-  const title = G.channel === "general" ? `General <span class="small muted">${v.online} online</span>` : G.channel === "party" ? `Party <span class="small muted">${v.party.length ? v.party.map((p) => esc(p.name)).join(", ") : "nobody yet"}</span>`
+  const title = G.channel === "general" ? `General <span class="small muted">${v.online} online</span>`
     : `${friend ? stateDot(friend.state) : ""}${esc((th || friend || {}).name || "Whisper")}`;
   const chan = (k, label, n) => `<a class="chan ${G.channel === k ? "on" : ""}" href="#/${G.chat}/${encodeURIComponent(k)}">${label}${n ? `<span class="tag">${n}</span>` : ""}</a>`;
   const whisperable = v.friends.filter((f) => !v.threads.some((t) => t.id === f.id));
   $("#page").innerHTML = `<div class="row spread"><h1>${G.title} chat</h1><button class="btn" onclick="go('${G.friends}')">${G === SOC.sc2 ? "Bot friends" : "Friends"}${v.incoming.length ? ` <span class="badge red">${v.incoming.length}</span>` : ""}</button></div>
     <p class="sub">Everyone here is a bot from your ${G.title} ladder. Their one-liners are scripted from their mood and record. The short conversations they have with each other in General are written by an AI model on the ladder service and downloaded when you have internet. ${v.smart ? "Smart replies are on: what you whisper a bot is sent to the KuroLadder service, where a text model writes the bot's reply (switch it off in any whisper thread). What you type in General stays on this PC" : "Smart replies are off: bots answer whispers with written lines, and nothing you type leaves this PC"}${G === SOC.sc2 ? ". Your real friends on the shared ladder don't see this chat" : ""}. Bots sometimes whisper you first about your games.</p>
-    <div class="chat"><div class="chans">${chan("general", "General")}${G.party ? chan("party", "Party" + (v.party.length ? " (" + v.party.length + ")" : "")) : ""}
+    <div class="chat"><div class="chans">${chan("general", "General")}
       <div class="navh" style="padding-left:12px">Whispers</div>${v.threads.map((t) => chan(t.channel, stateDot(t.state) + esc(t.name), t.unread)).join("") || ""}${whisperable.map((f) => chan("w:" + f.id, stateDot(f.state) + esc(f.name))).join("")}
       ${v.threads.length + whisperable.length ? "" : `<div class="small muted" style="padding:6px 12px">Add a friend to whisper them.</div>`}</div>
       <div class="cmain"><div class="chead">${title}${G.channel.startsWith("w:") ? `<label class="small muted" style="float:right;cursor:pointer" title="On: your whispers to bots, with the thread's last lines, are sent to the KuroLadder service, where a text model writes the bot's answer. Needs a shared ladder account. Off: the bot answers with written lines, and nothing you type leaves this PC."><input type="checkbox" id="csmart"${v.smart ? " checked" : ""}> Smart replies</label>` : ""}</div><div class="clog" id="clog">${v.messages.map(line).join("") || `<div class="empty">Nothing here yet.</div>`}</div>
-      <form class="cform" id="cform"><input type="text" id="cin" maxlength="300" autocomplete="off" placeholder="${G.channel === "party" && !v.party.length ? "Invite a friend to your party first" : "Say something"}"${G.channel === "party" && !v.party.length ? " disabled" : ""}><button class="btn red"${G.channel === "party" && !v.party.length ? " disabled" : ""}>Send</button></form></div></div>`;
+      <form class="cform" id="cform"><input type="text" id="cin" maxlength="300" autocomplete="off" placeholder="Say something"><button class="btn red">Send</button></form></div></div>`;
   const log = $("#clog"); log.scrollTop = log.scrollHeight;
   G.last = v.messages.length ? v.messages[v.messages.length - 1].id : 0;
   api(G.api, { what: "seen", channel: G.channel }).then(socialPoll).catch(() => {});
@@ -1382,23 +1188,19 @@ async function pageChat(G, arg) {
 }
 async function pageBotFriends(G) {
   clearInterval(socTimer);
-  if (G === SOC.dota && !(await dotaReady())) return;
   const v = await api(G.api); G.requests = v.incoming.length; drawRail();
   const who = (f) => `<a href="#/${G.prof}${f.id}"><b>${esc(f.name)}</b></a> <span class="small muted">${esc(f.role_name)}</span>`;
   const btn = (what, id, label, cls) => `<button class="btn ${cls || ""}" data-w="${what}" data-id="${id}">${label}</button>`;
   const inc = v.incoming.map((f) => `<tr><td>${stateDot(f.state)}${who(f)}</td><td>${socMedal(G, f)}</td><td class="muted">"${esc(f.note || "add me")}"</td><td class="r">${btn("accept", f.id, "Accept", "red")} ${btn("decline", f.id, "Decline", "ghost")}</td></tr>`).join("");
-  const party = v.party.map((f) => `<tr><td>${stateDot("party")}${who(f)}</td><td>${socMedal(G, f)}</td><td class="r">${btn("kick", f.id, "Remove", "ghost")}</td></tr>`).join("");
   const fr = v.friends.map((f) => `<tr><td>${stateDot(f.state)}${who(f)}</td><td>${regionTag(f.region)}</td><td>${socMedal(G, f)}</td>
-      <td class="small muted">${f.state === "game" ? "In a game" + (G.party ? ", about " + f.mins + " min left" : "") : f.state === "party" ? "In your party" : f.state === "online" ? "Online" : "Offline"}</td>
-      <td class="r"><button class="btn" onclick="go('${G.chat}/w:${f.id}')">Whisper</button> ${G.party && f.state === "online" ? btn("invite", f.id, "Invite", "red") : ""} ${btn("remove", f.id, "Remove", "ghost")}</td></tr>`).join("");
+      <td class="small muted">${f.state === "game" ? "In a game" : f.state === "online" ? "Online" : "Offline"}</td>
+      <td class="r"><button class="btn" onclick="go('${G.chat}/w:${f.id}')">Whisper</button>  ${btn("remove", f.id, "Remove", "ghost")}</td></tr>`).join("");
   $("#page").innerHTML = `<div class="row spread"><h1>${G.title} ${G === SOC.sc2 ? "bot friends" : "friends"}</h1><button class="btn" onclick="go('${G.chat}')">Chat</button></div>
-    <p class="sub">Add anyone from the ladder (open their profile and press Add friend). People you play sometimes add you.${G.party ? " A party of friends is on your team in your next game." : " These are the ladder's bots; your real friends are on the Friends page."}</p>
+    <p class="sub">Add anyone from the ladder (open their profile and press Add friend). People you play sometimes add you. These are the ladder bots. Your real friends are on the Friends page.</p>
     ${inc ? `<div class="panel mb"><h2>Friend requests</h2><table><tbody>${inc}</tbody></table></div>` : ""}
-    ${G.party ? `<div class="panel mb"><div class="row spread"><h2 style="margin:0">Your party <span class="small muted">you and ${v.party.length} of ${v.max_party} friends</span></h2>${v.party.length ? `<span><button class="btn" onclick="go('${G.chat}/party')">Party chat</button> ${btn("leave", 0, "Disband", "ghost")}</span>` : ""}</div>
-      ${party ? `<table class="mt8"><tbody>${party}</tbody></table>` : `<div class="empty">Invite an online friend. They take a seat on your team when you find a match.</div>`}${party ? `<div class="small muted mt8">Press Find match on the Play page and they are on your team. The match is made on your party's average MMR, and everyone's MMR moves with the result.</div>` : ""}</div>` : ""}
     <div class="panel"><h2>Friends <span class="small muted">${v.friends.filter((f) => f.state !== "offline").length} of ${v.friends.length} online</span></h2>${fr ? `<table><tbody>${fr}</tbody></table>` : `<div class="empty">No friends yet. Find someone on the ladder or say hi in <a href="#/${G.chat}/general">general chat</a>.</div>`}
       ${v.outgoing.length ? `<div class="small muted mt8">Waiting for an answer from: ${v.outgoing.map((f) => esc(f.name)).join(", ")}</div>` : ""}</div>`;
-  $("#page").onclick = async (e) => { const b = e.target.closest("button[data-w]"); if (!b) return; if (b.disabled) return; b.disabled = true; try { const r = await api(G.api, { what: b.dataset.w, id: +b.dataset.id }); if (b.dataset.w === "invite") inviteToast(r, b.dataset.id); pageBotFriends(G); } catch (err) { b.disabled = false; toast(err.message); } };
+  $("#page").onclick = async (e) => { const b = e.target.closest("button[data-w]"); if (!b) return; if (b.disabled) return; b.disabled = true; try { const r = await api(G.api, { what: b.dataset.w, id: +b.dataset.id }); pageBotFriends(G); } catch (err) { b.disabled = false; toast(err.message); } };
   socTimer = setInterval(() => { if (S.route === G.friends && !document.querySelector("button:hover")) pageBotFriends(G); else if (S.route !== G.friends) clearInterval(socTimer); }, 15000);
 }
 /* ---------------------------------------------------------------- dev tools (owner's copy only: dev.json) */
@@ -1414,24 +1216,6 @@ async function pageDev() {
   $("#page").innerHTML = `<h1>Dev tools</h1><p class="sub">Only in your copy.</p><h2>StarCraft II: shared ladder</h2><p class="sub">Ranked games people played against ladder bots on the shared ladder, newest first. Calling one off gives both sides back the rating, the win or loss and the placement game; it stays in the history marked "called off". It cannot be undone from here.</p>
     <div class="row gap6 mb"><input type="text" id="devq" placeholder="Player name" value="${esc(DEV.q)}" style="width:220px"><button class="btn" id="devgo">Search</button><button class="btn ghost" id="devall">Everyone</button></div>
     <div class="panel" style="padding:6px 8px">${rows ? `<table><thead><tr><th>Game</th><th>When</th><th>Player</th><th>Opponent</th><th>Map</th><th class="r">Length</th><th>Result</th><th class="r">MMR</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No games found.</div>'}</div>`;
-  if (S.state && S.state.dota) {       // your own Dota 2 games (they live on this PC, not on the shared ladder)
-    try {
-      const dm = (await api("dota_matches?limit=30")).matches || [];
-      const drows = dm.map((g) => `<tr><td class="num">${g.id}</td><td class="small muted">${ago(g.ts)}</td><td>${esc(g.hero_name || "")}</td><td class="r num">${fmtDur(g.duration)}</td>
-        <td>${g.outcome === "win" ? '<span style="color:var(--win)">won</span>' : g.outcome === "loss" ? `<span style="color:var(--red2)">lost${g.status === "abandoned" ? " (left)" : ""}</span>` : '<span class="muted">no result</span>'}</td>
-        <td class="r num">${["win", "loss"].includes(g.outcome) ? (g.delta > 0 ? "+" : "") + Math.round(g.delta || 0) : "–"}</td>
-        <td class="r">${["win", "loss"].includes(g.outcome) ? `<button class="btn small" data-dvoid="${g.id}">Call off</button>` : ""}</td></tr>`).join("");
-      const box = document.createElement("div");
-      box.innerHTML = `<h2 class="mt">Dota 2: your games</h2><p class="sub">Calling one off gives you back the MMR, the win or loss and the placement game. The bots keep what they got from it.</p>
-        <div class="panel" style="padding:6px 8px">${drows ? `<table><thead><tr><th>Game</th><th>When</th><th>Hero</th><th class="r">Length</th><th>Result</th><th class="r">MMR</th><th></th></tr></thead><tbody>${drows}</tbody></table>` : '<div class="empty">No Dota 2 games yet.</div>'}</div>`;
-      $("#page").appendChild(box);
-      box.querySelectorAll("button[data-dvoid]").forEach((b) => { b.onclick = async () => {
-        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Click again"; b.classList.add("red"); return; }
-        b.disabled = true;
-        try { const r = await api("dota_void", { id: +b.dataset.dvoid }); toast(`Called off. Dota MMR back to ${Math.round(r.mmr)}.`); pageDev(); } catch (e) { toast(e.message); b.disabled = false; }
-      }; });
-    } catch (e) { /* Dota not set up yet */ }
-  }
   const search = () => { DEV.q = $("#devq").value.trim(); pageDev(); };
   $("#devgo").onclick = search; $("#devq").onkeydown = (e) => { if (e.key === "Enter") search(); };
   $("#devall").onclick = () => { DEV.q = ""; pageDev(); };
@@ -1442,7 +1226,6 @@ async function pageDev() {
     catch (e) { toast(e.message); b.disabled = false; }
   }; });
 }
-const pageDotaChat = (arg) => pageChat(SOC.dota, arg), pageDotaFriends = () => pageBotFriends(SOC.dota);
 const pageSc2Chat = (arg) => pageChat(SOC.sc2, arg), pageSc2BotFriends = () => pageBotFriends(SOC.sc2);
 // a bot's StarCraft II profile gets the friend buttons too
 async function sc2FriendBar(id) {
@@ -1459,98 +1242,6 @@ async function sc2FriendBar(id) {
   } catch (e) { /* no chat on this ladder yet */ }
 }
 
-/* ---------------------------------------------------------------- Dota 2 cups */
-async function pageDotaCups() {
-  if (!(await dotaReady())) return;
-  const v = await api("dota_cup"); const c = v.cup;
-  const act = (what, then) => async () => { try { await api("dota_cup", { what }); then ? go(then) : pageDotaCups(); } catch (e) { toast(e.message); } };
-  let body;
-  if (!c) body = `<div class="panel red cut"><h2>Enter a cup</h2><p class="muted">Eight teams, single elimination, one game per round. Your team is you${v.party ? `, the ${v.party} in your party,` : ""} and ladder players near your level to fill the five. Your matches are real games in Dota; the others are decided from the teams' skill. Cup games don't move MMR.</p>
-      <div class="row"><button class="btn red big" id="center">Enter</button>${v.party ? "" : `<span class="small muted">Want friends on your team? Invite them to your party first.</span>`}</div></div>`;
-  else {
-    const T = c.teams, nm = (i, w) => `<div class="bt ${T[i].mine ? "mine" : ""} ${w === i ? "won" : w != null ? "lost" : ""}">${esc(T[i].name)}</div>`;
-    const cols = c.rounds.map((r) => `<div class="bcol"><div class="small muted mb">${r.name}</div>${r.matches.map((m) => `<div class="bm">${nm(m.a, m.winner)}${nm(m.b, m.winner)}</div>`).join("")}</div>`).join("");
-    const mine = T.find((t) => t.mine);
-    const status = c.done ? `<div class="banner ${c.place === "Champion" ? "violet" : ""}"><span>${c.place === "Champion" ? "You won the cup." : "You went out: " + c.place + "."} ${c.champion && c.place !== "Champion" ? esc(c.champion) + " took it." : ""}</span><button class="btn red" id="cleave">Done</button></div>`
-      : `<div class="banner violet"><span>${v.waiting ? `Your ${c.rounds[c.round].name.toLowerCase()} is ready.` : "Waiting for the round."}</span>${v.waiting ? `<button class="btn red" id="cplay">Play it</button>` : ""}<button class="btn ghost" id="cquit">Leave the cup</button></div>`;
-    body = `${status}<div class="panel mt"><div class="dbracket">${cols}</div></div>
-      <div class="panel mt"><h2>${esc(mine.name)}</h2><div class="small muted">You, ${mine.players.map((p) => `<a href="#/dbot/${p.id}">${esc(p.name)}</a> (${esc(p.medal)})`).join(", ")}</div></div>`;
-  }
-  const hist = v.history.length ? `<table><tbody>${v.history.map((h) => `<tr><td><b class="${h.place === "Champion" ? "win" : ""}">${h.place}</b></td><td class="r small muted">${ago(h.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No cups played yet.</div>`;
-  $("#page").innerHTML = `<h1>Dota 2 tournaments</h1><p class="sub">${v.trophies ? v.trophies + " cup" + (v.trophies === 1 ? "" : "s") + " won. " : ""}A cup can be entered any time.</p>${body}<div class="panel mt" style="max-width:520px"><h2>Your cups</h2>${hist}</div>`;
-  if ($("#center")) $("#center").onclick = act("enter"); if ($("#cplay")) $("#cplay").onclick = act("play", "dota"); if ($("#cleave")) $("#cleave").onclick = act("leave");
-  if ($("#cquit")) $("#cquit").onclick = () => { if (confirm("Leave the cup? That counts as going out in this round.")) act("leave")(); };
-}
-
-/* ---------------------------------------------------------------- Dota 2 teams: Team Ranked, Challengers, Pro League */
-const teamRoster = (t) => t.players.map((p) => `<tr><td class="small muted">${esc(p.role)}</td><td>${p.me ? `<b style="color:var(--red2)">${esc(p.name)}</b> <span class="badge red">you</span>` : `<a href="#/dbot/${p.id}"><b>${esc(p.name)}</b></a>`}</td><td class="r small muted">${esc(p.medal)}</td></tr>`).join("");
-const teamRecent = (t) => (t.recent && t.recent.length ? `<table><tbody>${t.recent.map((r) => `<tr><td class="${r.won ? "win" : "loss"}"><b>${r.won ? "Win" : "Loss"}</b></td><td>vs ${esc(r.opp)}</td><td class="small muted">${r.league ? esc(r.league) : "Team Ranked"}${r.mine ? ", you played" : ""}</td><td class="r num small ${r.delta == null ? "" : r.delta >= 0 ? "win" : "loss"}">${r.delta == null ? "" : signed(Math.round(r.delta))}</td><td class="r small muted">${ago(r.ts)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No matches yet.</div>`);
-const teamTiles = (t) => `<div class="tiles"><div class="tile"><div class="v num">${t.placed ? t.mmr : "–"}</div><div class="k">team MMR · ${esc(t.medal)}</div></div><div class="tile"><div class="v num">${t.wins}–${t.losses}</div><div class="k">Team Ranked record</div></div>${t.tier === "ranked" ? `<div class="tile"><div class="v num">${t.act_games}</div><div class="k">team games this act</div></div>` : `<div class="tile"><div class="v num">${t.pts}</div><div class="k">${esc(t.tier_name)} points (${t.lw}–${t.ll})</div></div>`}${t.rank ? `<div class="tile"><div class="v num">#${t.rank}</div><div class="k">in ${esc(t.tier_name)}</div></div>` : ""}</div>`;
-const teamName = (r) => `<b>${esc(r.name)}</b> <span class="small muted">${esc(r.tag)}</span>${r.mine ? ' <span class="badge red">you</span>' : ""}`;
-async function pageDotaTeams() {
-  if (!(await dotaReady())) return;
-  const v = await api("dota_teams"); const m = v.mine;
-  const act = (what, extra, then) => async () => { try { await api("dota_teams", Object.assign({ what }, extra || {})); then ? go(then) : pageDotaTeams(); } catch (e) { toast(e.message); } };
-  const until = new Date(v.act.end * 1000).toLocaleDateString([], { month: "long", day: "numeric" });
-  const mv = v.movers, chalOn = v.formed.chal, proOn = v.formed.pro;
-  // the path: three tiers, each saying plainly whether it exists yet
-  const step = (title, size, body, on) => `<div class="panel ${on ? "" : "violet-edge"}"><h2>${title} <span class="small muted">${size}</span></h2><p class="muted" style="margin:0">${body}</p></div>`;
-  const path = `<div class="grid g3 mb">
-      ${step("Team Ranked", `${v.ranked.teams} teams`, `Open to anyone. A ranked ladder for five-player teams: team MMR, ${v.placements} placement games, medals. Join a team near your level or found your own.`, true)}
-      ${step("Challengers", `${v.sizes.chal} teams`, chalOn ? `Formed. Two league matches a week for points. When the act ends the top ${mv} move up to the Pro League${proOn ? "" : " (or the top " + v.sizes.pro + " form it)"} and the bottom ${mv} drop back to Team Ranked.` : esc(v.chal_note), chalOn)}
-      ${step("Pro League", `${v.sizes.pro} teams`, proOn ? `Formed. Two league matches a week for points. When the act ends the bottom ${mv} drop to Challengers and Challengers' top ${mv} come up.` : esc(v.pro_note), proOn)}</div>`;
-  const offer = v.offer ? `<div class="banner violet"><span><b>Tryout:</b> ${esc(v.offer.text)} <span class="small muted">Open until ${dateStr(v.offer.until)}.</span></span><button class="btn red" id="tyes">Accept</button><button class="btn ghost" id="tno">Decline</button></div>` : "";
-  const news = offer + v.news.filter((n) => n.mine && !(v.offer && n.kind === "tryout" && n.text === v.offer.text)).slice(0, 2).map((n) => `<div class="banner violet"><span>${esc(n.text)}</span><span class="small muted">${ago(n.ts)}</span></div>`).join("");
-  // standings
-  const leagueTable = (rows, tier, size) => rows.length ? `<table><thead><tr><th>#</th><th>Team</th><th class="r">Played</th><th class="r">W–L</th><th class="r">Points</th></tr></thead><tbody>${rows.map((r, i) => {
-      const zone = tier === "pro" ? (i >= rows.length - mv ? "dropzone" : "") : (proOn && i < mv) || (!proOn && i < v.sizes.pro) ? "upzone" : proOn && i >= rows.length - mv ? "dropzone" : "";
-      return `<tr class="click ${r.mine ? "me" : ""} ${zone}" onclick="go('dteam/${r.id}')"><td class="num">${r.rank}</td><td>${teamName(r)}</td><td class="r num">${r.played}</td><td class="r num">${r.lw}–${r.ll}</td><td class="r num"><b>${r.pts}</b></td></tr>`; }).join("")}</tbody></table>` : `<div class="empty">${esc(tier === "pro" ? v.pro_note : v.chal_note)}</div>`;
-  const rankedRows = v.ranked.rows.map((r) => `<tr class="click ${r.mine ? "me" : ""} ${(chalOn ? r.rank <= mv : r.rank <= v.sizes.chal) ? "upzone" : ""}" onclick="go('dteam/${r.id}')"><td class="num">${r.rank}</td><td>${teamName(r)}${r.org ? ` <span class="small muted">· ${esc(r.org)}</span>` : ""}</td><td class="small muted">${esc(r.medal)}</td><td class="r num">${r.wins}–${r.losses}</td><td class="r num ${r.act_games >= v.qualify_games ? "" : "muted"}">${r.act_games}</td><td class="r num"><b>${r.mmr}</b></td></tr>`).join("");
-  const rankedNote = chalOn ? `At the act's end the top ${mv} move up to Challengers.` : `Challengers: ${esc(v.chal_note)}`;
-  const ranked = `<div class="panel"><h2>Team Ranked</h2>${rankedRows ? `<table><thead><tr><th>#</th><th>Team</th><th>Medal</th><th class="r">W–L</th><th class="r">This act</th><th class="r">Team MMR</th></tr></thead><tbody>${rankedRows}</tbody></table>` : `<div class="empty">No team has finished its placements yet.</div>`}
-    <p class="small muted" style="margin:8px 0 0">${rankedNote} To move up a team needs its placements done and ${v.qualify_games} team games this act. ${v.ranked.placed} of ${v.ranked.teams} teams are placed.</p></div>`;
-  let mine;
-  if (m) {
-    const league = m.tier !== "ranked";
-    const fx = (v.fixtures || []).map((f) => `<tr><td>${esc(f.league)}</td><td>vs <a href="#/dteam/${f.opp_id}"><b>${esc(f.opp)}</b></a></td><td class="r">${f.done ? `<span class="muted">played</span>` : `<button class="btn red" data-fx="${f.i}">Play</button>`}</td></tr>`).join("");
-    const where = m.tier === "ranked" ? (m.rank ? `#${m.rank} in Team Ranked. ${chalOn ? `The top ${mv}` : `The top ${v.sizes.chal}`} with ${v.qualify_games}+ team games this act ${chalOn ? "move up to Challengers" : "form Challengers"} when ${chalOn || !/next act/.test(v.chal_note) ? "this act ends" : "next act ends"}.` : `Play your ${v.placements} placement games to get a team MMR and a place on the ladder.`)
-      : m.tier === "chal" ? `#${m.rank} in Challengers.` : `#${m.rank} in the Pro League.`;
-    mine = `<div class="grid g2"><div class="panel red cut"><div class="small muted">${esc(m.tier_name)}${m.org ? " · signed by " + esc(m.org) : ""}</div><h1 style="margin:2px 0 6px">${esc(m.name)} <span class="small muted">${esc(m.tag)}</span></h1>
-        ${teamTiles(m)}
-        <p class="small mt8" style="margin-bottom:0">${where}</p>
-        ${m.trial ? `<p class="small mt8" style="margin-bottom:0"><b>Tryout</b> until ${dateStr(m.trial.until)}: ${m.trial.games} of ${v.tryout.games} team games played, ${m.trial.wins} won. Win half to keep the seat.</p>` : ""}
-        <table class="mt"><tbody>${teamRoster(m)}</tbody></table>
-        <div class="row mt">${league ? "" : `<button class="btn red big" id="tplay">Team queue</button>`}<button class="btn ghost" id="tleave">${m.founded && !league ? "Disband the team" : "Leave the team"}</button></div>
-        ${m.seat_ok ? "" : `<div class="small loss mt8">Your role on the Play page doesn't match your seat here. Change it back to play team games.</div>`}
-        <div class="small muted mt8">${league ? "League teams play their weekly matches instead of team queue." : "Team queue: a Team Ranked game against a team near your team MMR, with the same four teammates."} Team games move your team's standing, not your solo MMR. You've played ${m.my_games} with them (${m.my_wins} won).</div></div>
-      <div><div class="panel mb"><h2>This week${league ? " in " + (m.tier === "pro" ? "the " : "") + esc(m.tier_name) : ""}</h2>${fx ? `<table><tbody>${fx}</tbody></table><div class="small muted mt8">A league match you don't play before ${new Date(v.week_end * 1000).toLocaleString([], { weekday: "long", hour: "numeric", minute: "2-digit" })} is played by your stand-in.</div>` : `<div class="empty">${league ? "Your league matches come with the next league week." : "Team Ranked has no fixtures: play team queue whenever you like."}</div>`}</div>
-        <div class="panel"><h2>Recent matches</h2>${teamRecent(m)}</div></div></div>`;
-  } else mine = `<div class="grid g2"><div class="panel red cut"><h2>Found a team</h2><p class="muted">You and four ladder players near your MMR, one in each other role. It starts in Team Ranked with its placements to play.</p>
-      <div class="row gap6"><input type="text" id="tname" maxlength="24" placeholder="Team name" style="width:220px"><button class="btn red" id="tfound">Found team</button></div></div>
-    <div class="panel"><h2>Join a team</h2><p class="muted" style="margin-top:0">Team Ranked teams near your level. Challengers and Pro League teams can't be joined: a team gets there by qualifying.</p>
-      <table><thead><tr><th>Team</th><th>Medal</th><th class="r">Players' MMR</th><th></th></tr></thead><tbody>${v.open.map((t) => `<tr><td><a href="#/dteam/${t.id}"><b>${esc(t.name)}</b></a> <span class="small muted">${esc(t.tag)}</span><div class="small muted">${t.players.map((p) => esc(p.name)).join(", ")}</div></td><td class="small muted">${esc(t.medal)}</td><td class="r num">${t.avg}</td><td class="r"><button class="btn red" data-join="${t.id}">Join</button></td></tr>`).join("")}</tbody></table></div></div>`;
-  const champs = v.champions.length ? v.champions.slice().reverse().map((c) => `<p class="small" style="margin:0 0 6px"><b>${esc(c.name)}</b>: ${c.pro ? "Pro League " + esc(c.pro) : ""}${c.pro && c.chal ? ", " : ""}${c.chal ? "Challengers " + esc(c.chal) : ""}.</p>`).join("") : "";
-  const mvs = v.moves ? `<p class="small" style="margin:0 0 6px"><b>${esc(v.moves.name)}</b>: ${[["up_pro", "up to the Pro League"], ["down_pro", "down to Challengers"], ["up_chal", "up to Challengers"], ["down_chal", "back to Team Ranked"]].filter(([k]) => v.moves[k].length).map(([k, t]) => `${t}: ${v.moves[k].map(esc).join(", ")}`).join("; ") || "nobody moved"}.</p>` : "";
-  $("#page").innerHTML = `<h1>Dota 2 teams</h1><p class="sub">${esc(v.act.name)}: ${v.act.days_left} days left, ends ${esc(until)}. Team Ranked → Challengers → Pro League. Teams move between them at the end of each act. Team games never move your solo MMR.</p>
-    ${news}${path}${v.signals && v.signals.length && !v.offer ? `<div class="small muted mb">What teams see in your results: ${v.signals.map((x) => esc(x.text)).join("; ")}.${v.signals.length < 2 ? " One more and a top-32 Team Ranked team will ask you to try out." : ""}</div>` : ""}${mine}
-    <div class="grid g2 mt"><div class="panel"><h2>Pro League</h2>${leagueTable(v.pro, "pro")}${proOn ? `<p class="small muted" style="margin:8px 0 0">The bottom ${mv} drop to Challengers when the act ends.</p>` : ""}</div>
-      <div class="panel"><h2>Challengers</h2>${leagueTable(v.chal, "chal")}${chalOn ? `<p class="small muted" style="margin:8px 0 0">${proOn ? `The top ${mv} move up to the Pro League and the bottom ${mv} drop to Team Ranked when the act ends.` : `The top ${v.sizes.pro} form the Pro League when this act ends.`}</p>` : ""}</div></div>
-    <div class="grid g2 mt">${ranked}<div class="panel"><h2>Moves and champions</h2>${mvs || champs ? mvs + champs : `<div class="empty">No act has ended since teams started. ${esc(v.chal_note || "")}</div>`}${v.news.length ? `<h3 class="mt8">News</h3>${v.news.map((n) => `<p class="small ${n.mine ? "" : "muted"}" style="margin:0 0 6px">${esc(n.text)} <span class="dim">${ago(n.ts)}</span></p>`).join("")}` : ""}</div></div>`;
-  $("#page").onclick = (e) => { const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.join) { if (!m || confirm(`Leave ${m.name} and join this team?`)) act("join", { id: +b.dataset.join })(); } else if (b.dataset.fx) act("play", { fixture: +b.dataset.fx }, "dota")(); };
-  if ($("#tplay")) $("#tplay").onclick = (e) => { e.stopPropagation(); act("play", {}, "dota")(); };
-  if ($("#tyes")) $("#tyes").onclick = (e) => { e.stopPropagation(); if (!m || confirm(m.founded && m.tier === "ranked" ? `Accepting disbands ${m.name}. Go?` : `Leave ${m.name} for the tryout?`)) act("tryout_accept")(); };
-  if ($("#tno")) $("#tno").onclick = (e) => { e.stopPropagation(); act("tryout_decline")(); };
-  if ($("#tfound")) $("#tfound").onclick = (e) => { e.stopPropagation(); act("found", { name: $("#tname").value })(); };
-  if ($("#tleave")) $("#tleave").onclick = (e) => { e.stopPropagation(); if (confirm(m.founded && m.tier === "ranked" ? `Disband ${m.name}? It leaves Team Ranked for good.` : `Leave ${m.name}?`)) act("leave")(); };
-}
-async function pageDotaTeam(id) {
-  const t = (await api("dota_teams?id=" + (+id))).team;
-  $("#page").innerHTML = `<div class="row mb"><button class="btn" onclick="go('dteams')">All teams</button></div><div class="grid g2"><div class="panel red cut"><div class="small muted">${esc(t.tier_name)}${t.org ? " · signed by " + esc(t.org) : ""}${t.region ? " · " + esc(t.region) : ""}</div><h1 style="margin:2px 0 6px">${esc(t.name)} <span class="small muted">${esc(t.tag)}</span></h1>
-      ${teamTiles(t)}
-      <table class="mt"><tbody>${teamRoster(t)}</tbody></table></div><div class="panel"><h2>Recent matches</h2>${teamRecent(t)}</div></div>`;
-}
-
 /* ---------------------------------------------------------------- the Scene: one feed for both games */
 const SCENE_KIND = { org_sign: "Signing", org_trial: "Trial", org_trial_pass: "Signing", org_trial_fail: "Trial", org_release: "Release", org_transfer: "Transfer",
   org_promote: "Promotion", org_move: "Roster", org_window: "Window", org_new: "New org", org_fold: "Org folds", org_scout: "Scouting", org_leave: "Roster",
@@ -1559,21 +1250,21 @@ const SCENE_KIND = { org_sign: "Signing", org_trial: "Trial", org_trial_pass: "S
   team_transfer: "Transfer", team_window: "Window", team_act: "Act", team_tryout: "Tryout", team_news: "Teams" };
 const SCENE_HOT = new Set(["upset", "org_transfer", "cup", "result", "team_transfer", "org_fold", "org_new", "top1"]);
 async function pageScene(arg) {
-  const tab = ["sc2", "dota", "mine"].includes(arg) ? arg : "all";
+  const tab = ["sc2", "mine"].includes(arg) ? arg : "all";
   const v = await api("scene?game=" + tab + "&limit=150");
-  const tabs = [["all", "Everything"], ["sc2", "StarCraft II"], ...(v.dota || tab === "dota" ? [["dota", "Dota 2"]] : []), ["mine", "About you"]]
+  const tabs = [["all", "Everything"], ["sc2", "StarCraft II"], ["mine", "About you"]]
     .map(([k, n]) => `<button class="${tab === k ? "on" : ""}" data-t="${k}">${n}</button>`).join("");
   const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
   let last = "", rows = "";
   for (const x of v.items) {
     const d = day(x.ts);
     if (d !== last) { rows += `<h3 class="mt8" style="margin-bottom:4px">${esc(d)}</h3>`; last = d; }
-    const open = x.link ? `go('${esc(x.link)}')` : x.ids && x.ids[0] != null ? (x.game === "dota" ? `go('dteams')` : `go('profile/${x.ids[0]}')`) : "";
+    const open = x.link ? `go('${esc(x.link)}')` : x.ids && x.ids[0] != null ? `go('profile/${x.ids[0]}')` : "";
     const label = SCENE_KIND[x.kind] || "News";
     rows += `<div class="it"${x.mine ? ' style="border-left:2px solid var(--red2);padding-left:8px"' : ""}><span><span class="badge${SCENE_HOT.has(x.kind) ? " red" : ""}" style="min-width:74px;text-align:center">${esc(label)}</span>
-      ${tab === "all" ? `<span class="small muted">${x.game === "dota" ? "Dota 2" : "SC2"}</span> ` : ""}${open ? `<span class="link" onclick="${open}">${esc(x.text)}</span>` : `<span>${esc(x.text)}</span>`}</span><span class="t">${ago(x.ts)}</span></div>`;
+      ${tab === "all" ? `<span class="small muted">SC2</span> ` : ""}${open ? `<span class="link" onclick="${open}">${esc(x.text)}</span>` : `<span>${esc(x.text)}</span>`}</span><span class="t">${ago(x.ts)}</span></div>`;
   }
-  $("#page").innerHTML = `<h1>Scene</h1><p class="sub">What is happening around the ladders: signings, trials and releases, transfers, upsets, streaks, league and cup results${v.dota ? ", and the Dota teams' moves" : ""}. Every line comes from games that were played${v.shared ? " (upsets, streaks and Grandmaster Cups come from the shared ladder)" : ""}.</p>
+  $("#page").innerHTML = `<h1>Scene</h1><p class="sub">What is happening around the ladders: signings, trials and releases, transfers, upsets, streaks, league and cup results. Every line comes from games that were played${v.shared ? " (upsets, streaks and Grandmaster Cups come from the shared ladder)" : ""}.</p>
     <div class="tabs mb" id="stabs">${tabs}</div>
     <div class="panel feed">${rows || `<div class="empty">${tab === "mine" ? "Nothing about you yet. Climb, win against players above you or make the Legend League's top 32 and the orgs will notice." : "Quiet so far. Give the ladder a little while."}</div>`}</div>`;
   $("#stabs").onclick = (e) => { const b = e.target.closest("button"); if (b) go("scene" + (b.dataset.t === "all" ? "" : "/" + b.dataset.t)); };

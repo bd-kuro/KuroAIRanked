@@ -480,42 +480,31 @@ def field(title, w):
 # ============================================================================ layout helpers
 def hbox(*items, spacing=12, margins=(0, 0, 0, 0), align=None):
     """A row. Items: widgets, layouts, ints (spacing), None (stretch), or (widget, stretch)."""
-    row = QHBoxLayout()
-    row.setSpacing(spacing)
-    row.setContentsMargins(*margins)
-    for it in items:
-        if it is None:
-            row.addStretch(1)
-        elif isinstance(it, int):
-            row.addSpacing(it)
-        elif isinstance(it, tuple):
-            (row.addLayout if isinstance(it[0], QLayout) else row.addWidget)(it[0], it[1])
-        elif isinstance(it, QLayout):
-            row.addLayout(it)
-        else:
-            if align is not None:
-                row.addWidget(it, 0, align)
-            else:
-                row.addWidget(it)
-    return row
+    return _box(QHBoxLayout(), items, spacing, margins, align)
 
 
 def vbox(*items, spacing=10, margins=(0, 0, 0, 0)):
-    col = QVBoxLayout()
-    col.setSpacing(spacing)
-    col.setContentsMargins(*margins)
-    for it in items:
-        if it is None:
-            col.addStretch(1)
-        elif isinstance(it, int):
-            col.addSpacing(it)
-        elif isinstance(it, tuple):
-            (col.addLayout if isinstance(it[0], QLayout) else col.addWidget)(it[0], it[1])
-        elif isinstance(it, QLayout):
-            col.addLayout(it)
+    return _box(QVBoxLayout(), items, spacing, margins, None)
+
+
+def _box(layout, items, spacing, margins, align):
+    layout.setSpacing(spacing)
+    layout.setContentsMargins(*margins)
+    for item in items:
+        if item is None:
+            layout.addStretch(1)
+        elif isinstance(item, int):
+            layout.addSpacing(item)
+        elif isinstance(item, tuple):
+            add = layout.addLayout if isinstance(item[0], QLayout) else layout.addWidget
+            add(item[0], item[1])
+        elif isinstance(item, QLayout):
+            layout.addLayout(item)
+        elif align is not None:
+            layout.addWidget(item, 0, align)
         else:
-            col.addWidget(it)
-    return col
+            layout.addWidget(item)
+    return layout
 
 
 def wrap(layout):
@@ -1123,7 +1112,9 @@ class Table(QTableWidget):
         self._squeezing = True
         try:
             hh = self.horizontalHeader()
-            nat = [self._natural(i) for i in range(self.columnCount())]
+            minimum = min(40, avail // self.columnCount())
+            hh.setMinimumSectionSize(minimum)
+            nat = [max(minimum, self._natural(i)) for i in range(self.columnCount())]
             total = sum(nat)
             stretch = [len(c) > 2 and c[2] for c in self.cols]
             if total <= avail:
@@ -1138,10 +1129,12 @@ class Table(QTableWidget):
                 return
             self._squeezed = True
             self.setTextElideMode(Qt.ElideRight)
-            k = avail / total
+            # Reserve every column's minimum before apportioning remaining pixels.
+            reserve = minimum * len(nat)
+            extra = avail - reserve
             for i, w in enumerate(nat):
                 hh.setSectionResizeMode(i, QHeaderView.Fixed)
-                self.setColumnWidth(i, max(min(w, 44), int(w * k)))
+                self.setColumnWidth(i, minimum + (w - minimum) * extra // (total - reserve))
         finally:
             self._squeezing = False
 

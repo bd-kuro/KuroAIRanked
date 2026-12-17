@@ -1,5 +1,6 @@
 """Conversations between bots in general chat (social.py): playback, with the download stubbed.
 Run:  python -m pytest -q app/kuroladder/tests/test_convos.py   (or python app/kuroladder/tests/test_convos.py)"""
+from contextlib import ExitStack
 import json, os, random, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.pop("KL_NO_WORLD", None); os.environ.pop("KL_NO_CONVOS", None)
@@ -13,7 +14,7 @@ class Fake(social.SocialBase):
     """A room of 30 bots and no ladder behind it."""
     GENERAL, REPLY, REPLY_DEFAULT = LINES, [(r"\bhi\b", ["yo"])], ["reply"]
     WHISPER, WHISPER_PLAY, REQUEST_NOTE, PARTY = dict(default=["x"], open=["x"]), r"\bplay\b", ["gg"], dict(leave=["bye"])
-    CONVO_GAME = "dota"
+    CONVO_GAME = "sc2"
 
     def __init__(self, path, served=None, offline=False, seed=1, bots=30):
         self.bots = {i: dict(id=i, name="bot%d" % i) for i in range(1, bots + 1)}
@@ -99,17 +100,18 @@ def check_playback(s, groups, scripts):
 
 
 def test_playback_downloaded_then_own():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
         served = [script(11, 3), script(12, 7, "ABC"), script(14, 5, "AC" if False else "AB"), dict(id=15, ts=1, topic="bad", lines=[dict(who="A", text="see http://x.y"), dict(who="B", text="b"), dict(who="A", text="c")]),
                   dict(id=16, ts=1, topic="bad", lines=[dict(who="Q", text="a"), dict(who="B", text="b"), dict(who="A", text="c")]), dict(id=17, ts=1, topic="short", lines=[dict(who="A", text="a")])]
         s = Fake(os.path.join(tmp, "a.db"), served)
+        cleanup.callback(s.db.close)
         T = 1_800_000_000.0
         s.last = T; s.next_convo = T + 30; s.next_general = T
         t = run(s, T, 3 * 3600)
         assert s.asked[0] == 0 and all(a == 17 or a == 0 for a in s.asked) and len(s.asked) >= 10, s.asked[:5]
         groups = convo_lines(s)
         scripts = {c["id"]: c["lines"] for c in served}
-        scripts.update({-(i + 1): sc for i, sc in enumerate(FALLBACK["dota"])})
+        scripts.update({-(i + 1): sc for i, sc in enumerate(FALLBACK["sc2"])})
         check_playback(s, groups, scripts)
         ids = [g["id"] for g in groups]
         assert sorted(ids[:3]) == [11, 12, 14], "the downloaded ones first: %r" % ids[:5]
@@ -121,6 +123,7 @@ def test_playback_downloaded_then_own():
         # the app is closed and opened again: what was played stays played
         s.db.commit()
         s2 = Fake(os.path.join(tmp, "a.db"), served + [script(20, 4)], seed=2)
+        cleanup.callback(s2.db.close)
         s2.last = t; s2.next_convo = t + 30; s2.next_general = t
         before = len(convo_lines(s2))
         t = run(s2, t, 1500)
@@ -130,13 +133,14 @@ def test_playback_downloaded_then_own():
 
 
 def test_offline_plays_own_and_cycles_slowly():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
         s = Fake(os.path.join(tmp, "a.db"), offline=True)
+        cleanup.callback(s.db.close)
         T = 1_800_000_000.0
         s.last = T; s.next_convo = T + 30; s.next_general = T
         run(s, T, 5 * 3600)
         groups = convo_lines(s)
-        scripts = {-(i + 1): sc for i, sc in enumerate(FALLBACK["dota"])}
+        scripts = {-(i + 1): sc for i, sc in enumerate(FALLBACK["sc2"])}
         check_playback(s, groups, scripts)
         ids = [g["id"] for g in groups]
         assert set(ids[:len(scripts)]) == set(scripts) or len(set(ids)) == len(ids), "all of them once before any comes again"
@@ -149,8 +153,9 @@ def test_offline_plays_own_and_cycles_slowly():
 
 
 def test_one_at_a_time_and_quieter_chatter_and_replies():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
         s = Fake(os.path.join(tmp, "a.db"), [script(i, 7, "ABC") for i in range(1, 30)], bots=400)
+        cleanup.callback(s.db.close)
         T = 1_800_000_000.0
         s.last = T; s.next_convo = T + 5; s.next_general = T
         t, during, outside, seen, spoke = T, [0, 0], [0, 0], set(), False
@@ -184,8 +189,9 @@ def test_one_at_a_time_and_quieter_chatter_and_replies():
 
 
 def test_never_blocks_and_can_be_switched_off():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
         s = Fake(os.path.join(tmp, "a.db"))
+        cleanup.callback(s.db.close)
         gate = threading.Event()
         s._convo_download = lambda after: gate.wait(5) and dict(convos=[script(5, 3)], latest=5)
         T = time.time()
@@ -200,6 +206,7 @@ def test_never_blocks_and_can_be_switched_off():
         os.environ["KL_NO_CONVOS"] = "1"
         try:
             s3 = Fake(os.path.join(tmp, "b.db"), [script(1, 3)])
+            cleanup.callback(s3.db.close)
             run(s3, T, 2000)
             assert s3.asked == [] and convo_lines(s3), "no download, the hand-written ones still play"
         finally:
@@ -207,7 +214,7 @@ def test_never_blocks_and_can_be_switched_off():
 
 
 def test_own_scripts_are_well_formed():
-    for game in ("sc2", "dota"):
+    for game in ("sc2",):
         own = FALLBACK[game]
         assert len(own) >= 20
         for sc in own:
@@ -236,12 +243,13 @@ class Cast(Fake):
 
 
 def test_cast_is_honoured_and_longer_scripts_play():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
         # bot 20 is online and free; bot 2 is in a game (busy), bot 29 is offline
         cast = {"A": dict(id=20, name="bot20", race="protoss", league="Gold 1"), "B": dict(id=999, name="gone", race="zerg", league="Platinum 2"),
                 "C": dict(id=29, name="bot29", race="terran", league="Bronze 3")}
         served = [dict(script(31, 9, "ABC"), cast=cast), dict(script(32, 10, "AB"), cast=cast), dict(script(33, 4, "AB"), cast=dict(A=dict(id=20, name="someone else", race="zerg", league="Silver 1")))]
         s = Cast(os.path.join(tmp, "a.db"), served, bots=60)
+        cleanup.callback(s.db.close)
         s.online_ids = {i: 1 for i in range(1, 29)}
         T = 1_800_000_000.0
         s.last = T; s.next_convo = T + 30; s.next_general = T
@@ -262,6 +270,7 @@ def test_cast_is_honoured_and_longer_scripts_play():
         db.execute("INSERT INTO convos VALUES (5, 1, 't', ?, 0)", (json.dumps(script(5, 3)["lines"]),))
         db.commit(); db.close()
         s2 = Cast(os.path.join(tmp, "old.db"), [], offline=True)
+        cleanup.callback(s2.db.close)
         assert s2._convo_pick(T)[0] == 5
 
 
@@ -276,11 +285,13 @@ def test_download_asks_for_longer_scripts():
     real = online.Net
     online.Net = Net
     try:
-        with tempfile.TemporaryDirectory() as tmp:
-            social.SocialBase._convo_download(Fake(os.path.join(tmp, "a.db")), 7)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            s = Fake(os.path.join(tmp, "a.db"))
+            cleanup.callback(s.db.close)
+            social.SocialBase._convo_download(s, 7)
     finally:
         online.Net = real
-    assert seen == ["/convos?game=dota&after=7&max=9"], seen
+    assert seen == ["/convos?game=sc2&after=7&max=9"], seen
 
 
 if __name__ == "__main__":

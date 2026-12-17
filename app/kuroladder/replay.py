@@ -103,7 +103,7 @@ def peek(path):
             seed = int(init["m_syncLobbyState"]["m_gameDescription"]["m_randomValue"])
         except Exception:
             seed = None
-        return dict(players=[p for p in players if not p["observer"]], duration=round(header["m_elapsedGameLoops"] / 22.4),
+        return dict(players=[p for p in players if not p["observer"]], duration=round(header["m_elapsedGameLoops"] * 5 / 112),
                     map=_dec(details.get("m_title", b"")), time_utc=details.get("m_timeUTC"), seed=seed)
     except Exception:
         return None
@@ -146,7 +146,7 @@ def _parse(path):
                             result={1: "win", 2: "loss"}.get(p["m_result"], "unknown"),
                             samples=[], build=[], actions=0, blocked=0.0, blocks=[], _last=None, _bstart=None,
                             _types=set(), ups=[])
-    duration = header["m_elapsedGameLoops"] / 22.4
+    duration = header["m_elapsedGameLoops"] * 5 / 112
     tags = {}
     for e in proto.decode_replay_tracker_events(arch.read_file("replay.tracker.events")):
         n, t = e["_event"], e["_gameloop"] / 22.4
@@ -225,7 +225,7 @@ def _parse(path):
             players[pid]["apm_by_min"] = [bins[uid].get(m, 0) for m in range(int(duration // 60) + 1)]
     except Exception:
         pass
-    minutes = max(duration / 60.0, 0.5)
+    minutes = max(header["m_elapsedGameLoops"] / 1344, 0.5)
     out = []
     for pid in sorted(players):
         pl = players[pid]

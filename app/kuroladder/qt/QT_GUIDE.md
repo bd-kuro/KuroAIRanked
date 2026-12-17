@@ -38,7 +38,7 @@ invent features or drop any. Use the old wording exactly, except that the produc
   dark QDialogs or a widget over the page area, owned by the window.
 
 ## Running and checking your pages
-1. Start an engine with data (owner mode: Dota on, dev tools on, a seeded Dota ladder, 4 SC2 games played, a cup):
+1. Start an engine with data (owner mode: dev tools on, 4 SC2 games played, a cup):
    `cd /home/claude/kl/qa && python3 /home/claude/tools/ref_shots.py` (uses `qa/common.App`; it also screenshots the
    OLD pages into `/home/claude/ref/`). Copy that script and change OUT if you need your own engine; several engines
    can run at once (each gets its own port; see `<OUT>/app.json`). Kill it with the pid in app.json when done.
@@ -49,7 +49,7 @@ invent features or drop any. Use the old wording exactly, except that the produc
 4. Drive the controls: write a small offscreen script (or a pytest under `app/kuroladder/qt/tests/`) that opens your
    page, clicks its buttons (`btn.click()`), types in fields, and checks the engine got the call / the page changed.
    Run every button that does not leave the app or launch a game. Games: the QA fake runner stands in
-   (`KL_RUNNER=qa/fake_runner.py`, see `qa/common.App.play_sc2`; Dota: `qa/common.play_dota`).
+   (`KL_RUNNER=qa/fake_runner.py`, see `qa/common.App.play_sc2`).
 5. `python3 -m pytest app/kuroladder/qt/tests -q` must pass (add tests for your pages there; offscreen).
 
 ## Report

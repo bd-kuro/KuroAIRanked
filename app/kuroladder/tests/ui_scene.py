@@ -1,14 +1,12 @@
-"""End-to-end check of the Scene, Orgs and Dota Teams pages in a real browser (Playwright): SHARED ladder, a REGISTERED player.
+"""End-to-end check of the Scene and Orgs pages in a real browser (Playwright): SHARED ladder, a REGISTERED player.
 
   python3 app/kuroladder/tests/ui_scene.py
 
 Starts server/test/serve_clans.mjs (a service with three days of ladder behind it, so there are upsets, streaks and a
-Grandmaster Cup in its scene) on port KL_SVC_PORT (default 18802), the app on a free port with its own temp save and Dota
-turned on (dev.json), then:
+Grandmaster Cup in its scene) on port KL_SVC_PORT (default 18802), the app on a free port with its own temp save.
   - waits for the orgs to sign players and the service's scene to arrive, and reads the Scene and Orgs pages;
   - makes the player's results worth scouting (Masters on the service; wins over higher-rated players in the app's own
     match list), and checks that the scouts write to the inbox, an offer appears, and Accept puts the player on trial;
-  - gives the Dota player two signals and accepts the tryout on the Teams page.
 Fails on any console error. Screenshots go to KL_SHOTS (default /home/claude/w_eco_shots)."""
 import json, os, sqlite3, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
@@ -19,7 +17,6 @@ PORT = int(os.environ.get("KL_SVC_PORT", "18802"))
 SVC = "http://127.0.0.1:%d" % PORT
 os.makedirs(SHOTS, exist_ok=True)
 tmp = tempfile.mkdtemp(); data = os.path.join(tmp, "data"); os.makedirs(data); root = os.path.join(tmp, "root"); os.makedirs(os.path.join(root, "maps"))
-open(os.path.join(root, "dev.json"), "w").write(json.dumps({"dota": True}))
 procs, checks = [], []
 
 
@@ -110,22 +107,6 @@ try:
     box = get("inbox")
     check(any(i["text"].startswith("Scouts from") and i.get("link") == "orgs" for i in box["items"]), "the scouts write to the inbox")
 
-    # Dota: a player with two signals gets a tryout offer
-    post("dota_onboard", dict(name="Kurotest", start="experienced"))
-    dv = get("dota_teams")
-    ddb = os.path.join(data, "dota.db")
-    con = sqlite3.connect(ddb, timeout=10)
-    now = time.time()
-    kv = lambda k, v: con.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (k, json.dumps(v)))
-    p = json.loads(con.execute("SELECT v FROM kv WHERE k='player'").fetchone()[0]); p.update(mmr=4200.0, placements_left=0, role=2); kv("player", p)
-    kv("team_me_snaps", [["x", now - 4 * 86400, 3800.0, 0]])
-    kv("team_me_wins", [[now - 3600, "Big Five", 4600.0, 4300.0], [now - 7200, "Bigger Five", 4700.0, 4300.0]])
-    kv("team_scout_at", 0); kv("team_offer_at", 0)
-    for k in range(6):
-        con.execute("INSERT INTO matches (ts,status,outcome,mmr_before,mmr_after,delta,placement) VALUES (?,?,?,?,?,?,0)", (now - 600 * (k + 1), "done", "win", 3800, 3860, 60))
-    con.commit(); con.close()
-    dv = wait(lambda: (lambda v: v if v.get("offer") else None)(get("dota_teams")), 90, 2)
-    check(dv, "a Dota tryout offer: %s" % (dv["offer"]["text"] if dv else None))
 
     from playwright.sync_api import sync_playwright
     errs = []
@@ -148,7 +129,6 @@ try:
         shot("scene_all")
         goto("scene/mine", 1200); shot("scene_mine")
         check("Trial" in pg.inner_text("#page") or "Scouting" in pg.inner_text("#page"), "About you: the scouting / trial lines")
-        goto("scene/dota", 1200); shot("scene_dota")
         goto("orgs", 1500)
         txt = pg.inner_text("#page")
         check("Trial offer" in txt and "Recent moves" in txt, "Orgs page: the offer and the moves")
@@ -160,14 +140,6 @@ try:
         v = get("sc2_orgs")
         check(v["me"] and v["me"]["kind"] == "trial" and v["tier"] is None, "a trial is not a circuit tier")
         goto("inbox", 1200); shot("inbox")
-        goto("dteams", 2500)
-        txt = pg.inner_text("#page")
-        check("Tryout:" in txt, "Teams page: the tryout offer")
-        shot("dteams_offer")
-        pg.click("#tyes"); pg.wait_for_timeout(2500)
-        dv = get("dota_teams")
-        check(dv.get("mine") and dv["mine"]["trial"] and dv["mine"]["tier"] == "ranked", "Dota tryout accepted: on a Team Ranked roster, on trial")
-        shot("dteams_trial")
         goto("events", 1500)
         br.close()
     check(not errs, "no console errors" + (": " + "; ".join(errs[:4]) if errs else ""))

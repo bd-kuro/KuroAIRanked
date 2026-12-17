@@ -668,7 +668,7 @@ class OnlineLadder(Ladder):
         if not self.account().get("token"):
             raise ValueError("Set up your shared ladder profile first.")
         try:
-            r = self.net.call("/queue", dict(mode="ranked", exclude=list(exclude), race=p.get("race")))
+            r = self.net.call("/queue", dict(mode="ranked", exclude=list(exclude), race=p.get("race"), elite_v1=True))
         except NetError as e:
             raise ValueError(str(e))
         bot = r["bot"]
@@ -682,7 +682,8 @@ class OnlineLadder(Ladder):
         b["est_exact"] = float(bot["est"]) if bot.get("est") is not None else None
         b.setdefault("form", 0.0)
         self.sim.bots[b["id"]] = b
-        self.queued = dict(bot_id=b["id"], level=int(r["level"]), bot_race=r["bot_race"])
+        self.queued = dict(bot_id=b["id"], level=int(r["level"]), bot_race=r["bot_race"],
+                           morningstar=r.get("elite_v1") is True and b["id"] == 6666)
         return b
 
     def bot_pool(self):

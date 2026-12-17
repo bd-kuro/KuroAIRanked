@@ -9,9 +9,9 @@ Now and then two or three bots hold a short conversation with each other in gene
 speakers A, B and C: the ladder service writes new ones with a text model and the app downloads them when it has
 internet (it asks only "anything newer than number N for this game?"), and convos.py has hand-written ones for when
 it has none. The bots that speak the parts are picked here, on this PC. A downloaded script comes with its cast: who
-each part was written for (on the shared StarCraft II ladder a bot of the roster by id and name, with race and league;
-for Dota a role and a medal). The part goes to that very bot when it is here and online, else to an online bot of the
-same race (role) and league (medal), else to anyone online.
+each part was written for (on the shared StarCraft II ladder by id, race and league).
+The part goes to that bot when online, else to an online bot of the
+same race and league, else to anyone online.
 
 Channels: "general", "party", and "w:<bot id>" for a whisper thread."""
 

@@ -7,6 +7,7 @@
 // Built to fit the free plan: heavy work (daily changes, standings) is done inside SQLite, and the
 // once-a-minute tick only touches the handful of bots that are actually in a game or a queue.
 
+import { challenger, isChallenger, chanceKey, eligibleSearch, maxMisses, drawChallenger, pairChallenger } from "./challenger.js";
 import SEED from "./seed.js";
 import SEED2 from "./seed2.js";
 import SEED3 from "./seed3.js";
@@ -242,12 +243,13 @@ function weekSwing(id, tilt, t) {
   return 0;
 }
 function strength(b) {
+  if (isChallenger(b)) return HUMAN_MAX;
   let s = b.skill;
   if (s > UNLOCK_BASE) s = UNLOCK_BASE + (s - UNLOCK_BASE) * (1 - Math.exp(-(b.wins + b.losses) / (prodigy(b.id) ? UNLOCK_GAMES / 4 : UNLOCK_GAMES)));
   return Math.max(600, s - learningDip(b.id, b.wins + b.losses) + weekSwing(b.id, b.tilt, CLOCK));
 }
 // How strong a bot is for YOUR game: what it will actually play at while it is new, its MMR once settled.
-const est = (b) => { const w = Math.min(1, (b.s_wins + b.s_losses) / 20); return w * b.mmr + (1 - w) * (strength(b) + SR_OFFSET); };
+const est = (b) => { if (isChallenger(b)) return b.mmr; const w = Math.min(1, (b.s_wins + b.s_losses) / 20); return w * b.mmr + (1 - w) * (strength(b) + SR_OFFSET); };
 const seasonKey = (ts) => new Date(ts * 1000).toISOString().slice(0, 7);
 function seasonEnd(ts) {
   const d = new Date(ts * 1000);
@@ -621,6 +623,7 @@ function hourWeight(tz, night, ts) {
   return HOUR_CURVE[h] * (wd === 0 || wd === 6 ? 1.25 : 0.93);
 }
 function effective(a, b, bRace, map) {
+  if (isChallenger(a)) return HUMAN_MAX;
   let s = strength(a) + a.form + ({ terran: a.off_t, zerg: a.off_z, protoss: a.off_p }[bRace] || 0);
   if (map === a.fav_map) s += 25; else if (map === a.bad_map) s -= 25;
   s += styleEdge(a.style, b.style, strength(a));
@@ -697,6 +700,7 @@ async function tick(env, now, maxSteps = 10) {
   const st = JSON.parse(m.state || "{}");
   let sessions = st.sessions || {}, ready = st.ready || {}, live = st.live || [];
   const hist = st.hist || [];
+  const misses = st.misses || {}, rolled = st.rolled || {};
   if (now - t > MAX_CATCHUP) { t = now - MAX_CATCHUP; sessions = {}; ready = {}; live = []; }
   if (now - t < STEP) return { steps: 0, t };
 
@@ -727,7 +731,8 @@ async function tick(env, now, maxSteps = 10) {
     if (games.length) { stmts.push(gameInsert(env, games)); games = []; }
     if (scene.length) { stmts.push(run(env, sceneInsertSql, sceneRows(scene))); st.scene.n += scene.length; scene = []; }
     stmts.push(setMeta(env, "sim_time", t));
-    stmts.push(setMeta(env, "state", JSON.stringify({ sessions, ready, live, hist, pro_week: st.pro_week || null, lines_at: st.lines_at || 0, scene: st.scene })));
+    for (const id of Object.keys(rolled)) if (ready[id] !== rolled[id]) delete rolled[id];
+    stmts.push(setMeta(env, "state", JSON.stringify({ sessions, ready, live, hist, misses, rolled, pro_week: st.pro_week || null, lines_at: st.lines_at || 0, scene: st.scene })));
     stmts.push(...extra);
     await batch(env, stmts);
   };
@@ -771,6 +776,8 @@ async function tick(env, now, maxSteps = 10) {
         const [w, l] = aWon ? [a, b] : [b, a];
         apply(w, l, aWon ? g.ra : g.rb, aWon ? g.rb : g.ra, g.end, g.map, g.dur, g.note);
         a.last_opp = b.id; b.last_opp = a.id;
+        if (isChallenger(a)) delete misses[b.id];
+        if (isChallenger(b)) delete misses[a.id];
         for (const x of [a, b]) {
           // score screen and back into the queue. On a losing streak some people walk away for a
           // few minutes; the ones who tilt hit the button again straight away (and play worse).
@@ -836,12 +843,13 @@ async function tick(env, now, maxSteps = 10) {
     if (ids.length >= 2) {
       await need(ids);
       const queue = ids.map((i) => cache.get(i)).filter(Boolean).map((b) => [b.mmr + gauss(0, 40), b]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+      pairChallenger(queue, ready, misses, rolled);
       let i = 0;
       while (i < queue.length - 1) {
         const a = queue[i], b = queue[i + 1];
         const waited = t - Math.min(ready[a.id], ready[b.id]);
         const rematch = a.last_opp === b.id || b.last_opp === a.id;
-        if (Math.abs(a.mmr - b.mmr) <= 150 + waited * 1.5 && !(rematch && waited < 600)) {
+        if (isChallenger(a) || (Math.abs(a.mmr - b.mmr) <= 150 + waited * 1.5 && !(rematch && waited < 600))) {
           const [dur, note] = duration(a, b);
           live.push({ a: a.id, b: b.id, ra: raceFor(a), rb: raceFor(b), map: choice(MAPS), start: t, end: t + 20 + dur, dur, note,
             an: a.name, bn: b.name, am: isRanked(a) ? Math.round(a.mmr) : null, bm: isRanked(b) ? Math.round(b.mmr) : null });
@@ -930,7 +938,7 @@ function newSeason(env, key, seasonNo, busy, t) {
     run(env, "UPDATE players SET s_wins=0, s_losses=0, season_peak=mmr, streak=0, ranked=0, placements_left=?1", PLACEMENTS),
     run(env, `UPDATE player_races SET mmr = mmr + (${START} - mmr) * ?1`, pull),
     run(env, "UPDATE player_races SET s_wins=0, s_losses=0, season_peak=mmr, streak=0, ranked=0, placements_left=?1", PLACEMENTS),
-    run(env, `UPDATE bots SET state=1 WHERE state=0 AND mmr < 5000 AND abs(random()) % 100 < 3
+    run(env, `UPDATE bots SET state=1 WHERE state=0 AND id != ${challenger.id} AND mmr < 5000 AND abs(random()) % 100 < 3
         AND id NOT IN (SELECT value FROM json_each(?1))`, JSON.stringify(busy)),
     run(env, `UPDATE bots SET state=0, joined=?1 WHERE id IN (SELECT id FROM bots WHERE state=2 ORDER BY id
         LIMIT max(0, ${TARGET_BOTS} - (SELECT COUNT(*) FROM bots WHERE state=0)))`, key),
@@ -1422,7 +1430,8 @@ async function ping(env, p, body, now, req) {
 
 // Find an opponent: a bot near your MMR that is online and not in a game, the way the app picks one.
 async function queue(env, p, body, now) {
-  const m = await getMeta(env, ["state", "start_mmr", "lines"], now);
+  const key = chanceKey(p.id);
+  const m = await getMeta(env, ["state", key], now);
   const st = JSON.parse(m.state || "{}");
   const busy = new Set();
   for (const g of st.live || []) { busy.add(g.a); busy.add(g.b); }
@@ -1431,36 +1440,53 @@ async function queue(env, p, body, now) {
   // the rating of the race you queue as decides who you meet (apps older than 1.7.0 do not say: their profile race)
   const race = cleanRace(body.race) || cleanRace(p.race) || "terran";
   const mmr = entryOf(p, race).mmr;
-  const [cands, held] = await batch(env, [
-    run(env, "SELECT * FROM bots WHERE state=0 ORDER BY abs(mmr - ?1) LIMIT 160", mmr),
+  const check = eligibleSearch(body) && !busy.has(challenger.id) && !exclude.has(challenger.id);
+  const [cands, held, extra] = await batch(env, [
+    run(env, "SELECT * FROM bots WHERE state=0 AND id != ?2 ORDER BY abs(mmr - ?1) LIMIT 160", mmr, challenger.id),
     run(env, "SELECT bot_id FROM holds WHERE until > ?1 AND player_id != ?2", now, p.id),
+    ...(check ? [run(env, "SELECT * FROM bots WHERE state=0 AND id=?1", challenger.id)] : []),
   ]);
   for (const h of held.results) busy.add(h.bot_id);
   for (const b of cands.results) b.est = est(b);
   const free = cands.results.filter((b) => !busy.has(b.id) && !exclude.has(b.id)).sort((x, y) => Math.abs(x.est - mmr) - Math.abs(y.est - mmr));
-  if (!free.length) return fail(503, "Nobody is free to play right now. Try again in a moment.");
+  const guest = extra?.results.find(isChallenger);
+  const available = guest && !busy.has(guest.id);
+  const eligible = available && drawChallenger(Number(m[key]) || 0);
+  if (!eligible && !free.length) return fail(503, "Nobody is free to play right now. Try again in a moment.");
   let pool = [];
   for (let w = 90; w <= 900 && pool.length < 3; w += 60) pool = free.filter((b) => online.has(b.id) && Math.abs(b.est - mmr) <= w);
   if (pool.length < 3) pool = free.slice(0, 8);
   const weights = pool.map((b) => 1 / (40 + Math.abs(b.est - mmr)));
+  if (eligible) {
+    guest.est = guest.mmr;
+    pool.unshift(guest);
+    weights.unshift(0);
+  }
   for (let attempt = 0; attempt < 4 && pool.length; attempt++) {
     let roll = Math.random() * weights.reduce((a, b) => a + b, 0), idx = 0;
-    while (idx < pool.length - 1 && (roll -= weights[idx]) > 0) idx += 1;
+    if (!isChallenger(pool[0])) {
+      while (idx < pool.length - 1 && (roll -= weights[idx]) > 0) idx += 1;
+    }
     const b = pool[idx];
     // how well this bot plays tonight: skill, daily form, luck; now and then an off game or a hot one
     const r = Math.random();
     let luck = gauss(0, 80);
     if (r < 0.07) luck -= uniform(200, 450); else if (r > 0.955) luck += uniform(120, 260);
-    const level = Math.round(clamp(strength(b) + b.form + luck + (b.streak < 0 ? -Math.min(-b.streak, 5) * 14 * b.tilt : 0), 1200, 6500));
+    const level = isChallenger(b) ? 6500 : Math.round(clamp(strength(b) + b.form + luck + (b.streak < 0 ? -Math.min(-b.streak, 5) * 14 * b.tilt : 0), 1200, 6500));
     const info = { mode: body.mode === "unranked" ? "unranked" : "ranked", level, bot_race: raceFor(b), bot_name: b.name, race,
       client_race: !!cleanRace(body.race) };
     const res = await batch(env, [
       run(env, "DELETE FROM holds WHERE player_id=?1", p.id),
       run(env, "INSERT OR IGNORE INTO holds (bot_id, player_id, created, until, info) VALUES (?,?,?,?,?)", b.id, p.id, now, now + 5400, JSON.stringify(info)),
+      // Only a successful ordinary reservation on an eligible search advances the counter.
+      ...(available && !eligible ? [run(env, `INSERT INTO meta(key,value)
+          SELECT ?1,'1' WHERE EXISTS (SELECT 1 FROM holds WHERE player_id=?2 AND bot_id=?3)
+          ON CONFLICT(key) DO UPDATE SET value=min(?4, CAST(value AS INTEGER)+1)`,
+        key, p.id, b.id, maxMisses)] : []),
     ]);
     if (res[1].meta.changes === 1) {
       const { skill, pot, learn, perf, form, trend, est: e, ...pub } = b;
-      return json({ bot: { ...pub, rec: safeParse(b.rec), ranked: isRanked(b), est: Math.round(e) }, level, bot_race: info.bot_race, mode: info.mode, race });
+      return json({ ...(isChallenger(b) ? { elite_v1: true } : {}), bot: { ...pub, rec: safeParse(b.rec), ranked: isRanked(b), est: Math.round(e) }, level, bot_race: info.bot_race, mode: info.mode, race });
     }
     pool.splice(idx, 1); weights.splice(idx, 1);      // someone else got that bot a moment ago
   }
@@ -1495,8 +1521,8 @@ async function result(env, p, body, now, ctx) {
   const before = e.mmr, bBefore = b.mmr;
   const placement = e.placements_left > 0;
   const oppEst = est(b), streakBefore = e.streak;
-  const delta = humanDelta(e, oppEst, won, seasonNo);
-  e.mmr = Math.max(800, e.mmr + delta);
+  e.mmr = Math.max(800, before + humanDelta(e, oppEst, won, seasonNo));
+  const delta = e.mmr - before;
   bump(e, won, now);
   e.best_streak = Math.max(e.best_streak, e.streak);
   if (placement) { e.placements_left -= 1; if (e.placements_left === 0) { e.ranked = 1; e.season_peak = e.mmr; } }
@@ -1514,6 +1540,7 @@ async function result(env, p, body, now, ctx) {
   const stats = body.stats ? JSON.stringify(body.stats).slice(0, 6000) : null;
   await batch(env, [
     saveEntry(env, p.id, e),
+    ...(isChallenger(b) ? [setMeta(env, chanceKey(p.id), 0)] : []),
     run(env, `UPDATE players SET mmr=?, peak=?, season_peak=?, wins=?, losses=?, s_wins=?, s_losses=?, streak=?, best_streak=?,
         placements_left=?, ranked=?, last_opps=?, rec=?, status='{}', last_seen=? WHERE id=?`,
       p.mmr, p.peak, p.season_peak, p.wins, p.losses, p.s_wins, p.s_losses, p.streak, p.best_streak, p.placements_left,

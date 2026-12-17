@@ -1,8 +1,4 @@
-"""Chat and friends, built once and used for both games (the old SOC, pageChat, pageBotFriends).
-
-Routes: chat, chat/<channel> and bfriends (StarCraft II bots), dchat, dchat/<channel> and dfriends (Dota 2, with the
-party). Channels: general, party (Dota only) and whisper threads "w:<bot id>". Everyone in them is a bot from that
-game's ladder. New lines are fetched every 2.5 s; the friends page redraws every 15 s unless the pointer is on a button."""
+"""Chat and friends for the StarCraft II ladder."""
 from PySide6.QtCore import QSize, QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (QSizePolicy, QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
@@ -16,8 +12,7 @@ from . import page
 from .social_kit import a, esc, rich, Rows, state_dot, time_str
 
 GAMES = dict(
-    dota=dict(key="dota", api="dota_social", chat="dchat", friends="dfriends", prof="dbot/", title="Dota 2", party=True),
-    sc2=dict(key="sc2", api="sc2_social", chat="chat", friends="bfriends", prof="profile/", title="StarCraft II", party=False),
+    sc2=dict(key="sc2", api="sc2_social", chat="chat", friends="bfriends", prof="profile/", title="StarCraft II"),
 )
 SMART_TIP = ("On: your whispers to bots, with the thread's last lines, are sent to the ladder service, where a text model "
              "writes the bot's answer. Needs a shared ladder account. Off: the bot answers with written lines, and nothing you "
@@ -25,26 +20,9 @@ SMART_TIP = ("On: your whispers to bots, with the thread's last lines, are sent 
 
 
 def soc_medal(G, f):
-    """socMedal: the medal (Dota, in its colour) or the league text (SC2); 'Placements n/5' before a Dota bot is ranked."""
-    if G["key"] == "dota":
-        if f.get("ranked"):
-            return W.color_span(f.get("medal"), W.medal_color(f.get("medal_key")), bold=True)
-        return W.color_span(f"Placements {(f.get('wins') or 0) + (f.get('losses') or 0)}/5", W.LEAGUE["unranked"])
     if f.get("ranked"):
         return esc(f.get("medal"))
     return W.color_span(f.get("medal"), W.LEAGUE["unranked"])
-
-
-def invite_toast(page, v, bid):
-    """What an invite did, in words: the answer comes back with the party list."""
-    bid = int(bid)
-    party = v.get("party") or []
-    f = next((x for x in party if x.get("id") == bid), None) or next((x for x in (v.get("friends") or []) if x.get("id") == bid), None) or {}
-    name = f.get("name") or "They"
-    if any(x.get("id") == bid for x in party):
-        page.toast(f"{name} joined your party ({len(party)} of {v.get('max_party')}).")
-    else:
-        page.toast(f"{name} did not join. Their answer is in your whispers.")
 
 
 def text_button(text, n, on_click, kind=""):
@@ -60,24 +38,6 @@ def text_button(text, n, on_click, kind=""):
     return btn
 
 
-class DotaGate:
-    """dotaReady(): a Dota page first checks that the Dota ladder is set up."""
-
-    def dota_ready(self, then):
-        def ok(v):
-            if not (v.get("profile") or {}).get("onboarded"):
-                self.clear()
-                p = W.Panel("Set up your Dota 2 ladder first")
-                p.add(W.label("Pick a name and how much Dota you have played.", muted=True))
-                p.add(W.hbox(W.Button("Set up", lambda: self.go("dota"), kind="red"), None))
-                self.add(p)
-                self.finish()
-                return
-            then()
-        self.fetch("dota", None, ok=ok)
-
-
-# ============================================================================ the chat
 class ChanButton(QPushButton):
     def __init__(self, text, on, n=0, state=None, on_click=None):
         super().__init__()
@@ -115,21 +75,18 @@ class _Resize(QObject):
         return False
 
 
-class ChatPage(Page, DotaGate):
+class ChatPage(Page):
     G = GAMES["sc2"]
 
     def load(self):
-        if self.G["key"] == "dota":
-            self.dota_ready(self._load)
-        else:
-            self._load()
+        self._load()
 
     def _load(self):
         G = self.G
         M = mem(self.win, "chat_" + G["key"], channel="general")
         if self.arg:
             M["channel"] = self.arg
-        if M["channel"] == "party" and not G["party"]:
+        if M["channel"] == "party":
             M["channel"] = "general"
         self.channel = M["channel"]
         self.fetch(G["api"], dict(channel=self.channel), ok=self.render)
@@ -184,9 +141,6 @@ class ChatPage(Page, DotaGate):
             self.chan_buttons[k] = bt
             col.addWidget(bt)
         chan("general", "General")
-        party = v.get("party") or []
-        if G["party"]:
-            chan("party", "Party" + (f" ({len(party)})" if party else ""))
         wh = W.label("Whispers", bold=True, wrap=False)
         wh.setContentsMargins(12, 8, 0, 6)
         col.addWidget(wh)
@@ -220,9 +174,6 @@ class ChatPage(Page, DotaGate):
         th = next((t for t in threads if t.get("channel") == ch), None)
         if ch == "general":
             title = f'<b>General</b> <span style="color:{C["mute"]};font-size:13px;">{esc(v.get("online", 0))} online</span>'
-        elif ch == "party":
-            names = ", ".join(esc(p.get("name")) for p in party) if party else "nobody yet"
-            title = f'<b>Party</b> <span style="color:{C["mute"]};font-size:13px;">{names}</span>'
         else:
             title = f'<b>{esc((th or friend or {}).get("name") or "Whisper")}</b>'
         if friend:
@@ -264,15 +215,12 @@ class ChatPage(Page, DotaGate):
         frow = QHBoxLayout(form)
         frow.setContentsMargins(10, 10, 10, 10)
         frow.setSpacing(8)
-        locked = ch == "party" and not party
         self.input = QLineEdit()
         self.input.setMaxLength(300)
-        self.input.setPlaceholderText("Invite a friend to your party first" if locked else "Say something")
-        self.input.setEnabled(not locked)
+        self.input.setPlaceholderText("Say something")
         self.input.returnPressed.connect(self.send)
         frow.addWidget(self.input, 1)
         self.send_btn = W.Button("Send", self.send, kind="red")
-        self.send_btn.setEnabled(not locked)
         frow.addWidget(self.send_btn)
         mcol.addWidget(form)
         row.addWidget(main, 1)
@@ -368,17 +316,14 @@ class ChatPage(Page, DotaGate):
             pass
 
 
-# ============================================================================ friends (and the Dota party)
-class BotFriendsPage(Page, DotaGate):
+# Bot friends
+class BotFriendsPage(Page):
     G = GAMES["sc2"]
 
     def load(self, quiet=False):
         if not quiet:
             self.busy()
-        if self.G["key"] == "dota":
-            self.dota_ready(lambda: self.fetch(self.G["api"], None, ok=self.render))
-        else:
-            self.fetch(self.G["api"], None, ok=self.render)
+        self.fetch(self.G["api"], None, ok=self.render)
 
     def who(self, f):
         return rich(a(f.get("name"), f"{self.G['prof']}{f.get('id')}") + f' <span style="color:{C["mute"]};font-size:13px;">{esc(f.get("role_name"))}</span>',
@@ -396,8 +341,6 @@ class BotFriendsPage(Page, DotaGate):
         bt.setEnabled(False)
 
         def ok(r):
-            if what == "invite":
-                invite_toast(self, r, bid)
             self.load(quiet=True)
 
         def fail(e):
@@ -425,8 +368,7 @@ class BotFriendsPage(Page, DotaGate):
         sc2 = G["key"] == "sc2"
         self.add(W.hbox(W.h1(f"{G['title']} {'bot friends' if sc2 else 'friends'}"), None, W.Button("Chat", lambda: self.go(G["chat"]))))
         self.add(W.sub("Add anyone from the ladder (open their profile and press Add friend). People you play sometimes add you."
-                       + (" A party of friends is on your team in your next game." if G["party"] else
-                          " These are the ladder's bots; your real friends are on the Friends page.")))
+                       " These are the ladder bots. Real friends are on the Friends page."))
         inc = v.get("incoming") or []
         if inc:
             p = W.Panel("Friend requests")
@@ -438,23 +380,6 @@ class BotFriendsPage(Page, DotaGate):
                        _btn_cell([self.btn("accept", f["id"], "Accept", "red"), self.btn("decline", f["id"], "Decline", "ghost")])])
             p.add(t)
             self.add(p)
-        party = v.get("party") or []
-        if G["party"]:
-            p = W.Panel()
-            head = [W.h2("Your party", f"you and {len(party)} of {v.get('max_party')} friends"), None]
-            if party:
-                head += [W.Button("Party chat", lambda: self.go(f"{G['chat']}/party")), self.btn("leave", 0, "Disband", "ghost")]
-            p.add(W.hbox(*head, spacing=8))
-            if party:
-                t = Rows(["", "", "r"], stretch=1)
-                for f in party:
-                    t.add([self.dot_who(f, "party"), rich(soc_medal(G, f), wrap=False), self.btn("kick", f["id"], "Remove", "ghost")])
-                p.add(t)
-                p.add(W.label("Press Find match on the Play page and they are on your team. The match is made on your party's average "
-                              "MMR, and everyone's MMR moves with the result.", muted=True, small=True))
-            else:
-                p.add(W.empty("Invite an online friend. They take a seat on your team when you find a match."))
-            self.add(p)
         fr = v.get("friends") or []
         online = len([f for f in fr if f.get("state") != "offline"])
         p = W.Panel("Friends", extra=f"{online} of {len(fr)} online")
@@ -462,11 +387,8 @@ class BotFriendsPage(Page, DotaGate):
             t = Rows(["", "", "", "", "r"], stretch=3)
             for f in fr:
                 st = f.get("state")
-                status = ("In a game" + (f", about {f.get('mins')} min left" if G["party"] else "")) if st == "game" else \
-                    "In your party" if st == "party" else "Online" if st == "online" else "Offline"
+                status = {"game": "In a game", "online": "Online"}.get(st, "Offline")
                 btns = [W.Button("Whisper", lambda fid=f["id"]: self.go(f"{G['chat']}/w:{fid}"))]
-                if G["party"] and st == "online":
-                    btns.append(self.btn("invite", f["id"], "Invite", "red"))
                 btns.append(self.btn("remove", f["id"], "Remove", "ghost"))
                 t.add([self.dot_who(f, st), W.region_tag(f.get("region")), rich(soc_medal(G, f), wrap=True),
                        W.label(status, muted=True, small=True, wrap=True), _btn_cell(btns)])
@@ -521,16 +443,6 @@ class Sc2Chat(ChatPage):
     G = GAMES["sc2"]
 
 
-@page("dchat")
-class DotaChat(ChatPage):
-    G = GAMES["dota"]
-
-
 @page("bfriends")
 class Sc2BotFriends(BotFriendsPage):
     G = GAMES["sc2"]
-
-
-@page("dfriends")
-class DotaFriends(BotFriendsPage):
-    G = GAMES["dota"]

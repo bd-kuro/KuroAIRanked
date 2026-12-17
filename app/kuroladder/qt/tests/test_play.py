@@ -1,5 +1,5 @@
 """Play, the match flow, Settings, onboarding, the post-game moments and the friends bar, driven against a real engine
-(qa/common.App in 'friend' mode: private ladder, no Dota; the QA fake runner stands in for StarCraft II)."""
+(qa/common.App in 'friend' mode: private ladder,  the QA fake runner stands in for StarCraft II)."""
 import os
 import sys
 import time

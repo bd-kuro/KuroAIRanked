@@ -107,7 +107,7 @@ try:
         check(len(svc("/clan?id=%d" % cid)["members"]) == 3, "the service has a clan with this player, another person and a bot in it")
     else:
         check(st.get("clan") == dict(tag="", name="", id=None, alerts=0), "state carries the clan brief: %s" % st.get("clan"))
-    check(not st.get("dota") and not st.get("dev"), "Dota and Dev tools are off without dev.json")
+    check(not st.get("dev"), "Dev tools are off without dev.json")
 
     from playwright.sync_api import sync_playwright
     errs = []
@@ -138,7 +138,7 @@ try:
         if pg.query_selector("#overlay.show button.btn.red"): click("#overlay.show button.btn.red", 1000)
         pg.add_style_tag(content="#modal,#overlay{display:none!important}")
         nav = pg.evaluate("[...document.querySelectorAll('#nav .navh, #nav a')].map(e=>e.textContent.trim())")
-        check(("Clans" in nav) == (MODE != "oldapp") and "Dota 2" not in nav and "Dev tools" not in nav, "menu has %s, no Dota 2, no Dev tools: %s" % ("Clans" if MODE != "oldapp" else "no Clans", nav))
+        check(("Clans" in nav) == (MODE != "oldapp") and "Dev tools" not in nav, "menu has %s, no Dev tools: %s" % ("Clans" if MODE != "oldapp" else "no Clans", nav))
         check(pg.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(6, 5, 8)", "dark page")
 
         goto("clans", 1500)

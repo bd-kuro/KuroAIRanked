@@ -297,14 +297,11 @@ def _get_json(url, timeout=2):
 
 
 def game_in_progress(url):
-    for ep in ("current", "dota"):           # dota answers 400 when Dota is not turned on: that is "no game"
-        try:
-            c = (_get_json(url + "api/" + ep) or {}).get("current") or {}
-            if c.get("phase") in ("launching", "playing"):
-                return True
-        except Exception:
-            pass
-    return False
+    try:
+        current = (_get_json(url + "api/current") or {}).get("current") or {}
+        return current.get("phase") in ("launching", "playing")
+    except Exception:
+        return False
 
 
 def stop_server(url, owned, child, wait=15.0):

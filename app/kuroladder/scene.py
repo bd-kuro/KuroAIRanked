@@ -1,12 +1,10 @@
-"""The Scene page: one feed of what is happening around both ladders, every line taken from the app's own data.
+"""The Scene page: one feed of what is happening around the ladder, every line taken from the app's own data.
 
   StarCraft II  the orgs' moves (orgs.py log: signings, releases, trials, transfers, orgs forming and folding), Challengers,
                 Pro League and World Cup results (finished events, with the final's score), ladder news (world.py: a new
                 number one, Grandmaster entries, streaks, the circuit's moves at an act's end) and, on the shared ladder,
                 the service's scene (upsets, streaks, Grandmaster Cups, clans founded: fetched by online.py) or, on the
                 private ladder, upsets read from the simulated games here.
-  Dota 2        the teams' news (dota/teams.py: league weeks, roster moves, teams disbanding and forming, the transfer
-                window, act-end moves, tryouts).
 
 Nothing here writes anything except the private ladder's upset cursor and items (store keys scene_local*)."""
 
@@ -134,25 +132,10 @@ def sc2_items(L, now=None):
     return out
 
 
-def dota_items(D):
-    out = []
-    if not D:
-        return out
-    try:
-        for n in D.kv("team_news") or []:
-            out.append(dict(ts=n.get("ts") or 0, game="dota", kind="team_" + (n.get("kind") or "news"), text=n.get("text") or "", ids=[],
-                            mine=bool(n.get("mine")), link="dteams"))
-    except Exception:
-        pass
-    return out
-
-
-def view(L, D=None, game="all", limit=80):
+def view(L, game="all", limit=80):
     items = []
     if game in ("all", "sc2", "mine"):
         items += sc2_items(L)
-    if game in ("all", "dota", "mine"):
-        items += dota_items(D)
     if game == "mine":
         items = [x for x in items if x.get("mine")]
     seen, out = set(), []
@@ -166,4 +149,4 @@ def view(L, D=None, game="all", limit=80):
     counts = {}
     for x in out:
         counts[x["game"]] = counts.get(x["game"], 0) + 1
-    return dict(items=out[:limit], counts=counts, shared=bool(getattr(L, "online", False)), dota=bool(D))
+    return dict(items=out[:limit], counts=counts, shared=bool(getattr(L, "online", False)))

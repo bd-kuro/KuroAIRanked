@@ -1,6 +1,6 @@
 """StarCraft II organizations (the old pageSc2Orgs) and the Scene feed for both games (pageScene).
 
-Routes: orgs; scene, scene/sc2, scene/dota, scene/mine."""
+Routes: orgs; scene, scene/sc2, scene/mine."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
@@ -144,7 +144,7 @@ SCENE_HOT = {"upset", "org_transfer", "cup", "result", "team_transfer", "org_fol
 @page("scene")
 class ScenePage(Page):
     def load(self):
-        self.tab = self.arg if self.arg in ("sc2", "dota", "mine") else "all"
+        self.tab = self.arg if self.arg in ("sc2", "mine") else "all"
         self.busy()
         self.fetch("scene", dict(game=self.tab, limit=150), ok=self.render)
 
@@ -153,9 +153,9 @@ class ScenePage(Page):
         tab = self.tab
         self.add(W.h1("Scene"))
         self.add(W.sub("What is happening around the ladders: signings, trials and releases, transfers, upsets, streaks, league and cup "
-                       "results" + (", and the Dota teams' moves" if v.get("dota") else "") + ". Every line comes from games that were played"
+                       "results. Every line comes from games that were played"
                        + (" (upsets, streaks and Grandmaster Cups come from the shared ladder)" if v.get("shared") else "") + "."))
-        opts = [("all", "Everything"), ("sc2", "StarCraft II")] + ([("dota", "Dota 2")] if v.get("dota") or tab == "dota" else []) + [("mine", "About you")]
+        opts = [("all", "Everything"), ("sc2", "StarCraft II"), ("mine", "About you")]
         self.add(W.tabs(opts, tab, lambda k: self.go("scene" if k == "all" else f"scene/{k}")))
         p = W.Panel()
         items = v.get("items") or []
@@ -168,7 +168,7 @@ class ScenePage(Page):
                 p.add(h)
                 last = d
             ids = x.get("ids") or []
-            route = x.get("link") or ((("dteams" if x.get("game") == "dota" else f"profile/{ids[0]}")) if ids and ids[0] is not None else "")
+            route = x.get("link") or (f"profile/{ids[0]}" if ids and ids[0] is not None else "")
             label = SCENE_KIND.get(x.get("kind"), "News")
             hot = x.get("kind") in SCENE_HOT
             bd = W.badge(label, "red" if hot else None)
@@ -177,7 +177,7 @@ class ScenePage(Page):
             row = QWidget()
             lay = W.hbox(bd, spacing=8)
             if tab == "all":
-                lay.addWidget(W.label("Dota 2" if x.get("game") == "dota" else "SC2", muted=True, small=True, wrap=False))
+                lay.addWidget(W.label("SC2", muted=True, small=True, wrap=False))
             lay.addWidget(rich(a(x.get("text"), route) if route else esc(x.get("text")), self), 1)
             row.setLayout(lay)
             nxt = items[i + 1] if i + 1 < len(items) else None

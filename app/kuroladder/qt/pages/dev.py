@@ -1,5 +1,4 @@
-"""Dev tools (owner's copy only, the old pageDev): call off a ranked game on the shared ladder (dev_games / dev_void)
-and call off one of your own Dota 2 games (dota_matches / dota_void). "Call off" asks once more ("Sure? Click again")."""
+"""Owner tools for ranked games on the shared ladder."""
 from PySide6.QtCore import QTimer
 
 from .. import widgets as W
@@ -88,33 +87,6 @@ class DevPage(Page):
             p.add(W.empty("No games found."))
         self.add(p)
         self.finish()
-        if self.state.get("dota"):
-            self.fetch("dota_matches", dict(limit=30), ok=self.dota, fail=lambda e: None)
-
-    def dota(self, r):
-        self.lay.takeAt(self.lay.count() - 1)          # the stretch from finish()
-        h = W.h2("Dota 2: your games")
-        h.setContentsMargins(0, 18, 0, 0)
-        self.add(h)
-        self.add(W.sub("Calling one off gives you back the MMR, the win or loss and the placement game. The bots keep what they got from it."))
-        p = W.Panel(pad=(8, 6, 8, 6))
-        ms = (r or {}).get("matches") or []
-        if ms:
-            t = Rows(["r", "", "", "r", "", "r", "r"], stretch=2, head=["Game", "When", "Hero", "Length", "Result", "MMR", ""])
-            for g in ms:
-                o = g.get("outcome")
-                rated = o in ("win", "loss")
-                res = W.color_span("won", C["win"]) if o == "win" else \
-                    W.color_span("lost" + (" (left)" if g.get("status") == "abandoned" else ""), C["red2"]) if o == "loss" else W.color_span("no result", C["mute"])
-                t.add([str(g.get("id")), (W.ago(g.get("ts")), "mute"), g.get("hero_name") or "", W.fmt_dur(g.get("duration")),
-                       rich(res, wrap=False), W.signed(g.get("delta") or 0) if rated else "–",
-                       sure_button(lambda bt, gid=g.get("id"): self.dvoid(bt, gid), revert_ms=0) if rated else ""])
-            p.add(HScroll(t))
-        else:
-            p.add(W.empty("No Dota 2 games yet."))
-        self.add(p)
-        self.finish()
-
     def search(self):
         mem(self.win, "dev")["q"] = self.q.text().strip()
         self.load()
@@ -132,13 +104,3 @@ class DevPage(Page):
                 pass
         self.post("dev_void", dict(id=int(gid)), ok=lambda r: (self.toast(f"Called off: {r.get('player')} against {r.get('opponent')}. "
                                                                          f"Rating back to {round(r.get('mmr') or 0)}."), self.load()), fail=fail)
-
-    def dvoid(self, bt, gid):
-        def fail(e):
-            self.toast(e)
-            try:
-                bt.setEnabled(True)
-            except RuntimeError:
-                pass
-        self.post("dota_void", dict(id=int(gid)), ok=lambda r: (self.toast(f"Called off. Dota MMR back to {round(r.get('mmr') or 0)}."), self.load()),
-                  fail=fail)

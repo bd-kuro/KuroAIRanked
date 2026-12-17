@@ -1,7 +1,7 @@
 {
- "version": "2.0.1.3",
- "notes": "SC2 bots handle blocked expansions and interrupted construction better, share supply between army and worker production, and reconsider raids against visible defenses. Scouting, reactions under pressure and fog-of-war handling have also changed. Rating rules are unchanged.",
+ "version": "2.0.1.4",
+ "notes": "SC2-only app. Faster ladder and Stats views, improved table layouts, more accurate replay statistics and ranked fixes.",
  "file": "update/KuroLadder_update.zip",
- "size": 2470259,
- "sha256": "10773128df468f1630427e0439134a6a21860176b38a12a0d4ffa6ba11bb8df0"
+ "size": 781487,
+ "sha256": "197d012fafb12be4420ac07cbca0d8e91c24d1ecbea5b1c16949cc6c4c13331d"
 }

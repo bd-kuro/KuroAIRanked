@@ -1,4 +1,4 @@
-<#
+﻿<#
 Builds the Windows installer for Kuro's AI Ranked System (KuroAIRanked-Setup-<version>.exe).
 
 Usually run by GitHub Actions (.github/workflows/installer.yml) on a Windows runner. To run it on a PC you need:
@@ -12,9 +12,9 @@ Usually run by GitHub Actions (.github/workflows/installer.yml) on a Windows run
   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 -BaseDir "C:\Games\KuroLadder"
 
 The app code is this repository's committed files (no tests, no developer tools). The runtime gets the native
-window (Qt, requirements-window.txt) and, if it is not there yet, the Dota replay reader (requirements-dota.txt).
+window (Qt, requirements-window.txt).
 Before compiling, the bundled runtime must import the window, the engine, the StarCraft II bot library and the
-replay reader, and open every page module without a screen; otherwise the build stops.
+the SC2 replay parser, and open every page module without a screen; otherwise the build stops.
 
 Options: -OutDir <folder>  -Iscc <path to ISCC.exe>  -Python <python.exe>
 Output:  installer\Output\KuroAIRanked-Setup-<version>.exe (and its SHA-256 in a .sha256 file next to it).
@@ -100,7 +100,7 @@ if ($LASTEXITCODE -ne 0) { Fail "git ls-files failed" }
 $n = 0
 foreach ($f in $files) {
     if (-not $f) { continue }
-    if ($f -match '/tests/' -or $f -like 'app/kuroladder/dota/tools/*' -or $f -like 'app/kuroladder/qt/QT_GUIDE.md') { continue }
+    if ($f -match '/tests/' -or $f -like 'app/kuroladder/qt/QT_GUIDE.md') { continue }
     $src = Join-Path $Repo ($f -replace '/', '\')
     $dst = Join-Path $Stage ($f -replace '/', '\')
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
@@ -131,38 +131,6 @@ foreach ($old in @("webview", "pywebview*", "pythonnet*", "clr_loader*", "proxy_
     Get-ChildItem -Path $SitePkgs -Filter $old -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 }
 
-Step "Dota replay reader"
-$gemCode = Invoke-Native -Exe $PyRt -ArgList @("-B", "-c", "import gem") -Quiet
-if ($gemCode -eq 0) { Write-Host "already in the runtime" }
-else {
-    # installed with its dependencies into a separate folder; only packages the runtime does not already have are
-    # copied in, so nothing the StarCraft II bot relies on (numpy, scipy...) changes version
-    Invoke-Py -m pip install --target $Extra --platform win_amd64 --python-version $RtVer --implementation cp --only-binary=:all: `
-        --no-compile --no-warn-script-location -r (Join-Path $Here "requirements-dota.txt")
-    # a project the runtime already has (any version, e.g. numpy) is skipped whole: its .dist-info too
-    $have = @{}
-    foreach ($d in Get-ChildItem -Path $SitePkgs -Directory -Filter *.dist-info) { $have[($d.Name -replace '-[^-]+\.dist-info$', '').ToLower().Replace('-', '_')] = 1 }
-    $skipTop = @{}
-    foreach ($d in Get-ChildItem -Path $Extra -Directory -Filter *.dist-info) {
-        $proj = ($d.Name -replace '-[^-]+\.dist-info$', '').ToLower().Replace('-', '_')
-        if ($have.ContainsKey($proj)) {
-            $skipTop[$d.Name] = 1
-            $tl = Join-Path $d.FullName "top_level.txt"
-            if (Test-Path $tl) { foreach ($t in Get-Content $tl) { if ($t) { $skipTop[$t.Trim()] = 1 } } }
-            Write-Host "kept the runtime's own $proj"
-        }
-    }
-    $added = 0
-    foreach ($it in Get-ChildItem -Path $Extra) {
-        if ($it.Name -eq "bin" -or $skipTop.ContainsKey($it.Name) -or $skipTop.ContainsKey($it.BaseName)) { continue }
-        $dst = Join-Path $SitePkgs $it.Name
-        if (-not (Test-Path $dst)) { Copy-Item -Recurse -LiteralPath $it.FullName -Destination $dst; $added++ }
-    }
-    Write-Host "$added new packages"
-}
-$bin = Join-Path $SitePkgs "bin"
-if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
-
 Step "Checking the bundled runtime"
 $env:QT_QPA_PLATFORM = "offscreen"
 $env:KL_DATA = (Join-Path $Build "check_data")
@@ -174,7 +142,7 @@ import kuroladder.server, kuroladder.qt.main, kuroladder.qt.shell
 from kuroladder.qt import pages
 pages.import_all()
 assert not pages.BROKEN, pages.BROKEN
-import sc2, gem
+import sc2
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
 from kuroladder.qt import theme

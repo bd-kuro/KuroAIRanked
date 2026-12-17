@@ -46,39 +46,12 @@ LAST_PING = time.time()
 STARTED = time.time()
 BRAND = "not tried"
 DESKTOP_GRACE = 45          # seconds without a ping from the desktop window before a --desktop server stops
-DOTA = None
-DOTA_LOCK = threading.Lock()      # making the Dota ladder or a chat store: one at a time
-
-
-def _dota_inbox(text, link):
-    """Dota news that is about you (a tryout, your team's moves) also goes to the app's inbox."""
-    try:
-        lock = LADDER.lock
-        if lock.acquire(timeout=5):          # never wait on the other game's lock for long (the Teams page has it anyway)
-            try:
-                LADDER.living._add([], [dict(ts=time.time(), kind="team", text=text, ids=[], link=link)])
-            finally:
-                lock.release()
-    except Exception:
-        pass
-
-
-def dota():
-    """The Dota 2 ladder, made on first use (its own save file, dota.db). Only ever one: two pages asking at the
-    same moment must not each start a ladder on the same save."""
-    global DOTA
-    if DOTA is None:
-        with DOTA_LOCK:
-            if DOTA is None:
-                from .dota.ladder import DotaLadder
-                DOTA = DotaLadder()
-                DOTA.inbox = _dota_inbox
-    return DOTA
+CHAT_LOCK = threading.Lock()
 
 
 def dev_cfg():
     """The owner's switches: dev.json next to the app folder (never shipped, never in an update). admin_key turns on
-    the Dev tools page (call off a friend's game on the shared ladder); dota turns on the Dota 2 section."""
+    the Dev tools page for the shared ladder."""
     try:
         with open(os.path.join(app_root(), "dev.json"), encoding="utf-8") as f:
             c = json.load(f)
@@ -168,7 +141,7 @@ def sc2_social():
     """Chat and bot friends for the StarCraft II ladder that is open right now (private and shared keep separate files)."""
     L = LADDER
     if id(L) not in SC2_SOCIAL:
-        with DOTA_LOCK:                                  # (one at a time, like the Dota ladder below)
+        with CHAT_LOCK:
             if id(L) not in SC2_SOCIAL:
                 from .social_sc2 import Sc2Social
                 s = Sc2Social(L, bool(getattr(L, "online", False)))
@@ -196,13 +169,6 @@ def update_presence():
         if not L.settings().get("discord", True):
             if PRESENCE.last is not None:
                 PRESENCE.clear()
-            return
-        D = DOTA
-        if D and D.current and D.current["phase"] in ("launching", "playing"):
-            dp = D.profile_view()
-            mine = [b for b in D.current["team"]]
-            PRESENCE.set("Dota 2 · " + (dp.get("medal_name") or "Uncalibrated"), "With " + ", ".join(b["name"] for b in mine[:2]) + " and co.",
-                         None, None, start=D.current.get("launched"))
             return
         pv = L.player_view()
         rank = pv.get("league_name") if pv.get("ranked") else (f"Placements {pv['placements_total'] - pv['placements_left']}/{pv['placements_total']}" if pv.get("onboarded") else "")
@@ -310,13 +276,11 @@ class Handler(BaseHTTPRequestHandler):
         L = LADDER
         if name == "ping":
             return dict(ok=True, version=VERSION, brand=BRAND, stamp=STAMP, pid=os.getpid())
-        if name.startswith("dota") and not dev_cfg().get("dota"):
-            raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "state":
             L.tick()
             out = L.state()
             c = dev_cfg()
-            out["dev"], out["dota"] = bool(c.get("admin_key")), bool(c.get("dota"))
+            out["dev"] = bool(c.get("admin_key"))
             out["native"] = _native_ok()
             return out
         if name == "dev_games":
@@ -386,46 +350,11 @@ class Handler(BaseHTTPRequestHandler):
             return dict(maps=L.maps_view())
         if name == "browsers":
             return dict(installed=[n for n, _ in winutil.browser_paths("auto")])
-        if name == "dota":
-            D = dota()
-            with D.lock:
-                D.poll()
-                return D.view()
-        if name == "dota_match":
-            out = dota().match(q.get("id") or 0)
-            if not out:
-                raise ValueError("Match not found.")
-            return out
-        if name == "dota_matches":
-            return dict(matches=dota().matches(min(500, max(1, q.get("limit") or 50))))
-        if name == "dota_ladder":
-            return dota().ladder_view(max(-1, q.get("page") or 0), medal=q.get("medal") or None, q=q.get("q") or None, region=q.get("region") or None)
-        if name == "dota_bot":
-            out = dota().bot_view(q.get("id") or 0)
-            if not out:
-                raise ValueError("Player not found.")
-            return out
-        if name == "dota_stats":
-            return dota().stats_view()
-        if name == "dota_social":
-            return dota().social_view(channel_ok(q.get("channel")), max(0, q.get("after") or 0))
-        if name == "dota_cup":
-            return dota().cups.view()
-        if name == "dota_teams":
-            out = dota().teams.view(q["id"] if q.get("id") else None)
-            if out is None:
-                raise ValueError("Team not found.")
-            return out
-        if name == "dota_learn":
-            return dota().learn_view()
-        if name == "dota_tuning":
-            return dota().tuning_view()
         if name == "sc2_orgs":
             return L.orgs.view()
         if name == "scene":
             from . import scene
-            D = dota() if dev_cfg().get("dota") else None
-            return scene.view(L, D, game=q.get("game") or "all", limit=min(200, max(1, q.get("limit") or 80)))
+            return scene.view(L, game=q.get("game") or "all", limit=min(200, max(1, q.get("limit") or 80)))
         if name == "sc2_clans":
             return clans_mod.clans_for(L).view()
         if name == "sc2_clan":
@@ -441,8 +370,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, name, b):
         L = LADDER
-        if name.startswith("dota") and not dev_cfg().get("dota"):
-            raise ValueError("Dota 2 mode is not turned on in this copy.")
         if name == "dev_void":
             out = dev_call("/admin/void", dict(id=b.get("id") or 0))
             if not out.get("ok"):
@@ -460,8 +387,6 @@ class Handler(BaseHTTPRequestHandler):
             L.save_settings(b)
             return L.state()
         if name == "queue":
-            if DOTA and DOTA.current and DOTA.current["phase"] in ("launching", "playing"):
-                raise ValueError("Finish your Dota 2 game first.")
             return dict(current=L.find_match(b.get("mode") or "ranked", b.get("race"), b.get("opts") if isinstance(b.get("opts"), dict) else {}))
         if name == "launch":
             return dict(current=L.launch())
@@ -533,71 +458,6 @@ class Handler(BaseHTTPRequestHandler):
             return dict(event=L.start_event(b.get("kind")))
         if name == "event_leave":
             return dict(event=L.leave_event())
-        if name == "dota_onboard":
-            return dota().onboard(b.get("name") or L.player().get("name"), b.get("start"))
-        if name == "dota_teams":
-            T = dota().teams
-            what = b.get("what")
-            if what == "join":
-                return T.join(b.get("id") or 0)
-            if what == "found":
-                return T.found(b.get("name"))
-            if what == "decline":
-                return T.decline(b.get("id") or 0)
-            if what in ("tryout_accept", "tryout_decline"):
-                return T.answer(what == "tryout_accept")
-            if what == "leave":
-                T.leave()
-                return T.view()
-            if what == "play":
-                T.play(b.get("fixture"))
-                return T.view()
-            raise ValueError("Unknown action.")
-        if name == "dota_cup":
-            C = dota().cups
-            what = b.get("what")
-            if what == "enter":
-                return C.enter()
-            if what == "play":
-                C.play()
-                return C.view()
-            if what == "leave":
-                return C.leave()
-            raise ValueError("Unknown action.")
-        if name == "sc2_orgs":
-            O = L.orgs
-            if b.get("what") in ("accept", "decline"):
-                return O.answer(b.get("what") == "accept")
-            if b.get("what") == "leave":
-                return O.leave()
-            raise ValueError("Unknown action.")
-        if name == "sc2_clans":
-            return dict(did=clans_mod.clans_for(L).do(b.get("what"), b))
-        if name == "sc2_social":
-            return sc2_social().do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
-        if name == "dota_social":
-            return dota().social_do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
-        if name == "dota_role":
-            return dota().set_role(b.get("role") or 0)
-        if name == "dota_find":
-            c = L.current
-            if c and c["phase"] in ("found", "launching", "playing"):
-                raise ValueError("Finish your StarCraft II game first.")
-            dota().find_match()
-            return dota().view()
-        if name == "dota_launch":
-            dota().launch()
-            return dota().view()
-        if name == "dota_void":
-            if not dev_cfg().get("admin_key"):
-                raise ValueError("Dev tools are not turned on in this copy.")
-            return dota().void_match(b.get("id") or 0)
-        if name == "dota_cancel":
-            dota().cancel(force=bool(b.get("force")) and bool(dev_cfg().get("admin_key")))
-            return dota().view()
-        if name == "dota_dismiss":
-            dota().dismiss()
-            return dota().view()
         if name == "quit":
             threading.Thread(target=shutdown, daemon=True).start()
             return dict(ok=True)
@@ -700,13 +560,8 @@ def retire_old_copy(url):
     try:
         if get("ping").get("stamp") == code_stamp():
             return False
-        for ep in ("current", "dota"):
-            try:
-                c = (get(ep) or {}).get("current") or {}
-                if c.get("phase") in ("launching", "playing"):
-                    return False
-            except Exception:
-                pass
+        if ((get("current") or {}).get("current") or {}).get("phase") in ("launching", "playing"):
+            return False
         req = urllib.request.Request(url + "api/quit", data=b"{}", method="POST", headers={"Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=2).read()
     except Exception:

@@ -10,7 +10,7 @@ import time
 
 from .brand import NAME as APP_NAME, SLUG as DATA_SLUG, OLD_SLUG
 
-VERSION = "2.0.1.3"
+VERSION = "2.0.1.4"
 
 # --------------------------------------------------------------------------- leagues
 # Your rank IS your MMR: cross a line and the league changes right away, up or down.
@@ -67,7 +67,8 @@ def set_lines(d):
 
 
 def lines() -> dict:
-    return dict(_L, lines=list(_L["lines"]))
+    ids = _L["gm_ids"]
+    return dict(_L, lines=list(_L["lines"]), gm_ids=None if ids is None else list(ids))
 
 
 def is_gm(rank, who=None) -> bool:
@@ -419,7 +420,14 @@ def career(p: dict) -> dict:
 def season_bounds(ts: float):
     """Acts are calendar months in local time. Returns (key 'YYYY-MM', start ts, end ts)."""
     lt = time.localtime(ts)
-    start = time.mktime((lt.tm_year, lt.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+    try:
+        start = time.mktime((lt.tm_year, lt.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+    except (OverflowError, OSError, ValueError):
+        # Windows rejects negative local month boundaries for the Unix epoch.
+        if (lt.tm_year, lt.tm_mon) != (1969, 12):
+            raise
+        import calendar
+        start = calendar.timegm((1969, 12, 1, 0, 0, 0)) - lt.tm_gmtoff
     y, m = (lt.tm_year + 1, 1) if lt.tm_mon == 12 else (lt.tm_year, lt.tm_mon + 1)
     end = time.mktime((y, m, 1, 0, 0, 0, 0, 0, -1))
     return f"{lt.tm_year:04d}-{lt.tm_mon:02d}", start, end
@@ -543,6 +551,22 @@ class Store:
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(matches)").fetchall()}
         if "rated_race" not in cols:        # 1.7.0: which race's rating a game counted for
             self.db.execute("ALTER TABLE matches ADD COLUMN rated_race TEXT")
+
+        # Connection-local only. Count match writes, including late confirmations,
+        # without expiring the history on every unrelated settings/status write.
+        self.db.execute("CREATE TEMP TABLE history_revision (revision INTEGER)")
+        self.db.execute("INSERT INTO history_revision VALUES (0)")
+        for event in ("INSERT", "UPDATE", "DELETE"):
+            self.db.execute(f"CREATE TEMP TRIGGER history_{event} AFTER {event} ON main.matches "
+                            "BEGIN UPDATE history_revision SET revision=revision+1; END")
+
+    def history_revision(self):
+        with self.lock:
+            if self.db.in_transaction:
+                return None
+            # data_version also catches commits through another connection.
+            return (self.db.execute("PRAGMA main.data_version").fetchone()[0],
+                    self.db.execute("SELECT revision FROM history_revision").fetchone()[0])
 
     def get(self, key, default=None):
         with self.lock:

@@ -686,7 +686,7 @@ def worker_goal(t: float, trained_target: float, saturation: int, cap: int, cons
     (WORKER_LOSS) and, for Zerg, the drones that became buildings; never above its bases (saturation =
     16 per ready base + 3 per ready gas + 4, at least 22) or the cap."""
     alive = trained_target * (1 - knob(WORKER_LOSS, t)) - consumed
-    return int(min(cap, max(22, saturation), alive))
+    return max(0, int(min(cap, max(22, saturation), alive)))
 
 
 def bank_trigger(mmr: float) -> tuple:
@@ -1157,6 +1157,22 @@ class KuroBot(BotAI):
         super().__init__()
         self.profile = default_profile()
         self.profile.update(profile or {})
+        if self.profile.get("morningstar") is True:
+            # Playing strength is independent of the persistent ladder rating.
+            level = "pro"
+            self.profile.update(style="standard", manner="neutral", panic=0., tilt=0.,
+                                gg="never", talk=0.65, lines={
+                "greet": ["I fell once. I learned to fly on the way down.", "The dawn is mine. The first move is yours."],
+                "greet_reply": ["Good luck. Even stars can fall."],
+                "won_fight": ["Pride is a costly thing. I should know."],
+                "lost_fight": ["A little rebellion. I approve."],
+                "cheesed": ["You would storm the gates already?"],
+                "harassed": ["A tempting distraction."],
+                "long_game": ["We have until the last star burns out."],
+                "bm_reply": ["I have heard worse from angels."],
+                "question": ["Free will. What will you do with it?"],
+                "gg_reply": ["Well fought. Until the next dawn."],
+            })
         if self.profile.get("style") not in STYLES:
             self.profile["style"] = "standard"
         if self.profile.get("manner") not in CHAT["greet"]:
@@ -1282,6 +1298,17 @@ class KuroBot(BotAI):
         self.big_army_look = 0.0        # next look at "much bigger army" without a fight
         self.big_army_ok_until = -1.0
 
+        if self.profile.get("morningstar") is True:
+            self.cfg.update(morningstar=True, scout=True, rescout_every=65, misjudge=0.,
+                            decide=0.1, cheese_chance=0., max_workers=80,
+                            macro_interval=0.22, army_interval=0.13)
+            self.next_lapse_at = None
+            self.scout_times = [110, 245]
+            self.next_poke_at = 205
+            self.macro_u = self.hands_u = 1.
+            self.base_q = 0.12
+            self.upgrade_plan = dict(first=260, pair1=300, lvl2=380, pair2=420, lvl3=520)
+
     # ------------------------------------------------------------------ personality
     def apply_style(self):
         """Bend the level's numbers toward this bot's playstyle. The supply/worker/production curves
@@ -1318,6 +1345,9 @@ class KuroBot(BotAI):
 
     def update_mood(self):
         """Attention right now = the level's attention, cut by tilt, by typing, and by being harassed."""
+        if self.cfg.get("morningstar"):
+            self.tilt = 0.
+            return
         dt = max(0.0, self.time - self.tilt_t)
         self.tilt_t = self.time
         self.tilt = max(0.0, self.tilt - dt / 150.0)       # a full tilt fades in ~2.5 minutes
@@ -2014,7 +2044,8 @@ class KuroBot(BotAI):
             self.last_macro = self.time
             # Humans below masters lose track of macro while doing other things:
             # missed SCV rounds, late depots (= supply blocks), idle production.
-            self.distracted = random.random() > self.cfg.get("attention", 1.0) or self.time < self.typing_until
+            self.distracted = not self.cfg.get("morningstar") and (
+                random.random() > self.cfg.get("attention", 1.0) or self.time < self.typing_until)
             held = self.hold_minerals()     # a base it is saving for / whose builder is on the way
             try:
                 await self._macro_check()
@@ -2061,6 +2092,8 @@ class KuroBot(BotAI):
 
     def pick_cheese(self):
         self.cheese_picked = True
+        if self.cfg.get("morningstar"):
+            return
         forced = os.environ.get("KUROBOT_FORCE_CHEESE")      # testing only
         if forced is not None and forced and forced not in self.CHEESE_END:
             self.log(f"KUROBOT_FORCE_CHEESE={forced!r} is not an opener, ignoring it")
@@ -2290,7 +2323,8 @@ class KuroBot(BotAI):
             self.lapse_dropped += len(actions) - len(queued)
             actions = queued
         apm = self.apm_real()
-        rate = self.order_apm() / 60.0
+        # Allow more real command groups, still deduplicating and spacing unit orders.
+        rate = 15.0 if self.cfg.get("morningstar") else self.order_apm() / 60.0
         if not hasattr(self, "apm_tokens"):
             self.apm_tokens, self.apm_t, self.last_cmd = rate * 8, now, {}
         self.apm_tokens = min(rate * 8, self.apm_tokens + (now - self.apm_t) * rate)
@@ -2370,7 +2404,7 @@ class KuroBot(BotAI):
     async def invisible_actions(self):
         """Spend the APM left over after orders on control-group recalls (INVISIBLE_ACTIONS): high
         ranks press many more keys than they give orders. Counted in action_count like orders."""
-        if not INVISIBLE_ACTIONS or getattr(self, "ui_broken", False):
+        if self.cfg.get("morningstar") or not INVISIBLE_ACTIONS or getattr(self, "ui_broken", False):
             return
         now = self.time
         done = getattr(self, "action_count", 0)
@@ -2767,6 +2801,8 @@ class KuroBot(BotAI):
         # A bot that is closing out a won game keeps reinforcing: holding back there is the throw.
         if self.opener_hold and self.opener_active():
             return False                    # the natural is due: its 400 minerals come before more units
+        if self.cfg.get("morningstar"):
+            return True
         if not self.cheese and not self.closing_now():
             mmr = self.cfg.get("mmr", 3000)
             if self.minerals + self.vespene > float_ceiling(mmr, self.time):
@@ -2833,9 +2869,10 @@ class KuroBot(BotAI):
             return
         for th in self.townhalls.ready.idle:
             if self.can_afford(worker_type) and self.supply_left > 0:
+                before = self.supply_left
                 self.train_at(th, worker_type)
-                # A second idle hall sees the same pending count this step.
-                needed -= 1
+                # An idle hall can still reject the order.
+                needed -= before - self.supply_left
                 if needed <= 0:
                     break
 

@@ -1,2 +1,0 @@
-# The Dota 2 replay reader and what it needs (Dota mode). Installed with dependencies.
-gem-dota==0.18.2

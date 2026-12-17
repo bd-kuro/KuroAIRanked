@@ -3,7 +3,6 @@
 Each module in this package is imported once (import_all) so its @page decorators run. One module per page or
 small group of pages; modules never import each other's pages, only qt.widgets / qt.shell / qt.common."""
 import importlib
-import pkgutil
 import traceback
 
 ROUTES = {}
@@ -24,11 +23,11 @@ def import_all():
     if _loaded:
         return
     _loaded = True
-    for m in pkgutil.iter_modules(__path__):
+    for name in ('chat', 'clans', 'dev', 'events', 'friends', 'friendsbar', 'inbox', 'ladder', 'learn', 'matches', 'orgs', 'play', 'profile', 'settings', 'social_kit', 'stats'):
         try:
-            importlib.import_module(__name__ + "." + m.name)
+            importlib.import_module(__name__ + "." + name)
         except Exception:
-            BROKEN[m.name] = traceback.format_exc()
+            BROKEN[name] = traceback.format_exc()
             traceback.print_exc()
 
 

@@ -28,11 +28,8 @@ def app_window():
 NAV = [("", "StarCraft II"), ("play", "Play"), ("ladder", "Ladder"), ("chat", "Chat"), ("friends", "Friends"),
        ("matches", "Matches"), ("stats", "Stats"), ("learn", "Learn"), ("events", "Tournaments"), ("orgs", "Orgs"),
        ("clans", "Clans"), ("profile/0", "Profile"),
-       ("", "Dota 2"), ("dota", "Play"), ("dladder", "Ladder"), ("dchat", "Chat"), ("dfriends", "Friends"),
-       ("dteams", "Teams"), ("dmatches", "Matches"), ("dstats", "Stats"), ("dlearn", "Learn"), ("dcups", "Tournaments"),
-       ("dprofile", "Profile"),
        ("", brand.SHORT), ("scene", "Scene"), ("inbox", "Inbox"), ("settings", "Settings"), ("dev", "Dev tools")]
-NAV_ALSO = dict(match="matches", event="events", dmatch="dmatches", dbot="dladder", bfriends="chat", dteam="dteams",
+NAV_ALSO = dict(match="matches", event="events", bfriends="chat",
                 clan="clans")
 
 
@@ -217,7 +214,7 @@ class Rail(QFrame):
             if it.widget():
                 it.widget().deleteLater()
         base = win.route.split("/")[0]
-        sec, hide, head, pending = "", False, None, 0
+        sec, head, pending = "", None, 0
         self.buttons = {}
 
         def close_head():
@@ -227,9 +224,6 @@ class Rail(QFrame):
         for k, text in NAV:
             if not k:
                 close_head()
-                hide = text == "Dota 2" and not st.get("dota")
-                if hide:
-                    continue
                 sec, pending = text, 0
                 head = QPushButton(("▸  " if sec in self.shut else "▾  ") + text.upper())
                 head.setProperty("kind", "navh")
@@ -238,7 +232,7 @@ class Rail(QFrame):
                 head.clicked.connect(lambda *_, s=sec: self.fold(s))
                 self.nav.addWidget(head)
                 continue
-            if hide or (k == "dev" and not st.get("dev")):
+            if k == "dev" and not st.get("dev"):
                 continue
             on = (k.split("/")[0] == base or NAV_ALSO.get(base) == k) and (k != "profile/0" or win.route == "profile/0")
             n = self._count(k, st)
@@ -283,10 +277,6 @@ class Rail(QFrame):
             return "match"
         if k == "inbox" and st.get("inbox_unread"):
             return st["inbox_unread"]
-        if k == "dchat" and soc["dota"]["unread"]:
-            return soc["dota"]["unread"]
-        if k == "dfriends" and soc["dota"]["requests"]:
-            return soc["dota"]["requests"]
         if k == "chat" and soc["sc2"]["unread"] + soc["sc2"]["requests"]:
             return soc["sc2"]["unread"] + soc["sc2"]["requests"]
         if k == "clans" and (st.get("clan") or {}).get("alerts"):
@@ -390,7 +380,7 @@ class MainWindow(QMainWindow):
         self.data_dir = data_dir
         self.prefs = self._load_prefs()
         self.state, self.update_info, self.maps, self.catalog = None, None, None, None
-        self.soc = dict(sc2=dict(unread=0, requests=0), dota=dict(unread=0, requests=0))
+        self.soc = dict(sc2=dict(unread=0, requests=0))
         self.route, self.page = "", None
         self.back, self.fwd = [], []
         self.flow = None              # the match flow overlay (set by pages/play.py while a game starts)
@@ -468,17 +458,9 @@ class MainWindow(QMainWindow):
                       fail=lambda e: (self.toast(e), then and then()) if then else self.toast(e))
 
     def poll_social(self):
-        if self.route.split("/")[0] in ("dchat", "dfriends", "chat", "bfriends"):
+        if self.route.split("/")[0] in ("chat", "bfriends"):
             return
-        for key, name in (("sc2", "sc2_social"), ("dota", "dota_social")):
-            if key == "dota" and not (self.state or {}).get("dota"):
-                continue
-
-            def ok(v, key=key):
-                self.soc[key]["unread"] = max(0, (v.get("unread") or 0) - len(v.get("incoming") or []))
-                self.soc[key]["requests"] = len(v.get("incoming") or [])
-                self.rail.draw()
-            self.api.get(name, ok=ok, fail=lambda e: None)
+        self.api.get("sc2_social", ok=lambda v: self.set_social("sc2", v), fail=lambda e: None)
 
     def set_social(self, key, view):
         """Chat pages call this with what they just loaded so the menu counts stay right."""

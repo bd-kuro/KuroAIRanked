@@ -1,6 +1,7 @@
 """The ladder itself: your profile, matchmaking, launching games, results, score screens, stats."""
 
 from .brand import NAME as BRAND_NAME
+from bisect import bisect_right
 import json
 import os
 import random
@@ -452,15 +453,17 @@ class Ladder:
                     next_hard=hard_act(no + 1))
 
     # ------------------------------------------------------------------ ladder views
-    def row(self, b, rank=None, best=None):
-        ranked = bool(b.get("is_player")) or self.sim.is_ranked(b)
+    def _row_gm(self, b, rank, best):
         if b.get("is_player"):
-            gm = bool(rank) and self.my_gm(rank, b["mmr"])
-        else:
-            gm = bool(rank and is_gm(rank, b.get("id"))) and (best is None or b["mmr"] >= best - 0.5)
+            return bool(rank) and self.my_gm(rank, b["mmr"])
+        return bool(rank and is_gm(rank, b.get("id"))) and (best is None or b["mmr"] >= best - 0.5)
+
+    def row(self, b, rank=None, best=None, *, live_ids=None):
+        ranked = bool(b.get("is_player")) or self.sim.is_ranked(b)
+        gm = self._row_gm(b, rank, best)
         key, tier = league_of(b["mmr"], gm) if ranked else ("unranked", 0)
         games = b["s_wins"] + b["s_losses"]
-        live = self.sim.in_game(b["id"]) if b["id"] else None
+        live = b["id"] and (b["id"] in live_ids if live_ids is not None else self.sim.in_game(b["id"]))
         return dict(id=b["id"], rank=rank if ranked else None, name=b["name"], clan=b.get("clan", ""), country=b.get("country", ""),
                     race=b["race"], mmr=round(b["mmr"]) if ranked else None, league=key, tier=tier, ranked=ranked,
                     placements=min(games, PLACEMENTS), wins=b["s_wins"], losses=b["s_losses"], streak=b["streak"],
@@ -485,51 +488,57 @@ class Ladder:
             for b in rows:
                 if not b.get("is_player") and (b.get("id") or 0) < 0:
                     best[b["id"]] = max(best.get(b["id"], 0), b["mmr"])
-            ranked = [self.row(b, i + 1, best.get(b.get("id")) if not b.get("is_player") else None) for i, b in enumerate(rows)]
+            # Filter raw entries with their original ranks. Only the requested page
+            # needs display fields, live game membership and pro circuit lookups.
+            # Same lower-inclusive thresholds as league_of. Only Masters and above
+            # need the per-player Grandmaster check. Tiers matter only on screen.
+            cuts = league_lines()["lines"][1:-1]
             counts = {}
-            for r in ranked:
-                counts[r["league"]] = counts.get(r["league"], 0) + 1
-            unranked = sorted(self.sim.unranked(), key=lambda b: (-(b["s_wins"] + b["s_losses"]), b["name"].lower()))
-            counts["unranked"] = len(unranked) + (0 if p.get("ranked") or not p.get("onboarded") else 1)
-            me_unranked = None
-            if p.get("onboarded") and not p.get("ranked"):
-                me_unranked = self.row(self.player_entry(p))
-                me_unranked.update(ranked=False, league="unranked", mmr=None, rank=None,
-                                   placements=PLACEMENTS - p.get("placements_left", PLACEMENTS))
-            # you and your friends: ranked ones in ladder order (with their real rank), then those still in placements
-            circle = [r for r in ranked if r["friend"] or r["is_player"]]
-            circle += ([me_unranked] if me_unranked else []) + [r for r in (self.row(b) for b in unranked) if r["friend"]]
-            counts["friends"] = sum(1 for r in circle if not r["is_player"])
-            if league == "friends":
-                view = circle
-            elif league == "unranked":
-                view = [self.row(b) for b in unranked]
-                if p.get("onboarded") and not p.get("ranked"):
-                    me = self.row(self.player_entry(p))
-                    me.update(ranked=False, league="unranked", mmr=None, rank=None, placements=PLACEMENTS - p.get("placements_left", PLACEMENTS))
-                    view.insert(0, me)
-            else:
-                view = ranked
-                if league:
-                    view = [r for r in view if r["league"] == league]
+            gm_open = False
+            view = []
+            for rank, b in enumerate(rows, 1):
+                if b["mmr"] >= cuts[-1] and self._row_gm(b, rank, best.get(b["id"])):
+                    key = "grandmaster"
+                    gm_open |= rank <= GM_SIZE
+                else:
+                    key = LEAGUES[bisect_right(cuts, b["mmr"])][0]
+                counts[key] = counts.get(key, 0) + 1
+                if not league or league == key or (league == "friends" and (b.get("friend") or b.get("is_player"))):
+                    view.append((rank, b))
+
+            pending = self.sim.unranked()
+            me_pending = p.get("onboarded") and not p.get("ranked")
+            counts["unranked"] = len(pending) + int(bool(me_pending))
+            counts["friends"] = (sum(bool(b.get("friend")) and not b.get("is_player", False) for b in rows)
+                                 + sum(bool(b.get("friend")) for b in pending))
+
+            if league in ("unranked", "friends") or (not league and q):
+                if me_pending and league:
+                    view.append((None, self.player_entry(p)))
+                if league == "friends":
+                    pending = [b for b in pending if b.get("friend")]
+                pending = sorted(pending, key=lambda b: (-(b["s_wins"] + b["s_losses"]), b["name"].lower()))
+                view.extend((None, b) for b in pending)
             if region in REGIONS:
-                view = [r for r in view if r["region"] == region]
+                view = [(i, b) for i, b in view if self.region_of(b) == region]
             if q:
                 ql = q.lower()
-                pool = view if league else ranked + [self.row(b) for b in unranked]
-                if league == "friends":
-                    pool = circle
-                view = [r for r in pool if (ql in r["name"].lower() or ql == (r["clan"] or "").lower())
-                        and (region not in REGIONS or r["region"] == region)]
-            total = len(view)
+                view = [(i, b) for i, b in view if ql in b["name"].lower() or ql == (b.get("clan") or "").lower()]
             if around:
-                idx = next((i for i, r in enumerate(view) if r["is_player"]), None)
+                idx = next((i for i, (_, b) in enumerate(view) if b.get("is_player")), None)
                 if idx is not None:
                     page = idx // per
             start = max(0, page) * per
-            return dict(rows=view[start:start + per], total=total, page=page, per=per, counts=counts,
-                        online=len(self.sim.sessions), in_game=len(self.sim.live) * 2, size=len(ranked),
-                        gm_cut=round(self.sim.gm_cut()), gm_open=any(r["league"] == "grandmaster" for r in ranked[:GM_SIZE]))
+            live_ids = {g[side] for g in self.sim.live for side in ("a", "b")}
+            visible = []
+            for rank, b in view[start:start + per]:
+                r = self.row(b, rank, best.get(b["id"]), live_ids=live_ids)
+                if rank is None and b.get("is_player"):
+                    r.update(ranked=False, league="unranked", mmr=None, rank=None, placements=PLACEMENTS - p.get("placements_left", PLACEMENTS))
+                visible.append(r)
+            return dict(rows=visible, total=len(view), page=page, per=per, counts=counts,
+                        online=len(self.sim.sessions), in_game=len(self.sim.live) * 2, size=len(rows),
+                        gm_cut=round(self.sim.gm_cut()), gm_open=gm_open)
 
     def name_of(self, pid, cache={}):
         if pid == 0:
@@ -966,13 +975,15 @@ class Ladder:
             stamp = time.strftime("%Y-%m-%d_%H-%M")
             me_r = RACE_LETTER.get(c["race"], "R")
             replay_name = f"{stamp}_{safe_name(p['name'])}({me_r})_vs_{safe_name(b['name'])}({RACE_LETTER[c['bot_race']]})_{MAP_NAMES.get(c['map'], c['map'])}.SC2Replay"
-            lines = None
+            queued = getattr(self, "queued", None) or {}
+            special = (c["mode"] == "ranked" and queued.get("bot_id") == b["id"]
+                       and queued.get("morningstar") is True)
             cfg = dict(
                 match_id=c["token"], mode="human", map_path=map_path,
                 human=dict(name=p["name"], race=c["race"]),
                 bot=dict(name=b["name"], race=c["bot_race"], mmr=c["level"],
                          profile=dict(name=b["name"], style=b["style"], manner=b["manner"], talk=b["talk"], panic=b["panic"],
-                                      tilt=b["tilt"], gg=b["gg"], lines=lines)),
+                                      tilt=b["tilt"], gg=b["gg"], lines=None, morningstar=special)),
                 fullscreen=s["display_mode"] != "windowed", display_mode=s["display_mode"], gamma=s["gamma"],
                 window_size=[int(x) for x in s["window_size"].split("x")],
                 gamma_save=os.path.join(data_dir(), "gamma_restore.json"), keep_open=False,      # StarCraft II closes an API game's window by itself, so there is nothing to keep open
@@ -1557,10 +1568,41 @@ class Ladder:
         return winutil.open_folder(folder, r["replay"] if r and r["replay"] else "")
 
     def stats(self):
+        from copy import deepcopy
+
+        p = self.player()
+        season = season_bounds(time.time())[0]
+        legacy = p.get("legacy_race") or p["race"]
+        rev = self.store.history_revision() if hasattr(self.store, "history_revision") else None
+        key = (self.store, rev, season, legacy, p["race"])
+        cached = getattr(self, "_stats_history", None)
+        if rev is None or cached is None or cached[0] != key:
+            summary, graphs = Ladder._history_stats(self, p["race"], legacy, season)
+            if rev is not None:
+                self._stats_history = (key, summary, graphs)
+        else:
+            _, summary, graphs = cached
+        # Callers own the returned dicts. Chart points contain only scalars.
+        graphs = {race: [g.copy() for g in points] for race, points in graphs.items()}
+        graph = graphs.get(p["race"], [])
+        # Synced race ratings can include matches played elsewhere. Keep them out of the match log.
+        ratings = {race: round(entry["mmr"]) if entry.get("ranked") and entry.get("mmr") is not None else None
+                   for race, entry in (p.get("races") or {}).items()
+                   if race in RACE_KEYS and (entry.get("ranked") or entry.get("wins") or entry.get("losses"))}
+        if p.get("ranked") and p.get("mmr") is not None:
+            ratings[p["race"]] = round(p["mmr"])
+        synced = getattr(self, "_rating_synced", 0) if getattr(self, "online", False) else None
+        return dict(deepcopy(summary),
+            graph=graph, graph_race=p["race"], graphs_by_race=graphs, best_streak=career(p)["best_streak"],
+            rating_by_race=ratings, rating_synced=synced,
+            peak=max(round(p.get("peak") or 0), ratings.get(p["race"]) or 0) if p.get("ranked") or p.get("peak") else None,
+            seasons=[json.loads(r["summary"]) for r in self.store.q("SELECT summary FROM seasons ORDER BY key DESC")],
+            trophies=p.get("trophies", {}),
+        )
+
+    def _history_stats(self, active_race, legacy, season):
         rows = self.store.q("SELECT id, ts, kind, opp_race, my_race, map, outcome, mmr_after, delta, duration, placement, stats, season, "
                             "rated_race FROM matches WHERE outcome IN ('win','loss') ORDER BY ts ASC")
-        p = self.player()
-        legacy = p.get("legacy_race") or p["race"]
         for g in rows:
             if g["kind"] == "ranked":
                 g["rated_race"] = g.get("rated_race") or legacy        # games from before 1.7.0 counted for the old single rating
@@ -1593,7 +1635,7 @@ class Ladder:
         rated = [g for g in rows if g["kind"] == "ranked" or (
             g["kind"] == "friend" and g.get("rated_race") in RACE_KEYS
             and (g["delta"] or g.get("confirmed")))]
-        ranked = [g for g in rated if g["rated_race"] == p["race"]]
+        ranked = [g for g in rated if g["rated_race"] == active_race]
         # the game that finishes placements is the first point of that season's graph
         seen = {}
         graphs = {}
@@ -1606,37 +1648,24 @@ class Ladder:
                 ts=g["ts"], mmr=round(g["mmr_after"]), id=g["id"], delta=round(g["delta"], 1),
                 win=g["outcome"] == "win", placement=bool(g["placement"] and seen[key] < PLACEMENTS),
                 season=g["season"]))
-        graph = graphs.get(p["race"], [])
-        # Synced race ratings can include matches played elsewhere. Keep them out of the match log.
-        ratings = {race: round(entry["mmr"]) if entry.get("ranked") and entry.get("mmr") is not None else None
-                   for race, entry in (p.get("races") or {}).items()
-                   if race in RACE_KEYS and (entry.get("ranked") or entry.get("wins") or entry.get("losses"))}
-        if p.get("ranked") and p.get("mmr") is not None:
-            ratings[p["race"]] = round(p["mmr"])
-        synced = getattr(self, "_rating_synced", 0) if getattr(self, "online", False) else None
         streak_best_l = cur = 0
         for g in rows:
             cur = cur + 1 if g["outcome"] == "loss" else 0
             streak_best_l = max(streak_best_l, cur)
-        key = season_bounds(time.time())[0]
         return dict(
-            all=agg(rows), recent=agg(rows[-20:]), season=agg([g for g in rows if g["season"] == key]),
+            worst_streak=streak_best_l,
+            all=agg(rows), recent=agg(rows[-20:]), season=agg([g for g in rows if g["season"] == season]),
             ranked=agg(ranked), by_race=split(rows, "opp_race", ["terran", "zerg", "protoss"]),
             by_race_recent=split(rows[-30:], "opp_race", ["terran", "zerg", "protoss"]),
             by_map={MAP_NAMES.get(m, m): a for m, a in split(rows, "map", sorted({g["map"] for g in rows})).items()},
             by_kind=split(rows, "kind", ["ranked", "unranked", "event", "friend"]),
-            graph=graph, graph_race=p["race"], graphs_by_race=graphs, best_streak=career(p)["best_streak"], worst_streak=streak_best_l,
-            rating_by_race=ratings, rating_synced=synced,
-            peak=max(round(p.get("peak") or 0), ratings.get(p["race"]) or 0) if p.get("ranked") or p.get("peak") else None,
-            seasons=[json.loads(r["summary"]) for r in self.store.q("SELECT summary FROM seasons ORDER BY key DESC")],
-            trophies=p.get("trophies", {}),
             length_buckets=[
                 dict(label="under 6 min", **agg([g for g in rows if g["duration"] < 360])),
                 dict(label="6-12 min", **agg([g for g in rows if 360 <= g["duration"] < 720])),
                 dict(label="12-20 min", **agg([g for g in rows if 720 <= g["duration"] < 1200])),
                 dict(label="20+ min", **agg([g for g in rows if g["duration"] >= 1200])),
             ],
-        )
+        ), graphs
 
     # ------------------------------------------------------------------ friends
     # Games against real friends are played in normal StarCraft II (Battle.net customs). The app
