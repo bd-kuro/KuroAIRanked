@@ -63,12 +63,16 @@ for (let mmr = 800; mmr <= above; mmr++) {
     const gap = tier - tierIndex(opp);
     const win = humanDelta(p,opp,true,1), loss = humanDelta(p,opp,false,1);
     const near = Math.abs(gap) <= 2;
-    if (!(win >= (near ? 50 : gap > 2 ? 0 : 25) && win <= 50 &&
-          loss <= (near ? -50 : -25) && loss >= -50)) throw Error(`Mismatch at ${mmr} vs ${opp}`);
+    if (!(win >= (near ? 50 : 30) && win <= 50 &&
+          loss <= (near ? -50 : -30) && loss >= -50)) throw Error(`Mismatch at ${mmr} vs ${opp}`);
     pairs++;
   }
 }
 console.log("Pass: mature minimum, maximum and sign for",pairs,"rating pairs");
+
+// The distant-match minimum is applied before existing streak bonuses.
+close(humanDelta({ ...player(4007.7,6), streak:5 },2224.8,true,1),48);
+close(humanDelta({ ...player(2224.8,6), streak:-2 },4007.7,false,1),-34.5);
 
 // All nonempty binary result sequences of length <= 12. The independent
 // oracle reads the suffix of the history, rather than using prior streak.

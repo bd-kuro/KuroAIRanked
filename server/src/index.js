@@ -71,9 +71,9 @@ const isRanked = (b) => b.s_wins + b.s_losses >= PLACEMENTS;
 // Placement games are worth 300 to 500 each: 400 against an equal opponent, more for an upset, never
 // less than 300. After that every game
 // moves you at least 50 when the opponent is within two ranks (Gold 1 to Gold 3 is two ranks) and at
-// least 25 when they are further away (except a win over someone far below you), and a streak of three or more in either direction makes each
+// least 30 when they are further away, and a streak of three or more in either direction makes each
 // game count for more: +15% a game, up to +60%.
-const PLACEMENT_MIN = 300, PLACEMENT_MAX = 500, MIN_NEAR = 50, MIN_FAR = 25, START_MMR = 2600;
+const PLACEMENT_MIN = 300, PLACEMENT_MAX = 500, MIN_NEAR = 50, MIN_FAR = 30, START_MMR = 2600;
 // ---- leagues are fixed MMR lines (1.7.1): Korea's league lines (Blizzard's 1v1 MMR ranges, 2022
 // season 3). Cross a line and the league changes straight away. The ladder is fresh for everyone, so
 // the first to climb get there first. Grandmaster is not a line: it is the top 50 of the ladder,
@@ -180,11 +180,9 @@ function humanDelta(p, oppMmr, won, seasonNo, bot = false) {
   }
   const raw = playerK(p.s_wins + p.s_losses, seasonNo) * surprise;
   if (bot) return won ? raw : -raw;
-  // The minimum: 50 within two ranks, 25 further apart. One exception: beating someone more than two
-  // ranks BELOW you is worth only what the odds say, or whoever is on top could farm weaker players
-  // and climb without end.
+  // Both outcomes have a minimum, including an expected win against a lower-ranked friend.
   const gap = tierIndex(p.mmr) - tierIndex(oppMmr);
-  const floor = Math.abs(gap) <= 2 ? MIN_NEAR : won && gap > 2 ? 0 : MIN_FAR;
+  const floor = Math.abs(gap) <= 2 ? MIN_NEAR : MIN_FAR;
   let mag = Math.max(raw, floor);
   if (!placement) {
     const run = won ? (p.streak > 0 ? p.streak + 1 : 1) : (p.streak < 0 ? -p.streak + 1 : 1);
