@@ -13,3 +13,49 @@ on every push to `main`; the database and its tables create themselves on the fi
 - `wrangler.jsonc` Cloudflare settings
 
 Check it is alive: open `<your address>/health`. `behind_minutes` should stay at 0 or 1.
+
+## Ko-fi monthly subscription
+
+The shared ladder and the desktop app require an active monthly license. Public read-only routes (`/health`, `/ladder`, `/roster`, `/world`, `/profile`, `/scene`, `/clans`) stay open. Player routes (`/register`, `/ping`, `/queue`, `/result`, and the rest of the signed-in API) need a valid license key, device fingerprint and session.
+
+Ko-fi cannot tell us when a membership ends, so each subscription payment sets `paid_until` to now + 32 days (31-day month + 1-day grace). Access stops automatically after that. One license is bound to one device: activating on a second PC takes the slot and the first session stops working.
+
+Tables are created on first use in the existing D1 database. No separate migration command is required.
+
+### Secrets (do not commit these)
+
+From `server/`:
+
+```
+npx wrangler secret put KOFI_VERIFICATION_TOKEN
+npx wrangler secret put ADMIN_API_KEY
+```
+
+Paste the verification token from Ko-fi → Settings → API / Webhooks. Choose a long random `ADMIN_API_KEY` for grant / inspect / revoke.
+
+Existing owner tools that already use `ADMIN_KEY` keep working. License admin routes accept `ADMIN_API_KEY` (preferred) or `ADMIN_KEY`.
+
+### Ko-fi webhook URL
+
+Paste this into Ko-fi webhooks:
+
+`https://kuroairanked.bd-enryu.workers.dev/webhooks/kofi`
+
+Ko-fi sends `POST` `application/x-www-form-urlencoded` with a `data` JSON field. Only `type === "Subscription"` or `is_subscription_payment === true` creates or renews a license.
+
+### Buyer claim flow
+
+After paying, the buyer opens the app, then either:
+
+1. Claims with the email on the Ko-fi receipt (`POST /license/claim`), or
+2. Asks the owner to look up the key (`POST /admin/license/inspect` with `x-admin-key`) and types the key into the lockout screen.
+
+Owner tools (header `x-admin-key: <ADMIN_API_KEY>`):
+
+- `POST /admin/license/grant` `{ email?, days?, key?, note? }`
+- `POST /admin/license/inspect` `{ key? , email? }`
+- `POST /admin/license/revoke` `{ key? , email? }`
+- `POST /admin/license/unbind` `{ key? , email? }`
+- `POST /admin/licenses` list recent licenses
+
+Do not deploy secrets from a pull request. Set them on the Worker after merge.

@@ -60,7 +60,8 @@ try:
     if not wait(lambda: "ok" in http(SVC + "/health", timeout=3), 120, 0.5):
         raise SystemExit("the service did not start: " + open(os.path.join(tmp, "svc.log")).read()[-600:])
     open(os.path.join(data, "mode.json"), "w").write(json.dumps({"online": True}))
-    env = dict(os.environ, KL_ONLINE_URL=SVC, KL_DATA=data, KL_NO_DISCORD="1", PYTHONPATH=APP, KL_ROOT=root, KL_NO_CONVOS="1")
+    env = dict(os.environ, KL_ONLINE_URL=SVC, KL_DATA=data, KL_NO_DISCORD="1", PYTHONPATH=APP, KL_ROOT=root, KL_NO_CONVOS="1",
+               KL_LICENSE_KEY=os.environ.get("KL_LICENSE_KEY") or "KURO-TEST-TEST-TEST-TEST")
     env.pop("KL_NO_WORLD", None)
     procs.append(subprocess.Popen([sys.executable, "-m", "kuroladder", "--no-window"], env=env, cwd=APP, stdout=open(os.path.join(tmp, "app.log"), "a"), stderr=subprocess.STDOUT))
     port = wait(lambda: int(open(os.path.join(data, "app.port")).read().strip()) if urllib.request.urlopen("http://127.0.0.1:%d/api/ping" % int(open(os.path.join(data, "app.port")).read().strip())) else None, 60, 0.25)

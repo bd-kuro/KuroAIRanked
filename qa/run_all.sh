@@ -5,7 +5,7 @@
 # not running; never talks to the live service. Logs go to qa/out/. Exit code 0 only if everything passed.
 cd "$(dirname "$0")" || exit 2
 mkdir -p out
-export KL_NO_WORLD=1 KL_NO_DISCORD=1 KL_ONLINE_URL=http://127.0.0.1:${QA_SERVICE_PORT:-8799}
+export KL_NO_WORLD=1 KL_NO_DISCORD=1 KL_ONLINE_URL=http://127.0.0.1:${QA_SERVICE_PORT:-8799} KL_LICENSE_KEY="${KL_LICENSE_KEY:-KURO-TEST-TEST-TEST-TEST}"
 Q=""; [ -n "$QA_QUICK" ] && Q="--quick"
 fail=0
 run() {      # name, command...

@@ -30,7 +30,20 @@ def http(url, body=None, headers=None, timeout=20):
         return dict(http=e.code, **json.loads(e.read().decode("utf-8", "replace") or "{}"))
 
 
-svc = lambda path, body=None, token=None: http(SVC + path, body, {"Authorization": "Bearer " + token} if token else {"x-admin-key": "test"})
+def _lic():
+    import json as _j, urllib.request as _u
+    body = _j.dumps(dict(key="KURO-TEST-TEST-TEST-TWO", fingerprint="qahelperdevice0001")).encode()
+    req = _u.Request(SVC + "/license/activate", data=body, headers={"Content-Type": "application/json"})
+    d = _j.loads(_u.urlopen(req, timeout=10).read().decode())
+    return {"X-Kuro-License": d["key"], "X-Kuro-Device": d["fingerprint"], "X-Kuro-Session": d["session"]}
+_LIC = None
+def svc(path, body=None, token=None):
+    global _LIC
+    if _LIC is None:
+        _LIC = _lic()
+    h = dict(_LIC)
+    h.update({"Authorization": "Bearer " + token} if token else {"x-admin-key": "test"})
+    return http(SVC + path, body, h)
 get = lambda ep: http(base + "api/" + ep)
 post = lambda ep, body: http(base + "api/" + ep, body)
 checks = []
@@ -60,7 +73,8 @@ try:
         else:
             raise SystemExit("the service did not start: " + open(os.path.join(tmp, "svc.log")).read()[-600:])
         open(os.path.join(data, "mode.json"), "w").write(json.dumps({"online": True}))
-    env = dict(os.environ, KL_ONLINE_URL=SVC, KL_DATA=data, KL_NO_DISCORD="1", PYTHONPATH=APP, KL_ROOT=root, KL_NO_CONVOS="1")
+    env = dict(os.environ, KL_ONLINE_URL=SVC, KL_DATA=data, KL_NO_DISCORD="1", PYTHONPATH=APP, KL_ROOT=root, KL_NO_CONVOS="1",
+               KL_LICENSE_KEY=os.environ.get("KL_LICENSE_KEY") or "KURO-TEST-TEST-TEST-TEST")
     env.pop("KL_NO_WORLD", None)
 
     def start_app():

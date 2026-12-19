@@ -10,6 +10,7 @@ import time
 import urllib.request
 
 os.environ.setdefault("KL_ONLINE_URL", "http://127.0.0.1:8799")
+os.environ.setdefault("KL_LICENSE_KEY", "KURO-TEST-TEST-TEST-TEST")
 
 
 def _service_up():

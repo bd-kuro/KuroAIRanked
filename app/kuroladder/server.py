@@ -37,6 +37,7 @@ from . import clans as clans_mod
 from .core import LEAGUE_NAMES, MAP_NAMES, REGION_NAMES, MAPS, VERSION, app_root, data_dir
 from .game import Ladder
 from .online import OnlineLadder, online_wanted, set_online_wanted
+from . import license as license_mod
 from .roster import STYLE_NAMES
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -87,7 +88,7 @@ def dev_call(path, body):
 MAX_NUM = 2 ** 53
 INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture")
 TEXT_FIELDS = ("name", "league", "race", "region", "matchup", "build", "mode", "which", "code", "where", "mime", "data", "kind",
-               "start", "what", "channel", "text", "q", "medal", "around", "game")
+               "start", "what", "channel", "text", "q", "medal", "around", "game", "key", "email")
 
 
 def num(v, default=0):
@@ -276,12 +277,15 @@ class Handler(BaseHTTPRequestHandler):
         L = LADDER
         if name == "ping":
             return dict(ok=True, version=VERSION, brand=BRAND, stamp=STAMP, pid=os.getpid())
+        if name == "license":
+            return license_mod.view()
         if name == "state":
             L.tick()
             out = L.state()
             c = dev_cfg()
             out["dev"] = bool(c.get("admin_key"))
             out["native"] = _native_ok()
+            out["license"] = license_mod.view()
             return out
         if name == "dev_games":
             return dev_call("/admin/games", dict(name=q.get("name") or ""))
@@ -386,7 +390,17 @@ class Handler(BaseHTTPRequestHandler):
         if name == "settings":
             L.save_settings(b)
             return L.state()
+        if name == "license_activate":
+            license_mod.activate(b.get("key"))
+            return license_mod.view()
+        if name == "license_claim":
+            license_mod.claim(b.get("email"))
+            return license_mod.view()
+        if name == "license_check":
+            license_mod.check(force=True)
+            return license_mod.view()
         if name == "queue":
+            license_mod.require()
             return dict(current=L.find_match(b.get("mode") or "ranked", b.get("race"), b.get("opts") if isinstance(b.get("opts"), dict) else {}))
         if name == "launch":
             return dict(current=L.launch())
@@ -671,6 +685,10 @@ def main(open_window=True, port=None):
     except Exception:
         pass
     log(f"starting {APP_NAME} {VERSION} python {sys.version.split()[0]} root {app_root()}")
+    try:
+        license_mod.check()
+    except Exception:
+        pass
     LADDER = make_ladder()
     if os.environ.get("KL_NO_DISCORD") != "1":
         PRESENCE = discord_mod.Presence()

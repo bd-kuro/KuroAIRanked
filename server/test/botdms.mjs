@@ -220,10 +220,14 @@ assert.equal(new Set(texts).size, texts.length, "no repeats: " + JSON.stringify(
 if (fs.existsSync("/tmp/oldsrv/index.js")) {
   const oldW = (await import("/tmp/oldsrv/index.js")).default;
   const newW = (await import("../src/index.js")).default;
-  const env2 = { DB: makeDB(), ADMIN_KEY: "test", MIN_GAME_S: "0" };
+  const env2 = { DB: makeDB(), ADMIN_KEY: "test", ADMIN_API_KEY: "test-admin-api-key", KOFI_VERIFICATION_TOKEN: "kofi-test-token", MIN_GAME_S: "0" };
   const hit = async (w, path, body, t) => { const realNow = Date.now; Date.now = () => t * 1000; try {
     const headers = { "content-type": "application/json", "x-admin-key": "test", "user-agent": "KuroLadder/9.9.9" };
     if (body && body.token) headers.authorization = "Bearer " + body.token;
+    if (w === newW && body !== undefined && !String(path).startsWith("/admin")) {
+      const { ensureTestLicense, licenseHeaderMap } = await import("./harness.mjs");
+      Object.assign(headers, licenseHeaderMap(await ensureTestLicense(env2, t)));
+    }
     const res = await w.fetch(new Request("http://test" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) }), env2, { waitUntil() {} });
     return { status: res.status, data: await res.json().catch(() => null) }; } finally { Date.now = realNow; } };
   await hit(oldW, "/admin/tick", { now: T0, steps: 1440 }, T0);
@@ -238,7 +242,7 @@ if (fs.existsSync("/tmp/oldsrv/index.js")) {
   await hit(newW, "/admin/tick", { now: t2 + 60, steps: 1 }, t2 + 60);
   assert.equal(s2("SELECT value FROM meta WHERE key='schema'")[0].value, "12");
   const after = s2("SELECT name, sql FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite%' ORDER BY name");
-  assert.deepEqual(after.filter((x) => !["scene", "bot_dms", "bot_dms_pid"].includes(x.name)), before, "nothing else changes");
+  assert.deepEqual(after.filter((x) => !["scene", "bot_dms", "bot_dms_pid", "licenses", "licenses_email", "kofi_events"].includes(x.name)), before, "nothing else changes");
   assert.ok(after.some((x) => x.name === "bot_dms") && after.some((x) => x.name === "bot_dms_pid"));
   assert.equal((await hit(oldW, "/ladder", undefined, t2 + 70)).status, 200, "the old worker still reads it (rollback)");
   assert.equal((await hit(oldW, "/ping", { token: reg2.data.token, status: { s: "idle" } }, t2 + 80)).status, 200);

@@ -1,16 +1,17 @@
 // Apps before 1.9.3 must never be sent the Grandmaster list. node --no-warnings server/test/oldapps.mjs
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { makeEnv, call, advance } from "./harness.mjs";
+import { makeEnv, call, advance, ensureTestLicense, licenseHeaderMap } from "./harness.mjs";
 const T0 = Date.UTC(2027, 0, 2, 5) / 1000;
 const env = makeEnv();
 await advance(env, T0);
 const tok = (await call(env, "/register", { name: "Old", race: "zerg" }, { now: T0 + 60 })).data.token;
 await advance(env, T0 + 26 * 3600);
+const lic = await ensureTestLicense(env, T0);
 async function as(ua, path, body) {
   const realNow = Date.now; Date.now = () => (T0 + 26 * 3600 + 300) * 1000;
   try {
-    const headers = { "content-type": "application/json", "user-agent": ua, authorization: "Bearer " + tok };
+    const headers = { "content-type": "application/json", "user-agent": ua, authorization: "Bearer " + tok, ...licenseHeaderMap(lic) };
     const res = await worker.fetch(new Request("http://test" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) }), env, { waitUntil() {} });
     return await res.json();
   } finally { Date.now = realNow; }

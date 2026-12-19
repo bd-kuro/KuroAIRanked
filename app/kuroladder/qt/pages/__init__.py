@@ -23,7 +23,7 @@ def import_all():
     if _loaded:
         return
     _loaded = True
-    for name in ('chat', 'clans', 'dev', 'events', 'friends', 'friendsbar', 'inbox', 'ladder', 'learn', 'matches', 'orgs', 'play', 'profile', 'settings', 'social_kit', 'stats'):
+    for name in ('chat', 'clans', 'dev', 'events', 'friends', 'friendsbar', 'inbox', 'ladder', 'learn', 'lockout', 'matches', 'orgs', 'play', 'profile', 'settings', 'social_kit', 'stats'):
         try:
             importlib.import_module(__name__ + "." + name)
         except Exception:

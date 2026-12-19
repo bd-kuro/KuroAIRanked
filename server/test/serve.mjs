@@ -3,7 +3,10 @@
 // then start the app with KL_ONLINE_URL=http://127.0.0.1:8799
 import http from "node:http";
 import worker from "../src/index.js";
-import { makeEnv, advance } from "./harness.mjs";
+import { makeEnv, advance, ensureTestLicense, call } from "./harness.mjs";
+async function callGrantHelper(env, now) {
+  await call(env, "/admin/license/grant", { email: "helper@example.com", days: 400, note: "qa helper", key: "KURO-TEST-TEST-TEST-TWO" }, { now });
+}
 
 const port = Number(process.argv[2]) || 8799;
 // KL_FAKE_AI=1 gives the service a stand-in for Workers AI (canned lines, no network), so the bots' conversations
@@ -40,6 +43,9 @@ const env = makeEnv({ ...(process.env.KL_FAKE_AI ? { AI: fakeAI } : {}), ...(pro
 const start = Math.floor(Date.now() / 1000);
 if (process.env.KL_FAKE_AI) for (let k = 8; k > 0; k--) await advance(env, start - k * 240);
 await advance(env, start);
+const testLic = await ensureTestLicense(env, start);
+await callGrantHelper(env, start);
+console.log("test license", testLic.key);
 setInterval(() => advance(env, Math.floor(Date.now() / 1000)).catch((e) => console.error(e)), 60000);
 http.createServer(async (req, res) => {
   const chunks = [];

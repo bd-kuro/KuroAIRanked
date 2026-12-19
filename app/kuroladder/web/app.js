@@ -102,11 +102,32 @@ window.addEventListener("hashchange", render);
 
 async function refreshState() { if (!S.maps) S.maps = (await api("maps")).maps; S.update = await api("update").catch(() => null); S.state = await api("state"); if (S.race == null) S.race = S.state.player.race; drawRail(); drawFbar().catch(() => {}); return S.state; }
 
+function showLockout(lic) {
+  lic = lic || {};
+  const kofi = lic.kofi || "https://ko-fi.com/xkuroge";
+  $("#rail").style.display = "none"; $("#fbar").style.display = "none";
+  $("#page").innerHTML = `<div class="panel"><h1>Subscription required</h1>
+    <p>${esc(lic.error || "A monthly Ko-fi subscription is required to use this app.")}</p>
+    <p class="muted">Subscribe or renew on Ko-fi, then enter your license key or claim it with the email you used there.</p>
+    <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a></p>
+    <label class="field">License key<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
+    <div class="row wrap"><button class="btn red" id="locact">Activate key</button></div>
+    <label class="field">Ko-fi email<input id="locemail" maxlength="80" placeholder="you@email.com"></label>
+    <div class="row wrap"><button class="btn" id="locclaim">Claim with email</button></div>
+    <p class="small muted" id="locerr"></p></div>`;
+  const fail = (e) => { const n = $("#locerr"); if (n) n.textContent = e.message || String(e); };
+  $("#locact").onclick = async () => { try { const st = await api("license_activate", { key: $("#lockey").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.error || "Could not activate.")); } catch (e) { fail(e); } };
+  $("#locclaim").onclick = async () => { try { const st = await api("license_claim", { email: $("#locemail").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.error || "Could not claim.")); } catch (e) { fail(e); } };
+}
+
 async function render() {
   S.route = (location.hash.replace(/^#\/?/, "") || "play");
   const [name, arg] = S.route.split("/");
   try {
     if (!S.state) await refreshState();
+    const lic = (S.state && S.state.license) || await api("license").catch(() => ({ ok: false, error: "Could not check the subscription." }));
+    if (!lic.ok) { showLockout(lic); return; }
+    $("#rail").style.display = ""; $("#fbar").style.display = "";
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
     const fn = { dev: pageDev, friends: pageFriends, play: pagePlay, ladder: pageLadder, matches: pageMatches, match: pageMatch, stats: pageStats, learn: pageLearn, orgs: pageSc2Orgs, scene: pageScene, clans: pageClans, clan: pageClan, chat: pageSc2Chat, bfriends: pageSc2BotFriends, events: pageEvents, event: pageEvent, profile: pageProfile, settings: pageSettings, inbox: pageInbox }[name] || pagePlay;
