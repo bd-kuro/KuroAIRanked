@@ -1,6 +1,6 @@
 """API fuzz: every GET and POST route of the local server with missing, wrong-typed and huge parameters.
 Nothing may answer 500 or hang, a refusal must be a 400 with a readable message, and the app must still work after."""
-import json, re, sys, time
+import json, os, re, sys, time
 from common import App, Report, start_service, APP
 
 SRC = open(APP + "/kuroladder/server.py", encoding="utf-8").read()
@@ -10,7 +10,8 @@ ROUTE = re.compile(r'if name == "(\w+)"')
 GETS, POSTS = ROUTE.findall(GET_SRC), ROUTE.findall(POST_SRC)
 GET_PARAMS = sorted(set(re.findall(r'q\.get\("(\w+)"', GET_SRC) + re.findall(r'q\["(\w+)"\]', GET_SRC)))
 POST_PARAMS = sorted(set(re.findall(r'b\.get\("(\w+)"', POST_SRC)))
-WHATS = sorted(set(re.findall(r'what(?:\) in \(| == )"?\(?"([a-z_]+)"', POST_SRC + open(APP + "/kuroladder/dota/ladder.py").read() + open(APP + "/kuroladder/social_sc2.py").read()))
+HAS_DOTA = os.path.exists(APP + "/kuroladder/dota/ladder.py")     # the app is SC2-only since 2.0.1.4
+WHATS = sorted(set(re.findall(r'what(?:\) in \(| == )"?\(?"([a-z_]+)"', POST_SRC + (open(APP + "/kuroladder/dota/ladder.py").read() if HAS_DOTA else "") + open(APP + "/kuroladder/social_sc2.py").read()))
               | {"say", "seen", "request", "accept", "decline", "remove", "invite", "kick", "leave", "join", "play", "enter", "nope"})
 HUGE = "A" * 200000
 NASTY = ["", " ", "abc", "-1", "0", "999999999999999999999999", "1.5", "NaN", "null", "<img src=x onerror=alert(1)>", "\U0001F600" * 50, "w:abc", "w:", "w:999999", "../../etc/passwd", "%00", "B" * 6000]      # (a longer URL than 64K is refused by Python's own server with a 414)
@@ -27,7 +28,7 @@ def run(mode):
     try:
         if mode != "unregistered":
             a.onboard()
-        if mode == "owner":
+        if mode == "owner" and HAS_DOTA:
             a.post("dota_onboard", dict(name="Kuro", start="new"))
         n, slow = 0, []
 
@@ -83,7 +84,7 @@ def run(mode):
                     check("POST", ep, dict(what=w, channel="party", text="hi"))
                     check("POST", ep, dict(what=w, channel=5, text="hi"))
             # whatever state the fuzz left behind (a found match, a cup), clear it so later routes get the common path too
-            for clean in ("cancel", "dismiss") + (("dota_cancel", "dota_dismiss") if mode == "owner" else ()):
+            for clean in ("cancel", "dismiss") + (("dota_cancel", "dota_dismiss") if mode == "owner" and HAS_DOTA else ()):
                 a.raw("POST", clean, {})
         for k in ("fullscreen", "keep_open", "sc2_path", "veto_map", "maps_off", "browser", "discord_webhook", "display_mode", "gamma", "window_size", "confine_cursor", "search_feel"):
             for v in JVALS:
@@ -102,7 +103,7 @@ def run(mode):
             R.ok(False, "slow (%ss): %s" % (dt, tag))
         # the app must still be healthy and its saved state sane
         for ep in ["state", "ladder", "matches", "stats", "profile?id=0", "friends", "events", "inbox", "sc2_social", "sc2_orgs", "learn_me", "maps"] + \
-                  (["dota", "dota_ladder", "dota_social", "dota_cup", "dota_teams", "dota_stats", "dota_matches", "dota_learn"] if mode == "owner" else []):
+                  (["dota", "dota_ladder", "dota_social", "dota_cup", "dota_teams", "dota_stats", "dota_matches", "dota_learn"] if mode == "owner" and HAS_DOTA else []):
             code, out, dt = a.raw("GET", ep)
             R.ok(code == 200, "after the fuzz GET %s -> %s %s" % (ep, code, str(out)[:200]))
         st = a.get("state")

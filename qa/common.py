@@ -71,7 +71,8 @@ class App:
             with open(os.path.join(self.root, "dev.json"), "w") as f:
                 json.dump({"dota": True, "admin_key": "qa-local-key-not-a-real-one-0123456789"}, f)
             self.dota_root = fake_dota_root(self.tmp)
-            if dota_days is not None and not os.path.exists(os.path.join(self.data, "dota.db")):
+            # the app is SC2-only since 2.0.1.4: no Dota package, nothing to seed
+            if dota_days is not None and os.path.isdir(os.path.join(APP, "kuroladder", "dota")) and not os.path.exists(os.path.join(self.data, "dota.db")):
                 self.seed_dota(dota_days, bare=dota_bare)
         if mode in ("shared", "unregistered"):
             with open(os.path.join(self.data, "mode.json"), "w") as f:

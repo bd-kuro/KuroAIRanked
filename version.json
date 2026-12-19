@@ -1,7 +1,7 @@
 {
- "version": "2.0.1.4",
- "notes": "SC2-only app. Faster ladder and Stats views, improved table layouts, more accurate replay statistics and ranked fixes.",
+ "version": "2.0.1.5",
+ "notes": "SC2 bots: DT rushes no longer float thousands of minerals (zealots, then a normal game), proxy barracks builds add barracks at home instead of banking, ravagers and blink stalkers keep fighting while their spells cool down, a late rage quit now happens, flying buildings stop re-picking landing spots. Ranked friend games count for Grandmaster activity.",
  "file": "update/KuroLadder_update.zip",
- "size": 781487,
- "sha256": "197d012fafb12be4420ac07cbca0d8e91c24d1ecbea5b1c16949cc6c4c13331d"
+ "size": 786829,
+ "sha256": "5bd19715e179fdc45e036e7b6bc106a7113118c7af666c45c36ec978d9028558"
 }

@@ -123,7 +123,9 @@ async function gmMembers(env, t, ranked) {
   }
   g.m ||= {}; g.out ||= {};
   const since = t - GM_KEEP_DAYS * 86400;
-  const games = async (id) => ((await first(env, "SELECT COUNT(*) AS n FROM games WHERE a=?1 AND b>0 AND winner<>0 AND ts>?2", id, since)) || {}).n || 0;
+  // every ranked game counts, on either side of the row: ranked friend games too (the loser of one is stored as b)
+  const games = async (id) => ((await first(env, "SELECT (SELECT COUNT(*) FROM games WHERE a=?1 AND winner<>0 AND ts>?2) + " +
+    "(SELECT COUNT(*) FROM games WHERE b=?1 AND a<>?1 AND winner<>0 AND ts>?2) AS n", id, since)) || {}).n || 0;
   for (const k of Object.keys(g.out)) if (!byId.has(Number(k)) || await games(Number(k)) >= GM_KEEP_GAMES) delete g.out[k];
   for (const k of Object.keys(g.m)) {
     const id = Number(k);

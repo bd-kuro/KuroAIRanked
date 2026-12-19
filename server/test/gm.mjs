@@ -35,8 +35,11 @@ assert.ok(L.gm_ids.includes(outsider) && L.gm_ids.length === 50 && L.gm_ids.incl
 exec("UPDATE player_races SET mmr=9000 WHERE player_id=?", pid); exec("UPDATE players SET mmr=9000 WHERE id=?", pid);
 t = T0 + 24 * 86400 + 3 * 3600; await advance(env, t); L = await lines();
 assert.ok(!L.gm_ids.includes(-pid) && L.gm_ids.length >= 40, "inactive member should be out: " + JSON.stringify(sql(env, "SELECT value FROM meta WHERE key='gm'")).slice(0, 200));
-// 15 games later: back in at the next draw
-for (let i = 0; i < 15; i++) await game();
+// 15 games later: back in at the next draw. Ranked friend games count too, also the ones lost (stored with the player as b)
+for (let i = 0; i < 8; i++) await game();
+const friendId = -999;
+for (let i = 0; i < 7; i++) exec("INSERT INTO games (ts,a,b,winner,map,dur,a_mmr,b_mmr,delta,note) VALUES (?,?,?,?,?,?,?,?,?,?)",
+  t + i, friendId, -pid, friendId, "Test", 600, 6000, 9000, 50, "friend game");
 exec("UPDATE player_races SET mmr=9000 WHERE player_id=?", pid); exec("UPDATE players SET mmr=9000 WHERE id=?", pid);
 t = Math.floor(t / 86400) * 86400 + 86400 + 8 * 3600; await advance(env, t); L = await lines();
 assert.ok(L.gm_ids.includes(-pid), "active again, should be back");

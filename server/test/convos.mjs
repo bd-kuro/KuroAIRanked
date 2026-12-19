@@ -320,7 +320,9 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   const py = new URL("../../app/kuroladder/convos.py", import.meta.url);
   if (fs.existsSync(py)) {
     const src = fs.readFileSync(py, "utf8"), cut = src.indexOf('"dota": [');
-    for (const [g, part] of [["sc2", src.slice(0, cut)], ["dota", src.slice(cut)]]) {
+    // the app is SC2-only since 2.0.1.4: convos.py may no longer carry a Dota set
+    const parts = cut < 0 ? [["sc2", src]] : [["sc2", src.slice(0, cut)], ["dota", src.slice(cut)]];
+    for (const [g, part] of parts) {
       const scripts = [...part.matchAll(/^\s+"(A: .*)",$/gm)].map((m) => m[1].split(" / ").map((p) => ({ who: p[0], text: p.slice(3) })));
       assert.equal(scripts.length, 24, g);
       for (const s of scripts) assert.ok(!/another game/.test(vocabulary(g, s)), g + ": " + vocabulary(g, s) + " in " + s[0].text);

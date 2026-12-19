@@ -103,7 +103,7 @@ def test_smart_replies_and_fallback(monkeypatch):
         monkeypatch.delenv("KL_NO_WORLD", raising=False)
         s.service_answer = lambda p: dict(text="ley lines again, 14 min of pain")
         from kuroladder import server as _srv
-        monkeypatch.setattr(_srv, "dev_cfg", lambda: {})
+        monkeypatch.setattr(_srv, "dev_cfg", lambda: {"owner": True})
         assert s.smart_on(), "on by default on the owner's copy (dev.json)"
         monkeypatch.setattr(_srv, "dev_cfg", lambda: {})
         assert not s.smart_on(), "off by default on a friend's copy"
