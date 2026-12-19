@@ -3,6 +3,7 @@
 Pages only use these (plus plain Qt layouts), so the whole app keeps one look. Art (league emblems, trophies, the
 pro mark, the name-tile pictures) is the same vector art as before, drawn with QtSvg."""
 import math
+import os
 import time
 from datetime import datetime
 
@@ -924,6 +925,87 @@ def _load_image(url, cb):
     win.api._run(fetch, ok, lambda _e: None, owner if isinstance(owner, QWidget) else None)
 
 
+# ============================================================================ custom rank emblems (assets/ranks)
+RANK_ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "ranks")
+RANK_LEAGUES = ("bronze", "silver", "gold", "platinum", "diamond", "masters")
+_RANK_PIX = {}
+
+
+def rank_icon_name(rank_name, tier=None):
+    """Asset name for a rank: 'bronze_3' ... 'masters_1', 'grandmaster', 'unranked'.
+    Accepts a league key ('diamond'), a label ('Diamond 2') or None. Grandmaster has no divisions."""
+    raw = str(rank_name or "unranked").strip().lower()
+    if raw.startswith("(gm)") or raw == "grandmaster":
+        return "grandmaster"
+    parts = raw.replace("-", " ").replace("_", " ").split()
+    lg = parts[0] if parts else "unranked"
+    if tier is None and len(parts) > 1 and parts[1].isdigit():
+        tier = parts[1]
+    if lg == "grandmaster":
+        return "grandmaster"
+    if lg not in RANK_LEAGUES:
+        return "unranked"
+    try:
+        t = int(tier) if tier not in (None, "", 0, "0") else 3
+    except (TypeError, ValueError):
+        t = 3
+    if t not in (1, 2, 3):
+        t = 3
+    return f"{lg}_{t}"
+
+
+def rank_icon_path(rank_name, tier=None):
+    """Full path of the 512px PNG emblem for a rank, or None if the file is missing."""
+    p = os.path.join(RANK_ASSET_DIR, rank_icon_name(rank_name, tier) + ".png")
+    return p if os.path.isfile(p) else None
+
+
+def get_rank_pixmap(rank_name, size=64, tier=None, dpr=1.0):
+    """The rank emblem as a QPixmap scaled to size logical px (sharp on high-DPI screens), or None if missing."""
+    path = rank_icon_path(rank_name, tier)
+    if not path:
+        return None
+    size = int(size)
+    dpr = float(dpr or 1.0)
+    key = (path, size, round(dpr, 3))
+    pm = _RANK_PIX.get(key)
+    if pm is None:
+        src = QPixmap(path)
+        if src.isNull():
+            return None
+        px = max(1, int(round(size * dpr)))
+        pm = src.scaled(px, px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        _RANK_PIX[key] = pm
+    return pm
+
+
+class RankIcon(QWidget):
+    """Shows a custom rank emblem PNG at a fixed size."""
+
+    def __init__(self, league, tier, size, tip=None):
+        super().__init__()
+        self.league, self.tier = league, tier
+        w, h = size if isinstance(size, tuple) else (size, size)
+        self.side = min(w, h)
+        self.setFixedSize(w, h)
+        if tip:
+            self.setToolTip(tip)
+
+    def paintEvent(self, e):
+        try:
+            dpr = self.devicePixelRatioF()
+        except Exception:
+            dpr = 1.0
+        pm = get_rank_pixmap(self.league, self.side, self.tier, dpr)
+        if pm is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        lw, lh = pm.width() / dpr, pm.height() / dpr
+        p.drawPixmap(QRectF((self.width() - lw) / 2, (self.height() - lh) / 2, lw, lh), pm, QRectF(pm.rect()))
+
+
 def emblem_svg(league, tier=None, size=64):
     c = league_color(league)
     if league in (None, "", "unranked"):
@@ -941,7 +1023,12 @@ def emblem_svg(league, tier=None, size=64):
 
 
 def emblem(league, tier=None, size=64):
-    return Svg(emblem_svg(league, tier, size), size, tip=LNAME.get(league or "unranked", cap(league or "")))
+    """League emblem: the custom rank PNG from qt/assets/ranks, or the old vector shard mark if it is missing."""
+    tip = LNAME.get(league or "unranked", cap(league or ""))
+    side = min(size) if isinstance(size, tuple) else size
+    if get_rank_pixmap(league, side, tier) is not None:
+        return RankIcon(league, tier, size, tip)
+    return Svg(emblem_svg(league, tier, size), size, tip=tip)
 
 
 TROPHY_KIND = dict(cup="Kuro Cup", major="Kuro Major", pro="Pro Cup", pro_player="Pro Cup", challengers="Challengers",

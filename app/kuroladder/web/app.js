@@ -40,8 +40,31 @@ const signed = (n) => (n > 0 ? "+" : "") + Math.round(n);
 const pct = (w, l) => (w + l ? Math.round((100 * w) / (w + l)) + "%" : "–");
 
 /* League emblem: an original shard mark. More shards = higher tier inside the league. */
+function emblemFallback(img) {
+  try {
+    const nm = (img.getAttribute("src") || "").replace(/^.*ranks\//, "").replace(/\.png.*$/, "");
+    const m = nm.match(/^([a-z]+)(?:_(\\d))?$/);
+    const lg = m ? m[1] : "unranked"; const t = m && m[2] ? +m[2] : null;
+    emblem._svgOnly = true;
+    const html = emblem(lg, t, +img.getAttribute("width") || 64);
+    emblem._svgOnly = false;
+    img.outerHTML = html;
+  } catch (e) { emblem._svgOnly = false; }
+}
+function rankIconName(league, tier) {
+  const lg = String(league || "unranked").toLowerCase();
+  if (lg === "grandmaster") return "grandmaster";
+  if (!["bronze", "silver", "gold", "platinum", "diamond", "masters"].includes(lg)) return "unranked";
+  const t = [1, 2, 3].includes(+tier) ? +tier : 3;
+  return lg + "_" + t;
+}
 function emblem(league, tier, size) {
   size = size || 64; const c = LCOLOR[league] || LCOLOR.unranked;
+  // Custom rank emblem PNG (web/ranks). If it fails to load, the old vector shard mark is drawn instead.
+  if (!emblem._svgOnly) {
+    const nm = rankIconName(league, tier);
+    return '<img class="rank-emblem" src="ranks/' + nm + '.png" width="' + size + '" height="' + size + '" alt="' + esc(LNAME[league] || "Unranked") + '" draggable="false" style="object-fit:contain;vertical-align:middle" onerror="emblemFallback(this)">';
+  }
   if (league === "unranked") return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-label="Unranked"><path d="M32 5 56 20v24L32 59 8 44V20Z" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/><text x="32" y="41" text-anchor="middle" font-family="Dela, sans-serif" font-size="24" fill="${c}">?</text></svg>`;
   const shards = league === "grandmaster" ? 5 : 4 - (tier || 3);
   let inner = "";
