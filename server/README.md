@@ -47,8 +47,10 @@ Ko-fi sends `POST` `application/x-www-form-urlencoded` with a `data` JSON field.
 
 After paying, the buyer opens the app, then either:
 
-1. Claims with the email on the Ko-fi receipt (`POST /license/claim`), or
-2. Asks the owner to look up the key (`POST /admin/license/inspect` with `x-admin-key`) and types the key into the lockout screen.
+1. Claims with **both** the email and the Ko-fi transaction ID from the receipt (`POST /license/claim` `{ email, kofi_transaction_id, fingerprint }`), or
+2. Types the license key into the lockout screen.
+
+Email alone is not enough to claim a key. If the license is already bound to another PC, claim returns `device_limit_reached`; the owner can `POST /admin/license/unbind` for a legitimate machine switch.
 
 Owner tools (header `x-admin-key: <ADMIN_API_KEY>`):
 

@@ -88,7 +88,8 @@ def dev_call(path, body):
 MAX_NUM = 2 ** 53
 INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture")
 TEXT_FIELDS = ("name", "league", "race", "region", "matchup", "build", "mode", "which", "code", "where", "mime", "data", "kind",
-               "start", "what", "channel", "text", "q", "medal", "around", "game", "key", "email")
+               "start", "what", "channel", "text", "q", "medal", "around", "game", "key", "email",
+               "kofi_transaction_id", "transaction_id")
 
 
 def num(v, default=0):
@@ -394,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
             license_mod.activate(b.get("key"))
             return license_mod.view()
         if name == "license_claim":
-            license_mod.claim(b.get("email"))
+            license_mod.claim(b.get("email"), b.get("kofi_transaction_id") or b.get("transaction_id"))
             return license_mod.view()
         if name == "license_check":
             license_mod.check(force=True)

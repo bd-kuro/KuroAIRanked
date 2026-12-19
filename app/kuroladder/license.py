@@ -17,13 +17,21 @@ from .core import VERSION, data_dir
 
 KOFI_URL = "https://ko-fi.com/xkuroge"
 LICENSE_FILE = "license.json"
+LICENSE_CODES = ("subscription_required", "subscription_expired", "device_limit_reached", "revoked")
 LOCK_MESSAGES = {
     "subscription_required": "A monthly Ko-fi subscription is required to use Kuro's AI Ranked System.",
     "subscription_expired": "This subscription has expired. Renew on Ko-fi to keep playing.",
-    "device_limit_reached": "This license is already active on another device. Sharing a key immediately signs the other copy out.",
+    "device_limit_reached": "This license is already active on another device.",
     "revoked": "This license has been revoked.",
     "offline": "Could not reach the license server. Check your internet connection and try again.",
 }
+
+
+def revalidate_ttl():
+    try:
+        return max(30.0, float(os.environ.get("KL_LICENSE_TTL") or 300))
+    except (TypeError, ValueError):
+        return 300.0
 
 
 def _service():
@@ -146,7 +154,7 @@ def _store_activation(r, key=None):
         checked=time.time(),
         ok=True,
         code="",
-        error="",
+        lockout_reason="",
     )
     save(data)
     return data
@@ -160,45 +168,78 @@ def activate(key):
     return _store_activation(r, key)
 
 
-def claim(email):
+def claim(email, kofi_transaction_id):
     email = str(email or "").strip()
+    tx = str(kofi_transaction_id or "").strip()
     if "@" not in email:
         raise LicenseError("Enter the email you used on Ko-fi.", "subscription_required", 400)
-    r = _post("/license/claim", {"email": email, "fingerprint": fingerprint()})
+    if not tx:
+        raise LicenseError("Enter the Ko-fi transaction ID from your receipt.", "subscription_required", 400)
+    r = _post("/license/claim", {"email": email, "kofi_transaction_id": tx, "fingerprint": fingerprint()})
     return _store_activation(r, r.get("key"))
+
+
+def note_denied(code, message=None):
+    """Persist a license failure reported by a gated Worker call."""
+    code = code if code in LICENSE_CODES else "subscription_required"
+    data = load()
+    data.update(ok=False, code=code, lockout_reason=message or LOCK_MESSAGES.get(code, LOCK_MESSAGES["subscription_required"]),
+                checked=time.time(), kofi=KOFI_URL)
+    save(data)
+    return data
+
+
+def _expire_locally(data):
+    paid = float(data.get("paid_until") or 0)
+    if data.get("ok") and paid and time.time() > paid:
+        data.update(ok=False, code="subscription_expired", lockout_reason=LOCK_MESSAGES["subscription_expired"], checked=time.time())
+        save(data)
+    return data
 
 
 def check(force=False):
     """Ask the Worker whether this PC still holds an active license. Returns the saved record."""
     env_key = (os.environ.get("KL_LICENSE_KEY") or "").strip()
-    data = load()
+    data = _expire_locally(load())
     key = env_key or (data.get("key") or "").strip()
     if env_key and env_key != data.get("key"):
         data["key"] = env_key
         save(data)
     if not key:
-        return dict(ok=False, code="subscription_required", error=LOCK_MESSAGES["subscription_required"], kofi=KOFI_URL)
+        out = dict(ok=False, code="subscription_required", lockout_reason=LOCK_MESSAGES["subscription_required"], kofi=KOFI_URL)
+        save({**data, **out, "checked": time.time()})
+        return out
+    if data.get("ok") is False and data.get("code") == "subscription_expired" and not force:
+        data["kofi"] = KOFI_URL
+        return data
     try:
         if not data.get("session") or data.get("fingerprint") != fingerprint() or force or env_key:
             r = activate(key)
             r.update(ok=True, kofi=KOFI_URL)
             return r
         r = _post("/license/status", {"key": key, "fingerprint": fingerprint(), "session": data.get("session")})
-        data.update(ok=True, paid_until=r.get("paid_until") or data.get("paid_until"), checked=time.time(), code="", error="", kofi=KOFI_URL)
+        data.update(ok=True, paid_until=r.get("paid_until") or data.get("paid_until"), checked=time.time(),
+                    code="", lockout_reason="", kofi=KOFI_URL)
         save(data)
         return data
     except LicenseError as e:
-        data.update(ok=False, code=e.code, error=str(e), checked=time.time(), kofi=KOFI_URL)
+        data.update(ok=False, code=e.code, lockout_reason=str(e), checked=time.time(), kofi=KOFI_URL)
         save(data)
         return data
 
 
 def view():
-    data = load()
+    """Structured license state for the UI. Inactive licenses are data, never an API error field."""
+    data = _expire_locally(load())
+    checked = float(data.get("checked") or 0)
+    if not checked or (time.time() - checked) >= revalidate_ttl():
+        data = check(force=bool(data.get("session")))
+        data = _expire_locally(data if isinstance(data, dict) else load())
     ok = bool(data.get("ok"))
     code = data.get("code") or ("" if ok else "subscription_required")
+    reason = "" if ok else (data.get("lockout_reason") or data.get("error") or LOCK_MESSAGES.get(code, LOCK_MESSAGES["subscription_required"]))
     return dict(
-        ok=ok, code=code, error=data.get("error") or ("" if ok else LOCK_MESSAGES.get(code, LOCK_MESSAGES["subscription_required"])),
+        ok=ok, code=code, lockout_reason=reason, message=reason,
         paid_until=data.get("paid_until") or 0, email=data.get("email") or "",
         has_key=bool(data.get("key") or os.environ.get("KL_LICENSE_KEY")),
         kofi=KOFI_URL, fingerprint=fingerprint(),
@@ -208,5 +249,6 @@ def view():
 def require():
     st = check()
     if not st.get("ok"):
-        raise LicenseError(st.get("error") or LOCK_MESSAGES["subscription_required"], st.get("code") or "subscription_required")
+        raise LicenseError(st.get("lockout_reason") or st.get("error") or LOCK_MESSAGES["subscription_required"],
+                           st.get("code") or "subscription_required")
     return st

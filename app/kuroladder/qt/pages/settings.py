@@ -66,7 +66,7 @@ class SettingsPage(Page):
             lcol.addWidget(small("This PC holds the active license for your Ko-fi monthly subscription." + ((" Paid until unix " + str(int(until)) + ".") if until else "")))
         else:
             lcol.addWidget(W.h2("Subscription required"))
-            lcol.addWidget(small(lic.get("error") or "Enter your license key or claim it with your Ko-fi email."))
+            lcol.addWidget(small(lic.get("lockout_reason") or lic.get("message") or "Enter your license key, or claim it with your Ko-fi email and transaction ID."))
         kofi = W.Button("Ko-fi", lambda: __import__("webbrowser").open(lic.get("kofi") or "https://ko-fi.com/xkuroge"))
         manage = W.Button("Enter license", lambda: self.go("lockout"), kind="" if lic.get("ok") else "red")
         lcol.addWidget(W.hbox(kofi, manage, None, spacing=8))

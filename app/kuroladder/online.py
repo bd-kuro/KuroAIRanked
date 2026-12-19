@@ -119,6 +119,12 @@ class Net:
                 msg = f"The shared ladder answered with an error ({e.code})."
             if e.code >= 500:
                 self.ok, self.error = False, msg
+            if e.code == 403 and code in ("subscription_required", "subscription_expired", "device_limit_reached", "revoked"):
+                try:
+                    from . import license as license_mod
+                    license_mod.note_denied(code, msg)
+                except Exception:
+                    pass
             err = NetError(msg, e.code)
             err.code = code
             raise err

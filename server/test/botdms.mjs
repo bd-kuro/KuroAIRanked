@@ -242,7 +242,7 @@ if (fs.existsSync("/tmp/oldsrv/index.js")) {
   await hit(newW, "/admin/tick", { now: t2 + 60, steps: 1 }, t2 + 60);
   assert.equal(s2("SELECT value FROM meta WHERE key='schema'")[0].value, "12");
   const after = s2("SELECT name, sql FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite%' ORDER BY name");
-  assert.deepEqual(after.filter((x) => !["scene", "bot_dms", "bot_dms_pid", "licenses", "licenses_email", "kofi_events"].includes(x.name)), before, "nothing else changes");
+  assert.deepEqual(after.filter((x) => !["scene", "bot_dms", "bot_dms_pid", "licenses", "licenses_email", "licenses_email_uq", "kofi_events", "license_payments"].includes(x.name)), before, "nothing else changes");
   assert.ok(after.some((x) => x.name === "bot_dms") && after.some((x) => x.name === "bot_dms_pid"));
   assert.equal((await hit(oldW, "/ladder", undefined, t2 + 70)).status, 200, "the old worker still reads it (rollback)");
   assert.equal((await hit(oldW, "/ping", { token: reg2.data.token, status: { s: "idle" } }, t2 + 80)).status, 200);

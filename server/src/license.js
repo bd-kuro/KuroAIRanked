@@ -25,12 +25,19 @@ const SCHEMA = [
     session_hash TEXT,
     session_issued REAL
   )`,
-  "CREATE INDEX IF NOT EXISTS licenses_email ON licenses(email_l)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS licenses_email_uq ON licenses(email_l)",
   `CREATE TABLE IF NOT EXISTS kofi_events (
     message_id TEXT PRIMARY KEY,
     kofi_transaction_id TEXT,
     received REAL,
     kind TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS license_payments (
+    kofi_transaction_id TEXT PRIMARY KEY,
+    license_id INTEGER,
+    email_l TEXT,
+    message_id TEXT,
+    received REAL
   )`,
 ];
 
@@ -59,14 +66,18 @@ const first = async (env, sql, ...p) => (await all(env, sql, ...p))[0] ?? null;
 const go = (env, sql, ...p) => run(env, sql, ...p).run();
 
 export async function ensureLicenseTables(env) {
-  if (env.__licenseTables) return;
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
   env.__licenseTables = true;
 }
 
 const cleanEmail = (e) => String(e || "").trim().toLowerCase().slice(0, 200);
+const emailOrNull = (e) => {
+  const v = cleanEmail(e);
+  return v && v.includes("@") ? v : null;
+};
 const cleanFp = (fp) => String(fp || "").trim().slice(0, 128);
 const cleanKey = (k) => String(k || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 40);
+const cleanTx = (t) => String(t || "").trim().slice(0, 80);
 
 function newLicenseKey() {
   const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -96,8 +107,8 @@ async function findByKey(env, key) {
   return first(env, "SELECT * FROM licenses WHERE key_hash=?", await sha(key));
 }
 async function findByEmail(env, email) {
-  const e = cleanEmail(email);
-  if (!e || !e.includes("@")) return null;
+  const e = emailOrNull(email);
+  if (!e) return null;
   return first(env, "SELECT * FROM licenses WHERE email_l=? ORDER BY paid_until DESC LIMIT 1", e);
 }
 
@@ -106,6 +117,13 @@ async function issueSession(env, row, fingerprint, now) {
   await go(env, "UPDATE licenses SET device_fp=?, session_hash=?, session_issued=?, updated=? WHERE id=?",
     fingerprint, await sha(session), now, now, row.id);
   return session;
+}
+
+async function recordPayment(env, licenseId, emailL, tx, messageId, now) {
+  if (!tx) return;
+  await go(env, `INSERT INTO license_payments (kofi_transaction_id, license_id, email_l, message_id, received)
+      VALUES (?,?,?,?,?) ON CONFLICT(kofi_transaction_id) DO UPDATE SET license_id=excluded.license_id, email_l=excluded.email_l`,
+    tx, licenseId, emailL, messageId || "", now);
 }
 
 export async function requireLicense(env, req, now) {
@@ -147,14 +165,25 @@ export async function activateLicense(env, body, now) {
 
 export async function claimLicense(env, body, now) {
   await ensureLicenseTables(env);
-  const email = cleanEmail(body.email);
+  const email = emailOrNull(body.email);
+  const tx = cleanTx(body.kofi_transaction_id || body.transaction_id);
   const fingerprint = cleanFp(body.fingerprint);
-  if (!email || !email.includes("@")) return fail(400, "subscription_required", "Enter the email you used on Ko-fi.");
+  if (!email) return fail(400, "subscription_required", "Enter the email you used on Ko-fi.");
+  if (!tx) return fail(400, "subscription_required", "Enter the Ko-fi transaction ID from your receipt.");
   if (!fingerprint || fingerprint.length < 8) return fail(400, "subscription_required", "The app could not read this device's fingerprint.");
-  const row = await findByEmail(env, email);
+  const pay = await first(env, "SELECT * FROM license_payments WHERE kofi_transaction_id=?", tx);
+  let row = pay && pay.license_id ? await first(env, "SELECT * FROM licenses WHERE id=?", pay.license_id) : null;
+  if (!row) {
+    row = await first(env, "SELECT * FROM licenses WHERE email_l=? AND kofi_transaction_id=?", email, tx);
+  }
+  if (!row || cleanEmail(row.email_l || row.email) !== email) {
+    return fail(403, "subscription_required", "No active subscription matched that email and Ko-fi transaction ID.");
+  }
   const st = statusOf(row, now);
-  if (!st.ok) return fail(403, st.code === "subscription_required" ? "subscription_required" : st.code,
-    st.code === "subscription_required" ? "No active subscription was found for that email." : st.error);
+  if (!st.ok) return fail(403, st.code, st.error);
+  if (row.device_fp && row.device_fp !== fingerprint) {
+    return fail(403, "device_limit_reached", "This license is already active on another device.");
+  }
   const session = await issueSession(env, row, fingerprint, now);
   return json({
     ok: true, key: row.key_plain, session, fingerprint, paid_until: Number(row.paid_until),
@@ -189,21 +218,40 @@ function isSubscriptionPayment(payload) {
 
 async function upsertSubscription(env, payload, now) {
   const email = String(payload.email || "").trim();
-  const emailL = cleanEmail(email);
+  const emailL = emailOrNull(email);
   const fromName = String(payload.from_name || "").trim().slice(0, 80);
-  const tx = String(payload.kofi_transaction_id || "").trim().slice(0, 80);
+  const tx = cleanTx(payload.kofi_transaction_id);
   const paidUntil = now + LICENSE_SECONDS;
   let row = emailL ? await findByEmail(env, emailL) : null;
   if (row) {
     await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
       paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
+    await recordPayment(env, row.id, emailL, tx, payload.message_id, now);
     return { created: false, key: row.key_plain, paid_until: paidUntil, email: email || row.email };
   }
   const key = newLicenseKey();
-  await go(env, `INSERT INTO licenses (key_hash, key_plain, email, email_l, from_name, kofi_transaction_id, paid_until, revoked, created, updated, note)
-      VALUES (?,?,?,?,?,?,?,0,?,?,?)`,
-    await sha(key), key, email, emailL, fromName, tx, paidUntil, now, now, "kofi");
+  try {
+    await go(env, `INSERT INTO licenses (key_hash, key_plain, email, email_l, from_name, kofi_transaction_id, paid_until, revoked, created, updated, note)
+        VALUES (?,?,?,?,?,?,?,0,?,?,?)`,
+      await sha(key), key, email, emailL, fromName, tx, paidUntil, now, now, "kofi");
+  } catch (e) {
+    row = emailL ? await findByEmail(env, emailL) : null;
+    if (!row) throw e;
+    await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
+      paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
+    await recordPayment(env, row.id, emailL, tx, payload.message_id, now);
+    return { created: false, key: row.key_plain, paid_until: paidUntil, email: email || row.email };
+  }
+  row = await findByKey(env, key);
+  await recordPayment(env, row && row.id, emailL, tx, payload.message_id, now);
   return { created: true, key, paid_until: paidUntil, email };
+}
+
+async function claimEvent(env, messageId, tx, now, kind) {
+  if (!messageId) return true;
+  const r = await go(env, "INSERT OR IGNORE INTO kofi_events (message_id, kofi_transaction_id, received, kind) VALUES (?,?,?,?)",
+    messageId, tx || "", now, kind);
+  return Number(r && r.meta && r.meta.changes) > 0;
 }
 
 export async function handleKofiWebhook(env, req, now) {
@@ -224,19 +272,22 @@ export async function handleKofiWebhook(env, req, now) {
   if (!payload || typeof payload !== "object") return fail(400, "subscription_required", "Bad Ko-fi payload.");
   if (!safeEqual(payload.verification_token, secret)) return fail(401, "subscription_required", "Invalid verification token.");
   const messageId = String(payload.message_id || payload.kofi_transaction_id || "").trim();
-  if (messageId) {
-    const seen = await first(env, "SELECT message_id FROM kofi_events WHERE message_id=?", messageId);
-    if (seen) return json({ ok: true, duplicate: true });
+  const tx = cleanTx(payload.kofi_transaction_id);
+  const subscription = isSubscriptionPayment(payload);
+  const won = await claimEvent(env, messageId, tx, now, subscription ? "subscription" : String(payload.type || "other"));
+  if (messageId && !won) {
+    if (subscription) {
+      const existing = emailOrNull(payload.email) ? await findByEmail(env, payload.email) : (tx ? await first(env, "SELECT * FROM licenses WHERE kofi_transaction_id=?", tx) : null);
+      if (existing) return json({ ok: true, duplicate: true });
+      // Event row won the race on another request that has not finished creating the license yet:
+      // fall through and upsert so the unique email index still leaves a single row.
+    } else {
+      return json({ ok: true, duplicate: true });
+    }
   }
-  if (!isSubscriptionPayment(payload)) {
-    if (messageId) await go(env, "INSERT OR IGNORE INTO kofi_events (message_id, kofi_transaction_id, received, kind) VALUES (?,?,?,?)",
-      messageId, String(payload.kofi_transaction_id || ""), now, String(payload.type || "other"));
-    return json({ ok: true, ignored: true, reason: "not_a_subscription" });
-  }
+  if (!subscription) return json({ ok: true, ignored: true, reason: "not_a_subscription" });
   const result = await upsertSubscription(env, payload, now);
-  if (messageId) await go(env, "INSERT OR IGNORE INTO kofi_events (message_id, kofi_transaction_id, received, kind) VALUES (?,?,?,?)",
-    messageId, String(payload.kofi_transaction_id || ""), now, "subscription");
-  return json({ ok: true, created: result.created, paid_until: result.paid_until, email: result.email || "" });
+  return json({ ok: true, created: result.created, paid_until: result.paid_until, email: result.email || "", duplicate: !!(messageId && !won) });
 }
 
 export function adminKeyOk(env, req) {
@@ -279,15 +330,16 @@ export async function adminLicenses(env, req, path, body, now) {
     const note = String(body.note || "admin grant").slice(0, 200);
     if (row) {
       await go(env, "UPDATE licenses SET paid_until=?, revoked=0, note=?, updated=?, email=COALESCE(NULLIF(?, ''), email), email_l=COALESCE(NULLIF(?, ''), email_l) WHERE id=?",
-        Math.max(Number(row.paid_until) || 0, paidUntil), note, now, body.email || "", email, row.id);
+        Math.max(Number(row.paid_until) || 0, paidUntil), note, now, body.email || "", emailOrNull(email), row.id);
       const fresh = await first(env, "SELECT * FROM licenses WHERE id=?", row.id);
       return json({ ok: true, license: publicLicense(fresh, now) });
     }
     const want = cleanKey(body.key);
     const newKey = want && want.startsWith("KURO-") && want.length >= 14 ? want : newLicenseKey();
+    const emailL = emailOrNull(body.email);
     await go(env, `INSERT INTO licenses (key_hash, key_plain, email, email_l, from_name, paid_until, revoked, created, updated, note)
         VALUES (?,?,?,?,?,?,0,?,?,?)`,
-      await sha(newKey), newKey, body.email || "", email, String(body.from_name || body.name || "").slice(0, 80),
+      await sha(newKey), newKey, body.email || "", emailL, String(body.from_name || body.name || "").slice(0, 80),
       paidUntil, now, now, note);
     const fresh = await findByKey(env, newKey);
     return json({ ok: true, license: publicLicense(fresh, now) });

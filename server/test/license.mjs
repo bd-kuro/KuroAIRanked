@@ -103,17 +103,29 @@ let key, paidUntil;
   assert.equal(denied.data.code, "subscription_required");
 }
 
-// ---- claim + activate
+// ---- claim requires email + Ko-fi transaction ID and cannot steal a bound device
 const fp1 = "device-fingerprint-aaa";
 const fp2 = "device-fingerprint-bbb";
 let session1;
 {
-  const claim = await raw("/license/claim", { body: { email: "buyer@example.com", fingerprint: fp1 }, now: T0 + 20 });
+  const emailOnly = await raw("/license/claim", { body: { email: "buyer@example.com", fingerprint: fp1 }, now: T0 + 18 });
+  assert.ok(emailOnly.status === 400 || emailOnly.status === 403, JSON.stringify(emailOnly.data));
+  assert.equal(emailOnly.data.key, undefined);
+  const wrongTx = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-wrong", fingerprint: fp1 }, now: T0 + 19 });
+  assert.ok(wrongTx.status === 400 || wrongTx.status === 403, JSON.stringify(wrongTx.data));
+  assert.equal(wrongTx.data.key, undefined);
+  const claim = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-1", fingerprint: fp1 }, now: T0 + 20 });
   assert.equal(claim.status, 200, JSON.stringify(claim.data));
   assert.equal(claim.data.key, key);
   session1 = claim.data.session;
   const st = await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 21 });
   assert.equal(st.status, 200);
+  const steal = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-1", fingerprint: fp2 }, now: T0 + 22 });
+  assert.equal(steal.status, 403, JSON.stringify(steal.data));
+  assert.equal(steal.data.code, "device_limit_reached");
+  assert.equal(steal.data.key, undefined);
+  const still = await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 23 });
+  assert.equal(still.status, 200, "the original device session must survive a rejected claim");
 }
 
 // ---- register works with the active session
@@ -203,6 +215,21 @@ let token;
   });
   assert.equal(r.status, 200);
   assert.equal(r.data.created, true);
+}
+
+// ---- concurrent identical webhooks create exactly one license row
+{
+  const env2 = makeEnv();
+  await advance(env2, T0);
+  const body = kofiForm(sub({ message_id: "race-1", email: "race@example.com", kofi_transaction_id: "tx-race" }));
+  const post = () => worker.fetch(new Request("http://test/webhooks/kofi", {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "KuroLadder/9.9.9" }, body,
+  }), env2, { waitUntil() {} });
+  const [a, b] = await Promise.all([post(), post()]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  const rows = env2.DB.raw.prepare("SELECT id, email_l FROM licenses WHERE email_l=?").all("race@example.com");
+  assert.equal(rows.length, 1, "concurrent webhook deliveries must not create two licenses");
 }
 
 console.log("license: all checks passed");

@@ -107,17 +107,18 @@ function showLockout(lic) {
   const kofi = lic.kofi || "https://ko-fi.com/xkuroge";
   $("#rail").style.display = "none"; $("#fbar").style.display = "none";
   $("#page").innerHTML = `<div class="panel"><h1>Subscription required</h1>
-    <p>${esc(lic.error || "A monthly Ko-fi subscription is required to use this app.")}</p>
-    <p class="muted">Subscribe or renew on Ko-fi, then enter your license key or claim it with the email you used there.</p>
+    <p>${esc(lic.lockout_reason || lic.message || "A monthly Ko-fi subscription is required to use this app.")}</p>
+    <p class="muted">Subscribe or renew on Ko-fi, then enter your license key, or claim with the email and Ko-fi transaction ID from your receipt.</p>
     <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a></p>
     <label class="field">License key<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
     <div class="row wrap"><button class="btn red" id="locact">Activate key</button></div>
     <label class="field">Ko-fi email<input id="locemail" maxlength="80" placeholder="you@email.com"></label>
-    <div class="row wrap"><button class="btn" id="locclaim">Claim with email</button></div>
+    <label class="field">Ko-fi transaction ID<input id="loctx" maxlength="80" placeholder="transaction ID from the receipt"></label>
+    <div class="row wrap"><button class="btn" id="locclaim">Claim with email and transaction ID</button></div>
     <p class="small muted" id="locerr"></p></div>`;
   const fail = (e) => { const n = $("#locerr"); if (n) n.textContent = e.message || String(e); };
-  $("#locact").onclick = async () => { try { const st = await api("license_activate", { key: $("#lockey").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.error || "Could not activate.")); } catch (e) { fail(e); } };
-  $("#locclaim").onclick = async () => { try { const st = await api("license_claim", { email: $("#locemail").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.error || "Could not claim.")); } catch (e) { fail(e); } };
+  $("#locact").onclick = async () => { try { const st = await api("license_activate", { key: $("#lockey").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.lockout_reason || "Could not activate.")); } catch (e) { fail(e); } };
+  $("#locclaim").onclick = async () => { try { const st = await api("license_claim", { email: $("#locemail").value.trim(), kofi_transaction_id: $("#loctx").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.lockout_reason || "Could not claim.")); } catch (e) { fail(e); } };
 }
 
 async function render() {
@@ -125,7 +126,7 @@ async function render() {
   const [name, arg] = S.route.split("/");
   try {
     if (!S.state) await refreshState();
-    const lic = (S.state && S.state.license) || await api("license").catch(() => ({ ok: false, error: "Could not check the subscription." }));
+    const lic = (S.state && S.state.license) || await api("license").catch(() => ({ ok: false, lockout_reason: "Could not check the subscription." }));
     if (!lic.ok) { showLockout(lic); return; }
     $("#rail").style.display = ""; $("#fbar").style.display = "";
     drawRail();
