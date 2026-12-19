@@ -8,14 +8,25 @@ import { makeDB } from "./d1shim.mjs";
 import { PER_DAY, KEEP, UPSET_GAP, HUMAN_UPSET_GAP, STREAKS, ENDED_STREAK, botGameItems, humanGameItems, cupItems } from "../src/scene.js";
 
 const oldW = (await import(process.argv[2] || "/tmp/oldsrv/index.js")).default, newW = (await import("../src/index.js")).default;
-const env = { DB: makeDB(), ADMIN_KEY: "test", ALLOW_SQL: "1", MIN_GAME_S: "0" };
+const env = { DB: makeDB(), ADMIN_KEY: "test", ADMIN_API_KEY: "test-admin-api-key", KOFI_VERIFICATION_TOKEN: "kofi-test-token", ALLOW_SQL: "1", MIN_GAME_S: "0" };
 const sql = (q, ...p) => env.DB.raw.prepare(q).all(...p).map((r) => ({ ...r }));
 const exec = (q, ...p) => env.DB.raw.prepare(q).run(...p);
+let sceneLic = null;
+async function sceneLicense(now) {
+  if (sceneLic) return sceneLic;
+  const { ensureTestLicense } = await import("./harness.mjs");
+  sceneLic = await ensureTestLicense(env, now);
+  return sceneLic;
+}
 async function call(w, path, body, now, token) {
   const real = Date.now; Date.now = () => now * 1000;
   try {
     const headers = { "content-type": "application/json", "x-admin-key": "test" };
     if (token) headers.authorization = "Bearer " + token;
+    if (body !== undefined && w === newW && !String(path).startsWith("/admin")) {
+      const lic = await sceneLicense(now);
+      headers["x-kuro-license"] = lic.key; headers["x-kuro-device"] = lic.fingerprint; headers["x-kuro-session"] = lic.session;
+    }
     const res = await w.fetch(new Request("http://test" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) }), env, { waitUntil() {} });
     const d = await res.json(); if (res.status !== 200) throw new Error(path + " " + JSON.stringify(d)); return d;
   } finally { Date.now = real; }

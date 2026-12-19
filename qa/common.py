@@ -9,9 +9,13 @@ SERVICE = "http://127.0.0.1:%d" % SERVICE_PORT
 DEAD = "http://127.0.0.1:9"          # nothing listens here: used so tests never reach the internet
 
 
+TEST_LICENSE_KEY = "KURO-TEST-TEST-TEST-TEST"
+
+
 def base_env(**extra):
     env = dict(os.environ, KL_NO_DISCORD="1", KL_NO_WORLD="1", KL_ONLINE_URL=SERVICE, KL_UPDATE_API=DEAD + "/version.json",
-               PYTHONPATH=APP, KL_RUNNER=os.path.join(REPO, "qa", "fake_runner.py"), PYTHONDONTWRITEBYTECODE="1")
+               PYTHONPATH=APP, KL_RUNNER=os.path.join(REPO, "qa", "fake_runner.py"), PYTHONDONTWRITEBYTECODE="1",
+               KL_LICENSE_KEY=os.environ.get("KL_LICENSE_KEY") or TEST_LICENSE_KEY)
     env.update(extra)
     return env
 
@@ -19,7 +23,8 @@ def base_env(**extra):
 def use_app_in_process(data=None):
     """For logic tests that import kuroladder directly."""
     data = data or tempfile.mkdtemp(prefix="klqa_")
-    os.environ.update(KL_DATA=data, KL_NO_DISCORD="1", KL_NO_WORLD="1", KL_ONLINE_URL=SERVICE, KL_UPDATE_API=DEAD + "/version.json")
+    os.environ.update(KL_DATA=data, KL_NO_DISCORD="1", KL_NO_WORLD="1", KL_ONLINE_URL=SERVICE, KL_UPDATE_API=DEAD + "/version.json",
+                      KL_LICENSE_KEY=os.environ.get("KL_LICENSE_KEY") or TEST_LICENSE_KEY)
     os.environ.setdefault("KL_ROOT", tempfile.mkdtemp(prefix="klqa_root_"))
     if APP not in sys.path:
         sys.path.insert(0, APP)
@@ -31,6 +36,21 @@ def fake_dota_root(tmp):
     for d in ("game/dota/cfg", "game/dota/replays", "game/dota/scripts/vscripts"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     return root
+
+
+_HELPER_LIC = {}
+
+
+def worker_license_headers():
+    """License headers for a second test client talking straight to the local Worker."""
+    if _HELPER_LIC.get("X-Kuro-Session"):
+        return dict(_HELPER_LIC)
+    start_service()
+    body = json.dumps(dict(key="KURO-TEST-TEST-TEST-TWO", fingerprint="qahelperdevice0001")).encode()
+    req = urllib.request.Request(SERVICE + "/license/activate", data=body, headers={"Content-Type": "application/json"})
+    data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())
+    _HELPER_LIC.update({"X-Kuro-License": data["key"], "X-Kuro-Device": data["fingerprint"], "X-Kuro-Session": data["session"]})
+    return dict(_HELPER_LIC)
 
 
 def service_up():
@@ -98,6 +118,7 @@ class App:
         return ids
 
     def start(self):
+        start_service()
         env = base_env(KL_DATA=self.data, KL_ROOT=self.root, **self.extra_env)
         try:
             os.remove(os.path.join(self.data, "app.port"))

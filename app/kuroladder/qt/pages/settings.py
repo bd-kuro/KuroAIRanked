@@ -57,6 +57,21 @@ class SettingsPage(Page):
         u = win.update_info or {}
         self.clear()
         self.add(W.h1("Settings"))
+        lic = st.get("license") or {}
+        licp = W.Panel(kind="violet")
+        lcol = W.vbox(spacing=8)
+        if lic.get("ok"):
+            until = lic.get("paid_until")
+            lcol.addWidget(W.h2("Subscription active"))
+            lcol.addWidget(small("This PC holds the active license for your Ko-fi monthly subscription." + ((" Paid until unix " + str(int(until)) + ".") if until else "")))
+        else:
+            lcol.addWidget(W.h2("Subscription required"))
+            lcol.addWidget(small(lic.get("lockout_reason") or lic.get("message") or "Enter your license key, or claim it with your Ko-fi email and transaction ID."))
+        kofi = W.Button("Ko-fi", lambda: __import__("webbrowser").open(lic.get("kofi") or "https://ko-fi.com/xkuroge"))
+        manage = W.Button("Enter license", lambda: self.go("lockout"), kind="" if lic.get("ok") else "red")
+        lcol.addWidget(W.hbox(kofi, manage, None, spacing=8))
+        licp.add(lcol)
+        self.add(licp)
         state_t = "" if u.get("available") else "You have the newest version." if u.get("latest") else "Could not check for updates (offline?)."
         chk = W.link_button("Check for updates", self._check)
         chk.setObjectName("chk")

@@ -3,12 +3,15 @@
 // then start the app with KL_ONLINE_URL=http://127.0.0.1:8821 (app/kuroladder/tests/ui_clans.py does both).
 import http from "node:http";
 import worker from "../src/index.js";
-import { makeEnv, advance } from "./harness.mjs";
+import { makeEnv, advance, ensureTestLicense } from "./harness.mjs";
 
 const port = Number(process.argv[2]) || 8821, days = Number(process.argv[3]) || 3;
 const env = makeEnv();
 const now = Math.floor(Date.now() / 1000);
 for (let d = days; d >= 0; d--) await advance(env, now - d * 86400);
+const testLic = await ensureTestLicense(env, now);
+const { call } = await import("./harness.mjs");
+await call(env, "/admin/license/grant", { email: "helper@example.com", days: 400, note: "qa helper", key: "KURO-TEST-TEST-TEST-TWO" }, { now });
 setInterval(() => advance(env, Math.floor(Date.now() / 1000)).catch((e) => console.error(e)), 60000);
 http.createServer(async (req, res) => {
   const chunks = [];

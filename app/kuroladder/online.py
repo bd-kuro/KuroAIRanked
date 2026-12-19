@@ -91,6 +91,13 @@ class Net:
             headers["Content-Type"] = "application/json"
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
+        try:
+            from . import license as license_mod
+            if path not in ("/license/activate", "/license/claim", "/license/status") and not license_mod.load().get("session"):
+                license_mod.check()
+            headers.update(license_mod.headers())
+        except Exception:
+            pass
         req = urllib.request.Request(SERVICE + path, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -100,16 +107,27 @@ class Net:
             self.ok, self.error, self.last_ok = True, None, time.time()
             return json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as e:
+            code = None
             try:
                 raw = e.read()
                 if e.headers.get("Content-Encoding") == "gzip":
                     raw = gzip.decompress(raw)
-                msg = json.loads(raw.decode("utf-8")).get("error") or f"HTTP {e.code}"
+                payload = json.loads(raw.decode("utf-8"))
+                msg = payload.get("error") or f"HTTP {e.code}"
+                code = payload.get("code")
             except Exception:
                 msg = f"The shared ladder answered with an error ({e.code})."
             if e.code >= 500:
                 self.ok, self.error = False, msg
-            raise NetError(msg, e.code)
+            if e.code == 403 and code in ("subscription_required", "subscription_expired", "device_limit_reached", "revoked"):
+                try:
+                    from . import license as license_mod
+                    license_mod.note_denied(code, msg)
+                except Exception:
+                    pass
+            err = NetError(msg, e.code)
+            err.code = code
+            raise err
         except NetError:
             raise
         except Exception as e:

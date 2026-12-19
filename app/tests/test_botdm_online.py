@@ -14,6 +14,7 @@ import time
 import urllib.request
 
 os.environ.setdefault("KL_ONLINE_URL", "http://127.0.0.1:18801")
+os.environ.setdefault("KL_LICENSE_KEY", "KURO-TEST-TEST-TEST-TEST")
 
 
 def _svc(path, body=None):

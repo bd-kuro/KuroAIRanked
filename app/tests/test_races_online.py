@@ -7,6 +7,7 @@ import time
 
 os.environ["KL_DATA"] = tempfile.mkdtemp()
 os.environ.setdefault("KL_ONLINE_URL", "http://127.0.0.1:8799")
+os.environ.setdefault("KL_LICENSE_KEY", "KURO-TEST-TEST-TEST-TEST")
 
 from kuroladder.core import PLACEMENTS  # noqa: E402
 from kuroladder.online import Net, OnlineLadder  # noqa: E402

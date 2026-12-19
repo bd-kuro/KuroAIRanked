@@ -17,6 +17,7 @@ import { whisper, whisperDiag } from "./whispers.js";
 import { clanTick, clansView, clanView, clanMine, clanDo } from "./clans.js";
 import { DM_SCHEMA, dmAfterGame, dmFromPing, dmDeliver, dmTick, dmDiag } from "./botdms.js";
 import { SCENE_SCHEMA, PER_TICK as SCENE_PER_TICK, PER_DAY as SCENE_PER_DAY, KEEP as SCENE_KEEP, botGameItems, humanGameItems, cupItems, sceneInsertSql, sceneRows, sceneRoom, sceneView } from "./scene.js";
+import { handleKofiWebhook, activateLicense, claimLicense, licenseStatus, requireLicense, adminLicenses, isPublicPath, ensureLicenseTables } from "./license.js";
 
 const VERSION = 1;
 const STEP = 60, SLOT = 900, SLOTS_PER_DAY = 96, MAX_CATCHUP = 45 * 86400;
@@ -1741,10 +1742,22 @@ export default {
         return fail(404, "Not found.");
       }
       if (req.method !== "POST") return fail(405, "Use GET or POST.");
+      if (path === "/webhooks/kofi") return await handleKofiWebhook(env, req, now);
       const text = await req.text();
       if (text.length > (path === "/avatar" ? AVATAR_MAX_CHARS + 2000 : 20000)) return fail(413, path === "/avatar" ? "That picture is too big. Keep it under 1 MB." : "Too large.");
       let body = {};
       try { body = text ? JSON.parse(text) : {}; } catch { return fail(400, "Bad request."); }
+      if (path === "/license/activate") return await activateLicense(env, body, now);
+      if (path === "/license/claim") return await claimLicense(env, body, now);
+      if (path === "/license/status") return await licenseStatus(env, req, body, now);
+      if (path.startsWith("/admin/license")) return await adminLicenses(env, req, path, body, now);
+      if (path === "/admin/licenses") return await adminLicenses(env, req, path, body, now);
+      if (!isPublicPath("POST", path)) {
+        await getMeta(env, ["sim_time"], now).catch(() => ({}));
+        await ensureLicenseTables(env);
+        const denied = await requireLicense(env, req, now);
+        if (denied) return denied;
+      }
       if (path === "/register") return await register(env, body, now);
       if (path.startsWith("/admin/")) return await admin(env, req, path, body, now);
       const p = await auth(env, req);

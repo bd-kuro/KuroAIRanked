@@ -31,7 +31,8 @@ R.ok(refused(server.clean, dict(id="first_win"), "show_replay") is not None, "ot
 import re
 js = open(server.WEB + "/app.js", encoding="utf-8").read()
 samples = dict(id=3, role=2, what="say", name="Kuro", start="new", kind="cup", league="3200", mmr=3200, code="ABC123", remove=True, which="logs", where="desktop", online=False, matchup="zvt",
-               build="", race="zerg", region="NA", mode="ranked", opts={"mmr": 3000}, clear=True)
+               build="", race="zerg", region="NA", mode="ranked", opts={"mmr": 3000}, clear=True, key="KURO-TEST", email="a@b.c",
+               kofi_transaction_id="tx-1", transaction_id="tx-1")
 for route, keys in sorted(set(re.findall(r'api\("(\w+)", \{([^}]*)\}', js))):
     body = {}
     for part in [k.strip() for k in keys.split(",") if k.strip()]:

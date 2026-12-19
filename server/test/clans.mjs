@@ -1,7 +1,7 @@
 // Clans on the shared ladder (server/src/clans.js): node --no-warnings server/test/clans.mjs
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { makeEnv, call, sql, advance } from "./harness.mjs";
+import { makeEnv, call, sql, advance, ensureTestLicense, licenseHeaderMap } from "./harness.mjs";
 import { clanTick, ensureClans, cleanClanName, cleanTag, cleanAbout, ratingOf, seedName, SEED_NAMES, CLAN_TABLES, TOP_N, MIN_ROSTER, MAX_MEMBERS } from "../src/clans.js";
 
 const T0 = Date.UTC(2027, 0, 2, 5) / 1000;
@@ -287,7 +287,8 @@ assert.equal(count("clan_members", `clan_id=${FH}`), MAX_MEMBERS);
 async function raw(ua, path, body, tok) {
   const realNow = Date.now; Date.now = () => t * 1000;
   try {
-    const headers = { "content-type": "application/json", "user-agent": ua, authorization: "Bearer " + tok };
+    const lic = await ensureTestLicense(env, t);
+    const headers = { "content-type": "application/json", "user-agent": ua, authorization: "Bearer " + tok, ...licenseHeaderMap(lic) };
     const res = await worker.fetch(new Request("http://test" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) }), env, { waitUntil() {} });
     return await res.json();
   } finally { Date.now = realNow; }
