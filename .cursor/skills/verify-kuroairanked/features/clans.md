@@ -27,4 +27,4 @@ The helper onboards, opens `#/clans`, asserts the clan table, clicks `#cstart`, 
 - Tag length is enforced by the engine (`limits.tag_min` to `limits.tag_max`). `NS` is inside that range.
 - `#cq` filters on `change`.
 - A player already in a clan sees `Open the roster` instead of `#cstart`. Use a fresh `KL_DATA` from `launch`.
-- `GET /api/sc2_clans` lists clans. `POST /api/sc2_clans` is what `clans.js` sends for `what: "create"`. This checkout's `api_post` in `app/kuroladder/server.py` has no `sc2_clans` branch, so Start it toasts `Unknown request.` The drive records that toast.
+- `GET /api/sc2_clans` lists clans. `POST /api/sc2_clans` is what `clans.js` sends for `what: "create"`. After Start it, the hash becomes `#/clan/<id>` and the roster shows `Night Shift`.
