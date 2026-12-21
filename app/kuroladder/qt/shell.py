@@ -450,7 +450,8 @@ class MainWindow(QMainWindow):
             self.rail.draw()
             hooks.after_state(self)
             lic = (self.state or {}).get("license") or {}
-            if self.state is not None and not lic.get("ok") and (self.route or "").split("/")[0] != "lockout":
+            shared_on = bool(((self.state or {}).get("shared") or {}).get("on"))
+            if self.state is not None and shared_on and not lic.get("ok") and (self.route or "").split("/")[0] != "lockout":
                 self.open("lockout")
                 return
             if then:
@@ -521,7 +522,8 @@ class MainWindow(QMainWindow):
             self._slow.stop() if False else None
             try:
                 lic = (self.state or {}).get("license")
-                if lic is not None and not lic.get("ok") and name != "lockout":
+                shared_on = bool(((self.state or {}).get("shared") or {}).get("on"))
+                if lic is not None and shared_on and not lic.get("ok") and name != "lockout":
                     self.open("lockout")
                     return
                 self.page.load()

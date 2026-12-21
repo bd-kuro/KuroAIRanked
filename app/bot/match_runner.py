@@ -22,6 +22,9 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+APP = os.path.dirname(HERE)
+if APP not in sys.path:
+    sys.path.insert(0, APP)
 
 CFG = {}
 STATUS = {"phase": "starting", "message": "", "game_time": 0, "updated": 0}
@@ -754,8 +757,9 @@ async def run_match():
     from sc2.portconfig import Portconfig
     from sc2.sc2process import SC2Process, KillSwitch
 
-    from kurobot import KuroBot
+    from kuroladder.packs import create_match_bot, load as load_packs
 
+    load_packs(force=True)
     races = {"terran": Race.Terran, "zerg": Race.Zerg, "protoss": Race.Protoss, "random": Race.Random}
     mode = CFG.get("mode", "human")
     realtime = mode != "bot_test"
@@ -763,12 +767,14 @@ async def run_match():
     profile = dict(bcfg.get("profile") or {})
     profile.setdefault("name", bcfg.get("name", "KuroBot"))
     profile["log_dir"] = CFG.get("log_dir") or os.path.join(HERE, "data")
-    bot_ai = KuroBot(str(int(bcfg.get("mmr", 3000))), profile=profile)
+    bcfg = dict(bcfg, profile=profile)
+    bot_ai = create_match_bot(bcfg)
     bot_player = Bot(races[bcfg.get("race", "random")], bot_ai, name=bcfg.get("name", "KuroBot"))
     if mode == "bot_test":
         hp = dict(hcfg.get("profile") or {})
         hp["log_dir"] = profile["log_dir"]
-        seat_ai = KuroBot(str(int(hcfg.get("mmr", 3000))), profile=hp)
+        hcfg = dict(hcfg, profile=hp)
+        seat_ai = create_match_bot(hcfg)
         seat_player = Bot(races[hcfg.get("race", "random")], seat_ai, name=hcfg.get("name", "Player"))
     else:
         seat_ai = None

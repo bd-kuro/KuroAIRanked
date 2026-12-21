@@ -19,7 +19,7 @@ KOFI_URL = "https://ko-fi.com/xkuroge"
 LICENSE_FILE = "license.json"
 LICENSE_CODES = ("subscription_required", "subscription_expired", "device_limit_reached", "revoked")
 LOCK_MESSAGES = {
-    "subscription_required": "A monthly Ko-fi subscription is required to use Kuro's AI Ranked System.",
+    "subscription_required": "A monthly Ko-fi subscription is required to use the shared ladder.",
     "subscription_expired": "This subscription has expired. Renew on Ko-fi to keep playing.",
     "device_limit_reached": "This license is already active on another device.",
     "revoked": "This license has been revoked.",
