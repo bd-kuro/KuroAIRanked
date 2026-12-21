@@ -135,7 +135,7 @@ def main():
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (time.time(), lo["id"], hi["id"], lo["id"], "m", 600, lo["mmr"], hi["mmr"], 30, "", "zerg", "terran",
                                                             lo["mmr"] + 30, hi["mmr"] - 30))
         assert scene.local_tick(L) == 1
-        v = scene.view(L, None, "sc2")
+        v = scene.view(L, "sc2")
         json.dumps(v, allow_nan=False)
         up = [x for x in v["items"] if x["kind"] == "upset"]
         assert up and up[0]["text"] == f"Upset: {lo['name']} ({round(lo['mmr']):,}) beat {hi['name']} ({round(hi['mmr']):,})."

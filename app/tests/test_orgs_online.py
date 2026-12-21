@@ -327,14 +327,14 @@ def run():
     L.last_scene = 0
     L.sync(force=True)
     with L.lock:
-        v = scene.view(L, None, "all")
+        v = scene.view(L, "all")
         json.dumps(v, allow_nan=False)
         kinds = {x["kind"] for x in v["items"]}
         assert {"org_sign", "org_trial", "org_trial_pass", "org_release", "upset", "cup"} <= kinds, kinds
         mine = [x for x in v["items"] if x["kind"] == "upset" and x["mine"]]
         assert mine and mine[0]["ids"][0] == 0, "your own item is about you (id 0)"
         assert all(x["game"] == "sc2" for x in v["items"])
-        m = scene.view(L, None, "mine")
+        m = scene.view(L, "mine")
         assert m["items"] and all(x["mine"] for x in m["items"])
         n = len(L.store.get("scene_remote"))
         L.last_scene = 0

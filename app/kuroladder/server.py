@@ -38,6 +38,7 @@ from .core import LEAGUE_NAMES, MAP_NAMES, REGION_NAMES, MAPS, VERSION, app_root
 from .game import Ladder
 from .online import OnlineLadder, online_wanted, set_online_wanted
 from . import license as license_mod
+from . import packs as packs_mod
 from .roster import STYLE_NAMES
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -287,6 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             out["dev"] = bool(c.get("admin_key"))
             out["native"] = _native_ok()
             out["license"] = license_mod.view()
+            out["packs"] = packs_mod.public_view()
             return out
         if name == "dev_games":
             return dev_call("/admin/games", dict(name=q.get("name") or ""))
@@ -368,9 +370,11 @@ class Handler(BaseHTTPRequestHandler):
             if q.get("bot"):
                 return sc2_social().bot_state(q["bot"])
             return sc2_social().view(channel_ok(q.get("channel")), max(0, q.get("after") or 0))
+        if name == "packs":
+            return packs_mod.public_view()
         if name == "meta":
             return dict(regions=REGION_NAMES, leagues=LEAGUE_NAMES, maps=[dict(key=m, name=MAP_NAMES[m]) for m in MAPS], styles=STYLE_NAMES,
-                        version=VERSION)
+                        version=VERSION, packs=packs_mod.public_view())
         raise ValueError("Unknown request.")
 
     def api_post(self, name, b):
@@ -401,7 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             license_mod.check(force=True)
             return license_mod.view()
         if name == "queue":
-            license_mod.require()
+            if L.online:
+                license_mod.require()
             return dict(current=L.find_match(b.get("mode") or "ranked", b.get("race"), b.get("opts") if isinstance(b.get("opts"), dict) else {}))
         if name == "launch":
             return dict(current=L.launch())
@@ -428,6 +433,8 @@ class Handler(BaseHTTPRequestHandler):
                 L.sim.save()
             return update_mod.apply()
         if name == "mode":
+            if b.get("online"):
+                license_mod.require()
             return switch_ladder(bool(b.get("online"))).state()
         if name == "net_friend":
             if not L.online:
@@ -690,6 +697,7 @@ def main(open_window=True, port=None):
         license_mod.check()
     except Exception:
         pass
+    packs_mod.load(force=True)
     LADDER = make_ladder()
     if os.environ.get("KL_NO_DISCORD") != "1":
         PRESENCE = discord_mod.Presence()

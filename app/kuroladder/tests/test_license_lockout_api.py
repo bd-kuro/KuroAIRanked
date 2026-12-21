@@ -22,8 +22,8 @@ class Engine(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/license") or self.path.startswith("/api/state"):
             body = dict(ok=False, code="subscription_required",
-                        lockout_reason="A monthly Ko-fi subscription is required to use Kuro's AI Ranked System.",
-                        message="A monthly Ko-fi subscription is required to use Kuro's AI Ranked System.",
+                        lockout_reason="A monthly Ko-fi subscription is required to use the shared ladder.",
+                        message="A monthly Ko-fi subscription is required to use the shared ladder.",
                         kofi="https://ko-fi.com/xkuroge")
             if self.path.startswith("/api/state"):
                 body = dict(player=dict(onboarded=False, race="terran"), license=body)

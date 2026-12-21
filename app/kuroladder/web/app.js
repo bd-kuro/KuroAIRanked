@@ -107,7 +107,7 @@ function showLockout(lic) {
   const kofi = lic.kofi || "https://ko-fi.com/xkuroge";
   $("#rail").style.display = "none"; $("#fbar").style.display = "none";
   $("#page").innerHTML = `<div class="panel"><h1>Subscription required</h1>
-    <p>${esc(lic.lockout_reason || lic.message || "A monthly Ko-fi subscription is required to use this app.")}</p>
+    <p>${esc(lic.lockout_reason || lic.message || "A monthly Ko-fi subscription is required to use the shared ladder.")}</p>
     <p class="muted">Subscribe or renew on Ko-fi, then enter your license key, or claim with the email and Ko-fi transaction ID from your receipt.</p>
     <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a></p>
     <label class="field">License key<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
@@ -127,7 +127,8 @@ async function render() {
   try {
     if (!S.state) await refreshState();
     const lic = (S.state && S.state.license) || await api("license").catch(() => ({ ok: false, lockout_reason: "Could not check the subscription." }));
-    if (!lic.ok) { showLockout(lic); return; }
+    const sharedOn = !!(S.state && S.state.shared && S.state.shared.on);
+    if (sharedOn && !lic.ok) { showLockout(lic); return; }
     $("#rail").style.display = ""; $("#fbar").style.display = "";
     drawRail();
     if (!S.state.player.onboarded) showOnboarding();
