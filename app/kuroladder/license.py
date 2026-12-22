@@ -134,6 +134,8 @@ def _post(path, body, timeout=12):
             payload = json.loads(e.read().decode("utf-8"))
         except Exception:
             payload = {}
+        if e.code >= 500 and payload.get("code") not in LICENSE_CODES:      # the service is having trouble: that says nothing about the license
+            raise LicenseError(LOCK_MESSAGES["offline"], "offline", e.code) from e
         code = payload.get("code") or "subscription_required"
         msg = payload.get("error") or LOCK_MESSAGES.get(code) or ("HTTP %s" % e.code)
         raise LicenseError(msg, code, e.code)
@@ -160,8 +162,9 @@ def _store_activation(r, key=None):
     return data
 
 
-def activate(key):
-    key = str(key or "").strip()
+def activate(key=""):
+    """Take the license's device slot for this PC. No key typed: the one this PC already has."""
+    key = str(key or "").strip() or str(load().get("key") or "").strip()
     if not key:
         raise LicenseError(LOCK_MESSAGES["subscription_required"], "subscription_required")
     r = _post("/license/activate", {"key": key, "fingerprint": fingerprint()})
@@ -198,7 +201,10 @@ def _expire_locally(data):
 
 
 def check(force=False):
-    """Ask the Worker whether this PC still holds an active license. Returns the saved record."""
+    """Ask the Worker whether this PC still holds an active license. Returns the saved record.
+
+    Only a first activation, a new key or force takes the license's one device slot. A plain recheck asks for the
+    status, so a PC left open does not take the slot back from the one being played on."""
     env_key = (os.environ.get("KL_LICENSE_KEY") or "").strip()
     data = _expire_locally(load())
     key = env_key or (data.get("key") or "").strip()
@@ -209,9 +215,6 @@ def check(force=False):
         out = dict(ok=False, code="subscription_required", lockout_reason=LOCK_MESSAGES["subscription_required"], kofi=KOFI_URL)
         save({**data, **out, "checked": time.time()})
         return out
-    if data.get("ok") is False and data.get("code") == "subscription_expired" and not force:
-        data["kofi"] = KOFI_URL
-        return data
     try:
         if not data.get("session") or data.get("fingerprint") != fingerprint() or force or env_key:
             r = activate(key)
@@ -223,7 +226,10 @@ def check(force=False):
         save(data)
         return data
     except LicenseError as e:
-        data.update(ok=False, code=e.code, lockout_reason=str(e), checked=time.time(), kofi=KOFI_URL)
+        if e.code == "offline" and data.get("code") in ("", *LICENSE_CODES) and "ok" in data:
+            data.update(checked=time.time(), kofi=KOFI_URL)         # no answer: what the service last said still stands (paid_until ends it)
+        else:
+            data.update(ok=False, code=e.code, lockout_reason=str(e), checked=time.time(), kofi=KOFI_URL)
         save(data)
         return data
 
@@ -233,7 +239,7 @@ def view():
     data = _expire_locally(load())
     checked = float(data.get("checked") or 0)
     if not checked or (time.time() - checked) >= revalidate_ttl():
-        data = check(force=bool(data.get("session")))
+        data = check()
         data = _expire_locally(data if isinstance(data, dict) else load())
     ok = bool(data.get("ok"))
     code = data.get("code") or ("" if ok else "subscription_required")

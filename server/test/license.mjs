@@ -232,4 +232,27 @@ let token;
   assert.equal(rows.length, 1, "concurrent webhook deliveries must not create two licenses");
 }
 
+// ---- a Ko-fi payment never shortens time the license already has (a long admin grant, then a monthly payment)
+{
+  const admin = { "x-admin-key": env.ADMIN_API_KEY };
+  const grant = await raw("/admin/license/grant", { body: { email: "longterm@example.com", days: 365 }, headers: admin, now: T0 + 70 });
+  const until = grant.data.license.paid_until;
+  await raw("/webhooks/kofi", { form: true, now: T0 + 80, body: kofiForm(sub({ message_id: "long-1", email: "longterm@example.com", kofi_transaction_id: "tx-long" })) });
+  const after = await raw("/admin/license/inspect", { body: { key: grant.data.license.key }, headers: admin, now: T0 + 81 });
+  assert.equal(after.data.license.paid_until, until, "a monthly payment cut a year's grant short");
+}
+
+// ---- after the owner unbinds a license, its status is not "active" on a PC every gated call would refuse
+{
+  const admin = { "x-admin-key": env.ADMIN_API_KEY };
+  const key = (await raw("/admin/license/grant", { body: { email: "mover@example.com", days: 30 }, headers: admin, now: T0 + 90 })).data.license.key;
+  const act = (await raw("/license/activate", { body: { key, fingerprint: fp1 }, now: T0 + 91 })).data;
+  const status = () => raw("/license/status", { body: { key, fingerprint: fp1, session: act.session }, now: T0 + 93 });
+  assert.equal((await status()).status, 200);
+  await raw("/admin/license/unbind", { body: { key }, headers: admin, now: T0 + 92 });
+  const st = await status();
+  assert.equal(st.status, 403, "status said active for a license bound to no PC");
+  assert.equal(st.data.code, "subscription_required");
+}
+
 console.log("license: all checks passed");

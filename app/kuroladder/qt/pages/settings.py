@@ -63,7 +63,7 @@ class SettingsPage(Page):
         if lic.get("ok"):
             until = lic.get("paid_until")
             lcol.addWidget(W.h2("Shared ladder subscription active"))
-            lcol.addWidget(small("This PC holds the active license for the shared ladder." + ((" Paid until unix " + str(int(until)) + ".") if until else "")))
+            lcol.addWidget(small("This PC holds the active license for the shared ladder." + ((" Paid until " + W.strftime(until, "%b %-d, %Y") + ".") if until else "")))
         else:
             lcol.addWidget(W.h2("Shared ladder subscription"))
             lcol.addWidget(small(lic.get("lockout_reason") or lic.get("message") or "The private ladder is free. Enter a license key to use the shared ladder, or claim it with your Ko-fi email and transaction ID."))
@@ -226,7 +226,7 @@ class SettingsPage(Page):
         spb.setObjectName("savepath")
         sp.add(W.hbox((self.sc2path, 1), spb))
         sp.add(small(f"Display: {sc2.get('display') or 'unknown'}. Hotkey profile: {sc2.get('hotkeys') or 'default'}. Maps in the app: "
-                     f"{sc2.get('maps', 0)} of 3. Your StarCraft II settings and hotkeys are only read, never changed, apart from putting the "
+                     f"{sc2.get('maps', 0)}. Your StarCraft II settings and hotkeys are only read, never changed, apart from putting the "
                      "display lines back after each game and a gamma value if you save one for fullscreen."))
         tgm = W.Button("Run a 45-second test game", lambda: queue(win, "test", {}), kind="red")
         tgm.setObjectName("testgame")

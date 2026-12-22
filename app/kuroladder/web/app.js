@@ -104,21 +104,30 @@ async function refreshState() { if (!S.maps) S.maps = (await api("maps")).maps; 
 
 function showLockout(lic) {
   lic = lic || {};
+  const sharedOn = !!(S.state && S.state.shared && S.state.shared.on);
   const kofi = lic.kofi || "https://ko-fi.com/xkuroge";
   $("#rail").style.display = "none"; $("#fbar").style.display = "none";
   $("#page").innerHTML = `<div class="panel"><h1>Subscription required</h1>
     <p>${esc(lic.lockout_reason || lic.message || "A monthly Ko-fi subscription is required to use the shared ladder.")}</p>
     <p class="muted">Subscribe or renew on Ko-fi, then enter your license key, or claim with the email and Ko-fi transaction ID from your receipt.</p>
-    <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a></p>
-    <label class="field">License key<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
+    <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a> <button class="btn" id="locback">${sharedOn ? "Play on my private ladder (free)" : "Back to Settings"}</button></p>
+    <label class="field">License key${lic.has_key ? " (a key is already on this PC: leave this empty to use it here)" : ""}<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
     <div class="row wrap"><button class="btn red" id="locact">Activate key</button></div>
     <label class="field">Ko-fi email<input id="locemail" maxlength="80" placeholder="you@email.com"></label>
     <label class="field">Ko-fi transaction ID<input id="loctx" maxlength="80" placeholder="transaction ID from the receipt"></label>
     <div class="row wrap"><button class="btn" id="locclaim">Claim with email and transaction ID</button></div>
     <p class="small muted" id="locerr"></p></div>`;
   const fail = (e) => { const n = $("#locerr"); if (n) n.textContent = e.message || String(e); };
-  $("#locact").onclick = async () => { try { const st = await api("license_activate", { key: $("#lockey").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.lockout_reason || "Could not activate.")); } catch (e) { fail(e); } };
-  $("#locclaim").onclick = async () => { try { const st = await api("license_claim", { email: $("#locemail").value.trim(), kofi_transaction_id: $("#loctx").value.trim() }); if (st.ok) { S.state = null; $("#rail").style.display = ""; $("#fbar").style.display = ""; render(); } else fail(new Error(st.lockout_reason || "Could not claim.")); } catch (e) { fail(e); } };
+  const send = (name, body, word) => async () => {
+    try {
+      const st = await api(name, body());
+      if (!st.ok) throw new Error(st.lockout_reason || word);
+      S.state = null; await render();
+    } catch (e) { fail(e); }
+  };
+  $("#locact").onclick = send("license_activate", () => ({ key: $("#lockey").value.trim() }), "Could not activate.");
+  $("#locclaim").onclick = send("license_claim", () => ({ email: $("#locemail").value.trim(), kofi_transaction_id: $("#loctx").value.trim() }), "Could not claim.");
+  $("#locback").onclick = async () => { try { if (sharedOn) { await api("mode", { online: false }); location.hash = "#play"; location.reload(); } else await render(); } catch (e) { fail(e); } };
 }
 
 async function render() {
@@ -344,7 +353,7 @@ async function pagePlay() {
   if (sh.on && !sh.ok) banners += `<div class="banner">The shared ladder can't be reached right now${sh.error ? ": " + esc(sh.error) : "."} Ranked games can't start until it is back. <button class="btn" onclick="location.reload()">Try again</button></div>`;
   if (sh.on && sh.pending) banners += `<div class="banner violet">Your last result has not reached the shared ladder yet. It is being sent again automatically.</div>`;
   if (!st.sc2.found) banners += `<div class="banner">StarCraft II was not found on this PC. <button class="btn" onclick="go('settings')">Open settings</button></div>`;
-  if (st.sc2.maps < 3) banners += `<div class="banner">Map files are missing from the app's maps folder (${st.sc2.maps} of 3 found). Install Kuro's AI Ranked System again.</div>`;
+  if (st.sc2.maps < 3) banners += `<div class="banner">Map files are missing from the app's maps folder (${st.sc2.maps} found). Install Kuro's AI Ranked System again.</div>`;
   if (c && c.phase === "review") banners += `<div class="banner violet"><span>Your StarCraft II window from the last game is still open, so you can look around. It closes when you start the next game.</span><button class="btn" id="closesc2">Close it now</button>${c.result_id ? `<button class="btn" onclick="go('match/${c.result_id}')">Score screen</button>` : ""}</div>`;
   if (c && c.phase === "done" && c.error) banners += `<div class="banner">${esc(c.error)} <button class="btn" id="dismiss">OK</button></div>`;
   if (st.event && st.event.waiting) banners += `<div class="banner violet"><span><b>${esc(st.event.name)}</b>, ${esc(st.event.round)}: you play <b>${esc(st.event.opponent)}</b>${st.event.bo > 1 ? ` (best of ${st.event.bo}, ${st.event.score[0]}–${st.event.score[1]})` : ""}.</span><button class="btn red" id="playevent">Play this match</button><button class="btn" onclick="go('event/${st.event.id}')">Bracket</button></div>`;
@@ -954,7 +963,7 @@ async function pageSettings() {
     <div class="panel mt"><h2>StarCraft II</h2>
       <p class="${st.sc2.found ? "muted" : "loss"}" style="margin:0 0 10px">${st.sc2.found ? "Found at " + esc(st.sc2.path) : "Not found. Type the folder StarCraft II is installed in (the one that contains the Versions folder)."}</p>
       <div class="row"><input type="text" id="sc2path" style="flex:1" placeholder="C:\\Program Files (x86)\\StarCraft II" value="${esc(s.sc2_path)}"><button class="btn" id="savepath">Save folder</button></div>
-      <p class="muted small mt8">Display: ${esc(st.sc2.display || "unknown")}. Hotkey profile: ${esc(st.sc2.hotkeys || "default")}. Maps in the app: ${st.sc2.maps} of 3. Your StarCraft II settings and hotkeys are only read, never changed, apart from putting the display lines back after each game and a gamma value if you save one for fullscreen.</p>
+      <p class="muted small mt8">Display: ${esc(st.sc2.display || "unknown")}. Hotkey profile: ${esc(st.sc2.hotkeys || "default")}. Maps in the app: ${st.sc2.maps}. Your StarCraft II settings and hotkeys are only read, never changed, apart from putting the display lines back after each game and a gamma value if you save one for fullscreen.</p>
       <div class="row mt wrap"><button class="btn red" id="testgame">Run a 45-second test game</button><span class="small muted">Checks that both game windows start, yours opens in the display mode and gamma you picked, and your hotkeys and sound are right. Nothing is recorded.</span></div>
       <div class="row mt wrap"><button class="btn" data-open="replays">Replays folder</button><button class="btn" data-open="logs">Logs folder</button><button class="btn" data-open="data">Save data folder</button></div></div>`;
   $("#page").onchange = async (e) => { const k = e.target && e.target.dataset ? e.target.dataset.k : null; if (k) { try { await api("settings", { [k]: e.target.checked }); S.state = null; } catch (err) { toast(err.message); } } };
@@ -963,7 +972,7 @@ async function pageSettings() {
     // (two quick ticks in a row: the list of maps is being fetched again, so count the boxes on the page)
     try { if (off.length >= boxes.length) { toast("Keep at least one map on."); S.maps = null; return pageSettings(); }
       await api("settings", { maps_off: off.join(","), veto_map: "" }); S.maps = null; S.state = null; await refreshState(); } catch (err) { toast(err.message); } };
-  $("#modeswitch").onclick = async () => { try { $("#modeswitch").disabled = true; await api("mode", { online: !st.shared.on }); location.hash = "#play"; location.reload(); } catch (e) { toast(e.message); $("#modeswitch").disabled = false; } };
+  $("#modeswitch").onclick = async () => { const lic = st.license || {}; if (!st.shared.on && !lic.ok) return showLockout(lic); try { $("#modeswitch").disabled = true; await api("mode", { online: !st.shared.on }); location.hash = "#play"; location.reload(); } catch (e) { toast(e.message); $("#modeswitch").disabled = false; } };
   const gnote = () => {
     const mode = $("#dmode").value, g = Number($("#gamma").value), own = st.sc2.gamma || 0;
     $("#gval").textContent = s.gamma > 0 || Math.abs(g - (own || 1)) > 0.001 ? g.toFixed(2) : g.toFixed(2) + " (your StarCraft II value)";
