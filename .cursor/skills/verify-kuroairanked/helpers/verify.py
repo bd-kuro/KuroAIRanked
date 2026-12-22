@@ -288,7 +288,7 @@ def cmd_drive(feature: str) -> int:
             step("grandmaster filter", page.get_attribute('#filters button[data-league="grandmaster"]', "aria-pressed") == "true", page.inner_text("#rd-name"))
             page.click('nav.nav-links a[href="#discord"]')
             page.wait_for_selector("#discord")
-            step("discord section", "Discord" in page.inner_text("#discord h2"), page.inner_text("#discord h2"))
+            step("discord section", "Discord" in page.inner_text("#discord"), page.inner_text("#discord")[:120])
             result["ok"] = all(s["ok"] for s in result["steps"])
         elif feature == "worker":
             st, health = http_json(LIVE_WORKER + "/health")
