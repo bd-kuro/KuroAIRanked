@@ -1,0 +1,132 @@
+"""Things a watching player would call a bot: each failed on main before its fix (no game, fakes only)."""
+import asyncio
+import random
+from types import SimpleNamespace as NS
+
+import pytest
+from sc2.data import Race
+from sc2.ids.ability_id import AbilityId as A
+from sc2.ids.unit_typeid import UnitTypeId as T
+
+import kurobot
+from fakes import ENEMY_MAIN, HOME, RALLY, FakeBot, FakeUnit, FakeUnits
+
+
+class Worker(FakeUnit):
+    @property
+    def is_attacking(self):
+        return bool(self.orders) and self.orders[-1][0] == "attack"
+
+    def gather(self, target):
+        self.orders.append(("gather", target))
+
+
+class Units(FakeUnits):
+    def find_by_tag(self, tag):
+        return next((u for u in self if u.tag == tag), None)
+
+    def of_type(self, types):
+        return Units(super().of_type(types))
+
+
+def enemy(kind, pos, seen=True):
+    e = FakeUnit(kind, pos)
+    e.is_visible, e.can_be_attacked, e.is_burrowed, e.is_revealed = True, seen, False, seen
+    return e
+
+
+def last(u):
+    return u.orders[-1] if u.orders else None
+
+
+@pytest.mark.parametrize("kind,wake", [(T.SIEGETANKSIEGED, A.UNSIEGE_UNSIEGE), (T.WIDOWMINEBURROWED, A.BURROWUP_WIDOWMINE)])
+def test_dug_in_units_get_up_to_come_home(kind, wake):
+    b = FakeBot()
+    b.units = FakeUnits([FakeUnit(kind, (120, 120))])
+    b.army_control()
+    assert last(b.units[0]) == ("ability", (wake,))
+
+
+def test_dug_in_units_at_the_rally_stay_put():
+    b = FakeBot()
+    b.units = FakeUnits([FakeUnit(T.SIEGETANKSIEGED, RALLY)])
+    b.army_control()
+    assert not b.units[0].orders
+
+
+def scouted(t=60.0):
+    b = FakeBot(t=t)
+    b.workers = Units([Worker(T.DRONE, (20 + i, 20)) for i in range(8)])
+    b.mineral_field = Units([FakeUnit(T.MINERALFIELD, (16, 16))])
+    b.townhalls = Units([FakeUnit(T.HATCHERY, HOME)])
+    return b
+
+
+def test_one_worker_chases_a_scout_and_goes_back_to_mining():
+    b = scouted()
+    for x in (28, 25, 22, 20):              # the scout runs along the mineral line
+        b.enemy_units = Units([enemy(T.PROBE, (x, 20))])
+        b.army_control()
+    chasers = [w for w in b.workers if w.is_attacking]
+    assert len(chasers) == 1
+    b.enemy_units = Units([enemy(T.PROBE, (60, 60))])       # it left: no chase across the map
+    b.army_control()
+    assert not any(w.is_attacking for w in b.workers)
+    assert last(chasers[0])[0] == "gather"
+
+
+def hit(b, times=2, kind=T.MARINE, amount=45, pos=(60, 60)):
+    u = FakeUnit(kind, pos)
+    u.is_structure = False
+    for _ in range(times):
+        asyncio.run(b.on_unit_took_damage(u, amount))
+
+
+def terran(energy=60):
+    b = FakeBot()
+    b.race = Race.Terran
+    orbital = FakeUnit(T.ORBITALCOMMAND, HOME)
+    orbital.energy = energy
+    b.townhalls = Units([orbital])
+    return b, orbital
+
+
+def test_terran_scans_what_it_cannot_see():
+    b, orbital = terran()
+    hit(b)
+    b.scan_hidden()
+    assert last(orbital) == ("ability", (A.SCANNERSWEEP_SCAN, (60, 60)))
+    assert b.cloak_threat                   # and it builds detection from now on
+    hit(b)
+    b.scan_hidden()
+    assert len(orbital.orders) == 1         # one scan at a time
+
+
+def test_the_undetected_unit_itself_tells_it_nothing():
+    b, orbital = terran()
+    b.enemy_units = Units([enemy(T.DARKTEMPLAR, (60, 60), seen=False)])
+    b.scan_hidden()
+    assert not orbital.orders and not b.cloak_threat
+    hit(b)
+    assert b.cloak_threat
+
+
+@pytest.mark.parametrize("why", ["enemy in view", "stim", "one hit"])
+def test_ordinary_damage_is_not_a_cloaked_attacker(why):
+    b, orbital = terran()
+    if why == "enemy in view":
+        b.enemy_units = Units([enemy(T.ZERGLING, (62, 60))])
+        hit(b)
+    elif why == "stim":
+        hit(b, 4, T.MARINE, 10)
+        hit(b, 4, T.MARAUDER, 20)
+    else:
+        hit(b, 1)
+    b.scan_hidden()
+    assert not orbital.orders and not b.cloak_threat
+
+
+def test_answering_enemy_tech_has_no_cliff():
+    random.seed(4)
+    share = {m: sum(kurobot.KuroBot(str(m)).cfg["react"] for _ in range(300)) / 300 for m in (1500, 2900, 3600, 4300)}
+    assert 0.1 < share[1500] < share[2900] < share[3600] < share[4300] == 1

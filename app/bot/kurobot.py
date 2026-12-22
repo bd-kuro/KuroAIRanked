@@ -295,6 +295,17 @@ INVISIBLE_ACTIONS = True
 SCOUT_CHANCE = {"Bronze": 0.30, "Silver": 0.39, "Gold": 0.47, "Platinum": 0.57, "Diamond": 0.76, "Master": 0.87,
                 "Grandmaster": 0.90, "Pro": 0.92}
 SCOUT_WINDOW = (150, 240)
+# Answering what it has seen (detection, anti-air, one defensive building against an early rush). This was a
+# cliff: always from 4200 MMR, never below, so no Diamond or lower bot ever built a turret against banshees.
+# Now a roll per game, by MMR (E).
+REACT_CHANCE = [(1500, 0.2), (2400, 0.45), (2900, 0.65), (3600, 0.85), (4200, 1.0)]
+# Something it cannot see is hitting it (dark templar, banshee, lurker): HIDDEN_HITS hits within HIDDEN_WINDOW_S
+# with no enemy in view within HIDDEN_CLEAR. It then knows it needs detection, and Terran scans the spot (E).
+HIDDEN_HITS = 2
+HIDDEN_WINDOW_S = 6.0
+HIDDEN_CLEAR = 15
+SCAN_COOLDOWN_S = 10.0       # a scan lasts 9.8 s
+CHASE_LEASH = 25             # the worker chasing a scouting worker turns back this far from its main
 # First attack and attack waves (2017 pack, measured Silver-GM; Bronze and Pro E). FIRST_ATTACK: (share of 8+
 # minute games with an attack order into the enemy's side, p25, median, p75 of its time, s). WAVES_PER_10:
 # attack waves into the enemy's side per 10 minutes (mean). A game rolls whether it pokes early and when; after
@@ -930,7 +941,7 @@ def add_decision_tiers(cfg: dict, mmr: float) -> dict:
     cfg = dict(cfg)
     cfg["mmr"] = mmr
     cfg["scout"] = mmr >= 4200          # replaced per game in KuroBot.__init__ (SCOUT_CHANCE)
-    cfg["react"] = mmr >= 4200          # static defense / detection / anti-air / anti-rush when it sees it
+    cfg["react"] = mmr >= 4200          # replaced per game in KuroBot.__init__ (REACT_CHANCE)
     cfg["regroup"] = mmr >= 4500        # gathers the army before engaging instead of trickling in
     cfg["multiprong"] = mmr >= 4800     # splits off a harass squad while the main army attacks
     cfg["deny"] = mmr >= 5400           # hunts new enemy bases even when not attacking
@@ -1191,6 +1202,12 @@ class KuroBot(BotAI):
         # scouting: a per-game roll by league (SCOUT_CHANCE), not a cliff at 4200
         self.cfg["scout"] = random.random() < league_num(self.cfg["mmr"], lambda lg: SCOUT_CHANCE[lg])
         self.scout_times = [random.uniform(*SCOUT_WINDOW), 330]
+        self.cfg["react"] = random.random() < knob(REACT_CHANCE, self.cfg["mmr"])
+        self.hidden_hits = []           # (time, position) of hits from something it cannot see
+        self.cloak_suspected = False
+        self.scan_at = None             # when it gets round to scanning the spot
+        self.last_scan = -99.0
+        self.chaser_tag = None          # the one worker chasing an enemy scout
         # first poke this game (FIRST_ATTACK): when, or None (no attack order before the main army moves out)
         share, p25, med, p75 = FIRST_ATTACK[pick_league(self.cfg["mmr"])]
         self.next_poke_at = (first_poke_time((share, p25, med, p75), random.random())
@@ -1585,6 +1602,7 @@ class KuroBot(BotAI):
         # the game's own "under attack" alert: its units and buildings being hit (its own state only)
         self.note_alarm()
         self.last_damage_at = self.time
+        self.note_hidden_hit(unit, amount_damage_taken)
         if getattr(unit, "is_structure", False) or getattr(unit, "type_id", None) in WORKERS:
             self.home_hit_t = self.time      # its economy is being hit (hard_pressed)
             # A worker/building hit can pull attention back from a long lapse.
@@ -1598,6 +1616,49 @@ class KuroBot(BotAI):
                 self.lapse_until = resume
                 started, _ = self.lapses[-1]
                 self.lapses[-1] = (started, round(resume - started, 1))
+
+    @staticmethod
+    def contact(e) -> bool:
+        """An enemy it can really see. is_visible alone describes vision of the tile, not detection."""
+        return e.is_visible and e.can_be_attacked and (not e.is_burrowed or e.is_revealed)
+
+    def note_hidden_hit(self, unit, amount: float):
+        """Its own unit was hurt with no enemy in view. Uses its own damage only, never the undetected attacker."""
+        pos, kind = getattr(unit, "position", None), getattr(unit, "type_id", None)
+        if pos is None:
+            return
+        if kind in (T.MARINE, T.MARAUDER) and amount <= (10 if kind == T.MARINE else 20):
+            return                      # stim costs exactly this
+        if getattr(unit, "is_structure", False) and amount < 5:
+            return                      # a burning Terran building
+        for e in list(self.enemy_units) + list(self.enemy_structures):
+            # (this runs before observe_opponent has filtered the frame)
+            if e.type_id not in IGNORE_ENEMY and self.contact(e) and e.distance_to(pos) < HIDDEN_CLEAR:
+                return
+        now = self.time
+        self.hidden_hits = [h for h in self.hidden_hits if now - h[0] <= HIDDEN_WINDOW_S] + [(now, pos)]
+        if len(self.hidden_hits) >= HIDDEN_HITS and not self.cloak_suspected:
+            self.cloak_suspected = True
+            self.log(f"{self.time_formatted} hit by something it cannot see")
+
+    def scan_hidden(self):
+        """Terran: scan where the unseen attacker is hitting, once it has registered it (not run in a lapse)."""
+        if self.race != Race.Terran or self.time - self.last_scan < SCAN_COOLDOWN_S:
+            return
+        self.hidden_hits = [h for h in self.hidden_hits if self.time - h[0] <= HIDDEN_WINDOW_S]
+        if len(self.hidden_hits) < HIDDEN_HITS:
+            self.scan_at = None
+            return
+        if self.scan_at is None:
+            self.scan_at = self.time + self.cfg.get("decide", 0) * random.uniform(0.6, 1.4)
+        if self.time < self.scan_at:
+            return
+        self.scan_at = None
+        orbitals = self.townhalls(T.ORBITALCOMMAND).ready.filter(lambda o: o.energy >= 50)
+        if orbitals:
+            self.last_scan = self.time
+            orbitals.first(A.SCANNERSWEEP_SCAN, self.hidden_hits[-1][1])
+            self.log(f"{self.time_formatted} scanning for an unseen attacker")
 
     def quiet_moment(self) -> bool:
         """No fight going on, nothing attacking its bases or buildings, and LAPSE_CALM_S since it last
@@ -1971,12 +2032,8 @@ class KuroBot(BotAI):
 
     def observe_opponent(self):
         """Separate current contacts from remembered locations before any decisions."""
-        def contact(e):
-            # is_visible alone describes vision of the tile, not detection.
-            return e.is_visible and e.can_be_attacked and (not e.is_burrowed or e.is_revealed)
-
-        self.enemy_units = self.enemy_units.filter(contact)
-        self.enemy_structures = self.enemy_structures.filter(contact)
+        self.enemy_units = self.enemy_units.filter(self.contact)
+        self.enemy_structures = self.enemy_structures.filter(self.contact)
         if self.observed_race == Race.Random:
             visible = self.enemy_units or self.enemy_structures
             if visible:
@@ -2032,6 +2089,7 @@ class KuroBot(BotAI):
             await self._safe("hands", self.invisible_actions)
             return
         await self._safe("harassment", self.track_harassment)
+        await self._safe("scan", self.scan_hidden)
 
         if self.time - self.last_distribute > 3 + 30 * (1 - self.cfg.get("attention", 1.0)):
             self.last_distribute = self.time
@@ -3369,7 +3427,7 @@ class KuroBot(BotAI):
             for cc in self.townhalls(T.COMMANDCENTER).ready.idle:
                 if self.can_afford(T.ORBITALCOMMAND):
                     cc(A.UPGRADETOORBITAL_ORBITALCOMMAND)
-        mule_energy = 100 if self.attacking and cfg["micro"] >= 2 else 50
+        mule_energy = 100 if (self.attacking and cfg["micro"] >= 2) or self.cloak_threat else 50
         for oc in self.townhalls(T.ORBITALCOMMAND).ready:
             # lower ranks forget MULEs sometimes (energy sits around like a real gold player's)
             if random.random() > cfg["inject_rate"] + 0.2:
@@ -3735,7 +3793,7 @@ class KuroBot(BotAI):
             self.take_gas({3: 5, 4: 7}.get(self.bases(), 7))
             self.research_list([U.GLIALRECONSTITUTION])
             hydra_time = 270 if (cfg["react"] and self.air_threat) else 330
-            if cfg["micro"] >= 1 and not self.structures(T.HYDRALISKDEN) and self.can_afford(T.HYDRALISKDEN) and self.time > hydra_time:
+            if (cfg["micro"] >= 1 or (cfg["react"] and self.air_threat)) and not self.structures(T.HYDRALISKDEN) and self.can_afford(T.HYDRALISKDEN) and self.time > hydra_time:
                 await self.build(T.HYDRALISKDEN, near=self.start_location.towards(self.game_info.map_center, 6).random_on_distance(5))
         if self.structures(T.HYDRALISKDEN).ready:
             self.research_list([U.EVOLVEGROOVEDSPINES, U.EVOLVEMUSCULARAUGMENTS])
@@ -4179,7 +4237,7 @@ class KuroBot(BotAI):
 
     @property
     def cloak_threat(self) -> bool:
-        return bool(self.seen_enemy_types & CLOAK_THREATS)
+        return self.cloak_suspected or bool(self.seen_enemy_types & CLOAK_THREATS)
 
     def scout_route(self):
         # The army rotates scout_targets as it sweeps. Recover the natural
@@ -4481,6 +4539,28 @@ class KuroBot(BotAI):
             u.attack(self.poke_target)
         return army.tags_not_in(self.poke_tags)
 
+    def chase_scout(self, threats):
+        """One worker runs a lone scouting worker out of the main, then goes back to mining (every rank
+        does this in PiG's build). It used to add the nearest worker on every look, and none came back."""
+        chaser = self.workers.find_by_tag(self.chaser_tag) if self.chaser_tag else None
+        scouts = self.enemy_units.of_type(WORKERS).filter(lambda e: e.distance_to(self.start_location) < 18)
+        if self.chaser_tag:
+            if (chaser and scouts and not threats and self.time < 300
+                    and chaser.distance_to(self.start_location) < CHASE_LEASH):
+                if not chaser.is_attacking:
+                    chaser.attack(scouts.closest_to(chaser))
+                return
+            self.chaser_tag = None
+            if chaser and self.mineral_field and self.townhalls:
+                chaser.gather(self.mineral_field.closest_to(self.townhalls.closest_to(chaser)))
+            return
+        if threats or self.time >= 300 or not scouts or not self.workers:
+            return
+        chaser = self.workers.closest_to(scouts.first)
+        if chaser.distance_to(scouts.first) < 15 and not chaser.is_attacking:
+            self.chaser_tag = chaser.tag
+            chaser.attack(scouts.first)
+
     def army_control(self):
         army = self.army_units()
         if (self.cfg["multiprong"] or self.cfg["deny"] or self.harass_always) and army:
@@ -4492,13 +4572,7 @@ class KuroBot(BotAI):
         threats = self.noticed_threats()
         rally = self.rally_point()
 
-        # Chase a lone scouting worker out with one of our own (every rank does this in PiG's build).
-        if not threats and self.time < 300:
-            scouts = self.enemy_units.of_type(WORKERS).filter(lambda e: e.distance_to(self.start_location) < 18)
-            if scouts and self.workers:
-                chaser = self.workers.closest_to(scouts.first)
-                if chaser.distance_to(scouts.first) < 15 and not chaser.is_attacking:
-                    chaser.attack(scouts.first)
+        self.chase_scout(threats)
 
         # Queens only defend near home
         for q in queens:
@@ -4714,7 +4788,13 @@ class KuroBot(BotAI):
             else:
                 for u in home:
                     if u.distance_to(rally) > 6:
-                        u.move(rally)
+                        # a sieged tank or buried mine ignores a move: it stayed behind after every retreat
+                        if u.type_id == T.SIEGETANKSIEGED:
+                            u(A.UNSIEGE_UNSIEGE)
+                        elif u.type_id == T.WIDOWMINEBURROWED:
+                            u(A.BURROWUP_WIDOWMINE)
+                        else:
+                            u.move(rally)
                     elif u.type_id == T.SIEGETANK and self.cfg["micro"] >= 1:
                         u(A.SIEGEMODE_SIEGEMODE)
                     elif u.type_id == T.WIDOWMINE:
