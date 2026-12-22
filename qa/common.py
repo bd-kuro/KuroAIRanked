@@ -1,5 +1,4 @@
-"""Shared helpers for the QA suite: start the app headless in any of its four modes, fake a Dota install and a
-finished Dota game, start the shared-ladder service locally. Nothing here touches the live service."""
+"""Shared helpers for the QA suite: start the app headless in any of its four modes, start the shared-ladder service locally. Nothing here touches the live service."""
 import json, os, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,13 +28,6 @@ def use_app_in_process(data=None):
     if APP not in sys.path:
         sys.path.insert(0, APP)
     return data
-
-
-def fake_dota_root(tmp):
-    root = os.path.join(tmp, "dota 2 beta")
-    for d in ("game/dota/cfg", "game/dota/replays", "game/dota/scripts/vscripts"):
-        os.makedirs(os.path.join(root, d), exist_ok=True)
-    return root
 
 
 _HELPER_LIC = {}
@@ -78,29 +70,21 @@ def start_service():
 class App:
     """One running copy of the app. mode: owner | friend | shared | unregistered"""
 
-    def __init__(self, mode="owner", data=None, root=None, dota_days=2, env=None, dota_bare=False):
+    def __init__(self, mode="owner", data=None, root=None, env=None):
         self.mode = mode
         self.tmp = tempfile.mkdtemp(prefix="klqa_%s_" % mode)
         self.data = data or os.path.join(self.tmp, "data")
         self.root = root or os.path.join(self.tmp, "root")
         os.makedirs(self.data, exist_ok=True)
         os.makedirs(self.root, exist_ok=True)
-        self.dota_root = None
         self.extra_env = env or {}
         if mode == "owner":
             with open(os.path.join(self.root, "dev.json"), "w") as f:
-                json.dump({"dota": True, "admin_key": "qa-local-key-not-a-real-one-0123456789"}, f)
-            self.dota_root = fake_dota_root(self.tmp)
-            if dota_days is not None and not os.path.exists(os.path.join(self.data, "dota.db")):
-                self.seed_dota(dota_days, bare=dota_bare)
+                json.dump({"admin_key": "qa-local-key-not-a-real-one-0123456789"}, f)
         if mode in ("shared", "unregistered"):
             with open(os.path.join(self.data, "mode.json"), "w") as f:
                 json.dump({"online": True}, f)
         self.proc, self.port = None, None
-
-    def seed_dota(self, days, bare=False):
-        subprocess.run([sys.executable, os.path.join(REPO, "qa", "seed_dota.py"), self.data, self.root, self.dota_root, str(days)] + (["--bare"] if bare else []),
-                       env=base_env(KL_DATA=self.data, KL_ROOT=self.root), check=True, cwd=APP, stdout=subprocess.DEVNULL)
 
     def play_sc2(self, n=1, mode="ranked", outcome="win"):
         """Queue, start and finish SC2 games through the app's own routes (the fake runner stands in for the game)."""
@@ -190,43 +174,6 @@ class App:
             name = name[:10] + "%05d" % __import__("random").randrange(100000)
         self.name = name
         return self.post("onboard", dict(name=name, league=league, race=race, region=region))
-
-
-def dota_reader(c, win, me_name="Kuro", myhero=None, kda=(9, 1, 4)):
-    """A replay reader that reports this lineup with the given result (what the gem reader would give back)."""
-    heroes = [b["hero"] for b in c["team"] + c["enemy"]]
-    myhero = myhero or ("npc_dota_hero_storm_spirit" if "npc_dota_hero_storm_spirit" not in heroes else "npc_dota_hero_puck")
-
-    def reader(path):
-        pl = [dict(hero=b["hero"], team="radiant", k=1, d=2, a=3, lh=50, lh10=20, dn=3, nw=9000, gpm=400, xpm=500, hero_damage=8000, wards=2, name="") for b in c["team"]]
-        pl.append(dict(hero=myhero, team="radiant", k=kda[0], d=kda[1], a=kda[2], lh=200, lh10=48, dn=12, nw=20000, gpm=650, xpm=700, hero_damage=30000, wards=0, name=me_name))
-        pl += [dict(hero=b["hero"], team="dire", k=2, d=4, a=1, lh=60, lh10=22, dn=2, nw=8000, gpm=380, xpm=450, hero_damage=7000, wards=3, name="") for b in c["enemy"]]
-        return dict(finished=True, radiant_win=win, duration_s=2100, players=pl)
-    return reader
-
-
-_N = [0]
-
-
-def play_dota(D, root, win=True, find=True):
-    """Find (unless a match is already found), start and finish one Dota game on ladder D through the same code the
-    app runs. Returns the match dict."""
-    from kuroladder.dota import watch
-    watch.REPLAY_IDLE_S = 0
-    if find:
-        D.dismiss()
-        D.find_match()
-    c = D.current
-    D.launch(open_dota=False)
-    c["match"].reader = dota_reader(c, win, (D.player() or {}).get("name", "Kuro"))
-    _N[0] += 1
-    dem = os.path.join(root, "game", "dota", "replays", "auto-%d-%d.dem" % (os.getpid(), _N[0]))
-    with open(dem, "wb") as f:
-        f.write(b"x" * (100 + _N[0]))
-    os.utime(dem, (time.time(), time.time()))          # (a test may run the app on its own clock)
-    D.poll(); time.sleep(0.05); D.poll()
-    assert D.current["phase"] == "done", (D.current["phase"], D.current.get("reason"))
-    return D.match(D.current["result_id"])
 
 
 class Report:

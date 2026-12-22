@@ -22,14 +22,11 @@ if ! curl -s -o /dev/null "$KL_ONLINE_URL/health"; then
 fi
 run server_helpers  python3 t_server_unit.py
 run double_start    python3 t_double_start.py
-run party           python3 t_party.py
 run sc2_friends     python3 t_friends_sc2.py
 run api_fuzz        python3 t_api_fuzz.py
-run soak_dota       python3 t_soak_dota.py
 run soak_sc2        python3 t_soak_sc2.py
 run soak_server     node --no-warnings soak_server.mjs
 for t in titles voidgame gm oldapps; do run "server_$t" node --no-warnings ../server/test/$t.mjs; done
-run ui_party        python3 ui_party.py
 run ui_sc2_flow     python3 ui_sc2_flow.py
 run ui_clock        python3 ui_clock.py
 run ui_robot        python3 ui_robot.py $Q

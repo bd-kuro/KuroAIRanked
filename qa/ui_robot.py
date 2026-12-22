@@ -12,8 +12,7 @@ SIZES = [(1400, 900), (1100, 650), (800, 600)]
 XSS = '<img src=x onerror="window.__xss=1"><b id=qa_inj>x</b>'
 TEXTS = ["", "   ", "a", "Z" * 400, XSS, "\U0001F600\U0001F525 ‮gnp.exe \u0000 中文 " + "\U0001F600" * 30, "'; DROP TABLE friends;--", "{name} {0} %s %d ${1+1}", "AAAAA-BBBBB-CCCCC", "w:abc"]
 SC2_ROUTES = ["play", "ladder", "chat", "chat/general", "bfriends", "friends", "matches", "match/1", "stats", "learn", "learn/start", "learn/path", "learn/builds",
-              "learn/timings", "learn/answers", "learn/climb", "events", "event/1", "orgs", "profile/0", "profile/5", "inbox", "settings"]
-DOTA_ROUTES = ["dota", "dladder", "dchat", "dchat/general", "dchat/party", "dfriends", "dteams", "dteam/1", "dmatches", "dmatch/1", "dstats", "dlearn", "dcups", "dprofile", "dbot/7"]
+              "learn/timings", "learn/answers", "learn/climb", "events", "event/1", "orgs", "clans", "clan/1", "profile/0", "profile/5", "inbox", "settings"]
 BAD_ROUTES = ["dbot/999999", "dbot/abc", "dbot/-5", "match/abc", "match/999999", "match/-1", "profile/-5", "profile/abc", "profile/99999999", "event/999999", "event/abc",
               "dmatch/999999", "dmatch/abc", "dteam/999999", "dteam/abc", "nosuchpage", "learn/nosuchtab", "dchat/w:999999", "dchat/w:abc", "dchat/nochannel", "chat/w:abc",
               "chat/%E0%A4%A", "profile/1e99", "dbot/7/extra/parts", "match/1?x=<script>", "//", "dbot/"]
@@ -95,7 +94,7 @@ class Walker:
 
     def reset_state(self):
         """Put the app back to nothing in progress."""
-        for ep in ("cancel", "dismiss") + (("dota_cancel", "dota_dismiss") if self.mode == "owner" else ()):
+        for ep in ("cancel", "dismiss"):
             try:
                 self.a.raw("POST", ep, dict(force=True))
             except Exception:
@@ -267,7 +266,7 @@ class Walker:
         self.R.ok(st["hash"] == "#/" + last, "rapid navigation ended on %s, expected #/%s" % (st["hash"], last))
         self.check_page(last, layout=False)
         # the page drawn must be the page in the address: slow answers for earlier pages must not overwrite it
-        for a, b in [("ladder", "settings"), ("stats", "play"), ("matches", "inbox")] + ([("dladder", "dota"), ("dfriends", "dstats"), ("dchat", "dprofile")] if self.mode == "owner" else []):
+        for a, b in [("ladder", "settings"), ("stats", "play"), ("matches", "inbox")]:
             self.pg.evaluate("([a, b]) => { location.hash = '#/' + a; setTimeout(() => { location.hash = '#/' + b; }, 5); }", [a, b])
             self.pg.wait_for_timeout(1400)
             h1 = self.pg.evaluate("() => ({ a: (document.querySelector('#nav a.on') || {}).getAttribute ? document.querySelector('#nav a.on').getAttribute('href') : '', t: document.getElementById('page').innerText.slice(0, 60) })")
@@ -318,7 +317,7 @@ def run(mode, quick=False):
             if code:
                 a.post("net_friend", dict(code=code))
                 R.ok(any(f.get("name") == buddy.name for f in a.get("net_friends")["friends"]), "adding a friend by code should list them")
-        routes = SC2_ROUTES + (DOTA_ROUTES + ["dev"] if mode == "owner" else [])
+        routes = SC2_ROUTES + (["dev"] if mode == "owner" else [])
         if mode != "unregistered":
             try:
                 ev = a.post("event_start", dict(kind="cup"))["event"]
@@ -326,12 +325,6 @@ def run(mode, quick=False):
             except Exception as e:
                 R.note("could not start a cup: %s" % str(e)[:120])
                 routes.remove("event/1")
-        if mode == "owner":
-            v = a.get("dota_social")
-            if v["friends"]:
-                routes += ["dchat/w:%d" % v["friends"][0]["id"], "dbot/%d" % v["friends"][0]["id"]]
-            if v["party"]:
-                routes += ["dbot/%d" % v["party"][0]["id"]]
         only = [x[9:].split(",") for x in sys.argv if x.startswith("--routes=")]
         if only:
             routes = [r for r in routes if r in only[0]]
@@ -342,7 +335,7 @@ def run(mode, quick=False):
                 pg = ctx.new_page()
                 W = Walker(R, a, pg, mode)
                 W.tag = "%s %dx%d" % (mode, w, h)
-                W.allow = r"^(dev_|dota_find|dota_launch|launch|friend_|net_friend|event_|webhook|title|avatar|update|sc2_orgs|dota_teams|dota_cup|dota_social|sc2_social|queue|learn_pick|show_replay|shortcut|open_folder|me$|onboard)"
+                W.allow = r"^(dev_|launch|friend_|net_friend|event_|webhook|title|avatar|update|sc2_orgs|sc2_clans|sc2_social|queue|learn_pick|show_replay|shortcut|open_folder|me$|onboard)"
                 t0 = time.time()
                 pg.goto(a.base); pg.wait_for_timeout(900)
                 if mode == "unregistered":
