@@ -316,15 +316,12 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
       assert.ok(Object.keys(e.cast).length >= 2 && e.situation && e.lines.every((l) => l.who in e.cast));
     }
   }
-  // the hand-written set the app plays offline uses no word from the wrong game either
+  // the hand-written set the app plays offline (StarCraft II only) uses no word from another game either
   const py = new URL("../../app/kuroladder/convos.py", import.meta.url);
   if (fs.existsSync(py)) {
-    const src = fs.readFileSync(py, "utf8"), cut = src.indexOf('"dota": [');
-    for (const [g, part] of [["sc2", src.slice(0, cut)], ["dota", src.slice(cut)]]) {
-      const scripts = [...part.matchAll(/^\s+"(A: .*)",$/gm)].map((m) => m[1].split(" / ").map((p) => ({ who: p[0], text: p.slice(3) })));
-      assert.equal(scripts.length, 24, g);
-      for (const s of scripts) assert.ok(!/another game/.test(vocabulary(g, s)), g + ": " + vocabulary(g, s) + " in " + s[0].text);
-    }
+    const scripts = [...fs.readFileSync(py, "utf8").matchAll(/^\s+"(A: .*)",$/gm)].map((m) => m[1].split(" / ").map((p) => ({ who: p[0], text: p.slice(3) })));
+    assert.equal(scripts.length, 24);
+    for (const s of scripts) assert.ok(!/another game/.test(vocabulary("sc2", s)), vocabulary("sc2", s) + " in " + s[0].text);
   }
 }
 

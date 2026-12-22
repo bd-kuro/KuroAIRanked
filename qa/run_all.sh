@@ -1,7 +1,7 @@
 #!/bin/bash
 # The whole QA suite in one command:   bash qa/run_all.sh          (about 75 minutes)
 #                                      QA_QUICK=1 bash qa/run_all.sh   (about 20 minutes: short soaks, robot presses every control at one size only)
-# Needs python3 with playwright (chromium) and node. Starts the shared-ladder service locally on port 8799 if it is
+# Needs python3 with playwright (chromium) and PySide6, and node. Starts the shared-ladder service locally on port 8799 if it is
 # not running; never talks to the live service. Logs go to qa/out/. Exit code 0 only if everything passed.
 cd "$(dirname "$0")" || exit 2
 mkdir -p out
@@ -30,6 +30,8 @@ for t in titles voidgame gm oldapps; do run "server_$t" node --no-warnings ../se
 run ui_sc2_flow     python3 ui_sc2_flow.py
 run ui_clock        python3 ui_clock.py
 run ui_robot        python3 ui_robot.py $Q
+run qt_friend       python3 qt_robot.py friend
+run qt_shared       python3 qt_robot.py shared
 [ -n "$SVC" ] && kill $SVC
 [ $fail = 0 ] && echo "ALL PASSED" || echo "SOME FAILED: see qa/out/"
 exit $fail

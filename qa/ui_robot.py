@@ -310,7 +310,7 @@ def run(mode, quick=False):
             except Exception as e:
                 R.note("friend_add: %s" % e)
         if mode == "shared":
-            buddy = App("shared").start()
+            buddy = App("shared", env=dict(KL_LICENSE_KEY="KURO-TEST-TEST-TEST-TWO")).start()      # a license plays on one PC at a time
             buddy.onboard(name="Buddy")
             code = buddy.get("net_friends").get("code")
             R.ok(bool(code), "a registered player should have a friend code")
