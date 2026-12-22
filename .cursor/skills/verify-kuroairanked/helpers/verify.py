@@ -243,7 +243,7 @@ def cmd_doctor() -> int:
         "Git checkout has no maps/*.SC2Map; core.scan_maps falls back to PersephoneLE, PylonLE, TorchesLE.",
         "This checkout reports app version from the local engine; Pages advertises a newer marketing version.",
         "Drive uses the HTML window (python -m kuroladder --no-window). The shipping Windows entry is python -m kuroladder.qt.",
-        "Pages source is not in this repository; live Pages checks are read-only against kuroairanked.pages.dev.",
+        "Pages source is site/ (check it with qa/t_site.py); live Pages checks are read-only against kuroairanked.pages.dev.",
         "Live Worker checks are GET-only. No production writes, deploys, or secret changes.",
         "License uses the local test key granted by serve.mjs, not a Ko-fi production license.",
     ]
@@ -288,7 +288,7 @@ def cmd_drive(feature: str) -> int:
             step("grandmaster filter", page.get_attribute('#filters button[data-league="grandmaster"]', "aria-pressed") == "true", page.inner_text("#rd-name"))
             page.click('nav.nav-links a[href="#discord"]')
             page.wait_for_selector("#discord")
-            step("discord section", "Discord bot" in page.inner_text("#discord h2"), page.inner_text("#discord h2"))
+            step("discord section", "Discord" in page.inner_text("#discord h2"), page.inner_text("#discord h2"))
             result["ok"] = all(s["ok"] for s in result["steps"])
         elif feature == "worker":
             st, health = http_json(LIVE_WORKER + "/health")

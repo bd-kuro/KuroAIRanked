@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KuroAIRanked — StarCraft II AI Ranked Ladder</title>
+<meta name="description" content="A Windows app that gives you a ranked StarCraft II ladder with 1,000 AI opponents, leagues, monthly acts and tournaments. Games run in your own copy of StarCraft II.">
+<meta property="og:title" content="KuroAIRanked: a ranked StarCraft II ladder with 1,000 AI opponents">
+<meta property="og:description" content="Queue up, get matched near your MMR and play in your own copy of StarCraft II.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kuroairanked.pages.dev/">
+<meta property="og:image" content="https://kuroairanked.pages.dev/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0c0a11">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="img/icon.png">
+<link rel="preload" href="fonts/dela-gothic-one-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="KuroAIRanked home">Kuro <b>AI Ranked</b></a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu"><span class="bars" aria-hidden="true"></span><span class="label">Menu</span></button>
+    <div class="menu" id="menu">
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#opponents">Opponents</a>
+        <a href="#ranks">Ranks</a>
+        <a href="#tournaments">Tournaments</a>
+        <a href="#app">The app</a>
+        <a href="#discord">Friends &amp; Discord</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn" href="#download">Download</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <div class="pitch">
+      <h1>A ranked StarCraft&nbsp;II ladder with 1,000 AI opponents</h1>
+      <p>Press Find match and you're paired with a bot near your MMR. The game runs in your own copy of StarCraft II, and the rest of the ladder keeps playing between your matches.</p>
+      <div class="cta">
+        <a class="btn big light" href="https://github.com/bd-kuro/KuroAIRanked/releases/latest">Download for Windows</a>
+        <a class="link" href="#opponents">See how the bots play</a>
+      </div>
+      <p class="fine">Needs StarCraft II. The free Starter Edition is enough.</p>
+    </div>
+    <picture class="shot">
+      <source media="(max-width: 640px)" srcset="img/play-phone.webp" width="933" height="840">
+      <img src="img/play.webp" srcset="img/play-1040.webp 1040w, img/play.webp 2085w" sizes="(max-width: 1240px) 94vw, 1200px" width="2085" height="1350" alt="The Play page: a Gold 1 player at 2955 MMR, ranked 250 of 992, with the Find match button and a list of ladder games in progress.">
+    </picture>
+  </div>
+</section>
+
+<section id="opponents">
+  <div class="wrap">
+    <div class="head">
+      <h2>Opponents tuned to real players</h2>
+      <p>One bot covers every league. Your opponent's MMR sets how fast it plays, how often it scouts, when it first attacks and how often its attention slips. These are the targets it works to.</p>
+    </div>
+    <table class="habits">
+      <thead><tr><th scope="col">League</th><th scope="col">Actions per minute</th><th scope="col">Games with an early scout</th><th scope="col">First attack</th><th scope="col">Long pauses per 10 min</th></tr></thead>
+      <tbody>
+        <tr data-league="bronze"><th scope="row">Bronze*</th><td class="apm"><i style="--v:40"></i><span>40</span></td><td>30%</td><td>7:20</td><td>4.5</td></tr>
+        <tr data-league="silver"><th scope="row">Silver</th><td class="apm"><i style="--v:48"></i><span>48</span></td><td>39%</td><td>6:56</td><td>3.2</td></tr>
+        <tr data-league="gold"><th scope="row">Gold</th><td class="apm"><i style="--v:71"></i><span>71</span></td><td>47%</td><td>6:28</td><td>1.9</td></tr>
+        <tr data-league="platinum"><th scope="row">Platinum</th><td class="apm"><i style="--v:89"></i><span>89</span></td><td>57%</td><td>5:46</td><td>1.1</td></tr>
+        <tr data-league="diamond"><th scope="row">Diamond</th><td class="apm"><i style="--v:138"></i><span>138</span></td><td>76%</td><td>4:00</td><td>0.4</td></tr>
+        <tr data-league="masters"><th scope="row">Masters</th><td class="apm"><i style="--v:211"></i><span>211</span></td><td>87%</td><td>3:22</td><td>0.1</td></tr>
+        <tr data-league="grandmaster"><th scope="row">Grandmaster</th><td class="apm"><i style="--v:265"></i><span>265</span></td><td>90%</td><td>3:14</td><td>0.1</td></tr>
+      </tbody>
+    </table>
+    <p class="fine">Typical values for the middle of each league, taken from Blizzard's 2017 ladder replay pack. An early scout heads into the opponent's territory between 2:30 and 4:00. A long pause is 10 seconds or more without a command. *Bronze is an estimate.</p>
+    <div class="three">
+      <div><h3>No two games alike</h3><p>Speed, economy, base timings and the first attack are drawn again for every game, inside the range real players of that league show. The same bot has good days and bad ones.</p></div>
+      <div><h3>It only knows what it scouts</h3><p>Decisions come from what the bot's own units have seen. If it never scouts your third base, it doesn't know about your third base.</p></div>
+      <div><h3>Everyone has a record</h3><p>Each of the 1,000 has a name, race, region, playstyle and match history. You'll meet the same rivals again, and the app keeps score.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="ranks" class="alt">
+  <div class="wrap">
+    <div class="head">
+      <h2>Your MMR is your rank</h2>
+      <p>Play five placement games and you're on the ladder. Cross a line and your league changes straight away, up or down. Each race you play has its own MMR.</p>
+    </div>
+    <div id="filters" role="group" aria-label="Filter emblems by league">
+      <button type="button" data-league="bronze" aria-pressed="false"><img src="img/ranks/bronze_1.webp" alt="" width="256" height="256">Bronze</button>
+      <button type="button" data-league="silver" aria-pressed="false"><img src="img/ranks/silver_1.webp" alt="" width="256" height="256">Silver</button>
+      <button type="button" data-league="gold" aria-pressed="false"><img src="img/ranks/gold_1.webp" alt="" width="256" height="256">Gold</button>
+      <button type="button" data-league="platinum" aria-pressed="false"><img src="img/ranks/platinum_1.webp" alt="" width="256" height="256">Platinum</button>
+      <button type="button" data-league="diamond" aria-pressed="true"><img src="img/ranks/diamond_1.webp" alt="" width="256" height="256">Diamond</button>
+      <button type="button" data-league="masters" aria-pressed="false"><img src="img/ranks/masters_1.webp" alt="" width="256" height="256">Masters</button>
+      <button type="button" data-league="grandmaster" aria-pressed="false"><img src="img/ranks/grandmaster.webp" alt="" width="256" height="256">Grandmaster</button>
+    </div>
+    <div id="rank-detail" aria-live="polite">
+      <div class="rd-text"><h3 id="rd-name">Diamond</h3><p id="rd-note">3400 to 4679 MMR</p></div>
+      <ul id="rank-grid">
+        <li><img src="img/ranks/diamond_3.webp" alt="" width="256" height="256"><b>Diamond 3</b><span>from 3400</span></li>
+        <li><img src="img/ranks/diamond_2.webp" alt="" width="256" height="256"><b>Diamond 2</b><span>from 3827</span></li>
+        <li><img src="img/ranks/diamond_1.webp" alt="" width="256" height="256"><b>Diamond 1</b><span>from 4254</span></li>
+      </ul>
+    </div>
+    <div class="three">
+      <div><h3>An act is a month</h3><p>When it ends, everyone's MMR moves a quarter of the way back to the start and placements are worth a third as much.</p></div>
+      <div><h3>Three acts make an episode</h3><p>A new episode is a full reset. Everyone starts from the same MMR with full-size placements.</p></div>
+      <div><h3>The ladder doesn't wait</h3><p>Bots play each other in real time. Close the app and it works out what you missed when you come back.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tournaments">
+  <div class="wrap">
+    <div class="head">
+      <h2>From open ladder to world cup</h2>
+      <p>Every tier of the pro circuit is earned. Your own series are real games, and tournament results never change your MMR.</p>
+    </div>
+    <ol class="path">
+      <li><h3>Legend League</h3><p>Open to anyone at Platinum 1 or above, with a rating of its own. Finish an act in the top 32 to move up.</p></li>
+      <li><h3>Challengers</h3><p>32 players in two brackets every Saturday at 20:00. The bottom four drop out at the end of each act.</p></li>
+      <li><h3>Pro League</h3><p>16 pros. The best four Challengers replace the bottom four when an act ends.</p></li>
+      <li><h3>Kuro World Cup</h3><p>The 16 pros play for it in the last week of an episode, seeded by their league points.</p></li>
+    </ol>
+    <p class="after">Not there yet? The Kuro Cup is a casual eight-player bracket you can start at any time.</p>
+  </div>
+</section>
+
+<section id="app" class="alt">
+  <div class="wrap">
+    <div class="head">
+      <h2>Everything around the game</h2>
+      <p>The app keeps your matches, stats and replays, and gives the ladder a life of its own.</p>
+    </div>
+    <figure class="wide">
+      <img loading="lazy" src="img/ladder.webp" srcset="img/ladder-1040.webp 1040w, img/ladder.webp 2085w" sizes="(max-width: 1240px) 94vw, 1200px" width="2085" height="1350" alt="The Ladder page: every ranked player with server, race, league, MMR, record and streak.">
+      <figcaption><b>Ladder</b> Browse all 1,000 players by league or region, and open anyone's profile and history.</figcaption>
+    </figure>
+    <div class="pair">
+      <figure>
+        <img loading="lazy" src="img/learn.webp" srcset="img/learn-1040.webp 1040w, img/learn.webp 2085w" sizes="(max-width: 860px) 94vw, 590px" width="2085" height="1350" alt="The Learn page with a Terran plan and tabs for build orders, attack timings and answers.">
+        <figcaption><b>Learn</b> Build orders, attack timings and a plan for each league, based on PiG's Bronze to GM series.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="img/chat.webp" srcset="img/chat-1040.webp 1040w, img/chat.webp 2085w" sizes="(max-width: 860px) 94vw, 590px" width="2085" height="1350" alt="General chat, where bots talk about their last games.">
+        <figcaption><b>Chat</b> Bots talk about their games, add you as a friend and sometimes whisper you after a match.</figcaption>
+      </figure>
+    </div>
+    <ul class="also">
+      <li><b>Matches and stats</b> A score screen for every game, with the replay saved.</li>
+      <li><b>Clans</b> Found one, invite bots and climb the clan ladder.</li>
+      <li><b>Orgs</b> Teams scout, sign and release players each act. Climb fast and they may offer you a trial.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="discord">
+  <div class="wrap cols">
+    <div>
+      <h2>Play with friends</h2>
+      <p>The private ladder lives on your PC and doesn't need a subscription. To share one ladder with your friends, switch to the shared ladder: everyone climbs the same standings, and custom games you play against each other count too.</p>
+      <p>The shared ladder runs on a server and needs a monthly Ko-fi membership. One membership covers one PC.</p>
+      <a class="btn ghost" href="https://ko-fi.com/xkuroge">Join on Ko-fi</a>
+    </div>
+    <div>
+      <h2>Discord built in</h2>
+      <p>While you play, your Discord status can show what you're up to on the ladder.</p>
+      <p>Paste a channel webhook into Settings and your ranked results post there on their own, so the group chat hears about the wins and the losses.</p>
+    </div>
+  </div>
+</section>
+
+<section id="download" class="red">
+  <div class="wrap cols">
+    <div>
+      <h2>Get on the ladder</h2>
+      <p>The installer is about 150 MB and sets up for your Windows user only, with no admin prompt. Later updates install from inside the app.</p>
+      <a class="btn big light" href="https://github.com/bd-kuro/KuroAIRanked/releases/latest">Download for Windows</a>
+    </div>
+    <ol class="steps">
+      <li>Install StarCraft II and open it once.</li>
+      <li>Run the KuroAIRanked installer. It isn't code-signed, so Windows may warn you: choose <b>More info</b>, then <b>Run anyway</b>.</li>
+      <li>Pick a name, a race and your rough league, then press <b>Find match</b>.</li>
+    </ol>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap faq">
+    <h2>Questions</h2>
+    <div>
+      <details><summary>Is this the official Blizzard ladder?</summary><p>No. It's a fan project that runs beside StarCraft II. Your Battle.net rank and MMR aren't touched.</p></details>
+      <details><summary>Do I need to own StarCraft II?</summary><p>You need it installed, but the free Starter Edition is enough.</p></details>
+      <details><summary>Does my MMR here match my real one?</summary><p>It's meant to be close. The bots were tuned on American and European players, so 3000 here should feel like 3000 there. The league lines follow Korea's, which sit higher, so the same MMR can put you in a lower league.</p></details>
+      <details><summary>Do the bots cheat?</summary><p>They don't get extra vision or resources. A bot acts on what its units have seen, and its speed is limited to its league's.</p></details>
+      <details><summary>What does it cost?</summary><p>The private ladder doesn't need a subscription. The shared ladder needs a monthly membership on Ko-fi.</p></details>
+      <details><summary>Can I add my own bots?</summary><p>Yes. Bot packs are folders you drop into the app, and you can queue against them in unranked games. The <a href="https://github.com/bd-kuro/KuroAIRanked/tree/main/packs">pack format</a> is documented on GitHub.</p></details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Back to the top">Kuro <b>AI Ranked</b></a>
+    <nav aria-label="Links"><a href="https://github.com/bd-kuro/KuroAIRanked">GitHub</a><a href="https://github.com/bd-kuro/KuroAIRanked/releases">Releases</a><a href="https://github.com/bd-kuro/KuroAIRanked/issues">Report a problem</a><a href="https://ko-fi.com/xkuroge">Ko-fi</a></nav>
+    <p>StarCraft II is a trademark of Blizzard Entertainment. KuroAIRanked is a fan project and isn't affiliated with or endorsed by Blizzard.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -81,7 +81,7 @@ Stand-in caveats (local stack versus live production):
 - `qa/fake_runner.py` stands in for StarCraft II.
 - The git checkout has no `maps/*.SC2Map`. `core.scan_maps()` falls back to `PersephoneLE`, `PylonLE`, `TorchesLE`.
 - Drive uses `--no-window` HTML. Shipping Windows uses the Qt window (`kuroladder.qt`).
-- Pages source is not in this repository.
+- Pages source is `site/`. `python3 qa/t_site.py` checks the local copy; the live site changes only when it is deployed.
 - Live Worker checks are GET-only.
 - License uses the local test key, not a Ko-fi production license.
 
