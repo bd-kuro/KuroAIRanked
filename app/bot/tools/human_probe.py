@@ -11,6 +11,8 @@ a new one. Opens two small game windows per game. Prints one JSON line per game 
   hidden_hits  times its units were hurt with no enemy in view for 15 range
   scans        scanner sweeps ordered
   errors       exceptions inside the bot
+  turns        times the army switched between attacking and not within 5 s of the last switch
+It also names every ability its own units used that the library does not know ("unknown").
 """
 import argparse
 import json
@@ -18,7 +20,20 @@ import os
 import sys
 
 PAIRS = [("terran", "protoss"), ("terran", "zerg"), ("protoss", "zerg"), ("terran", "terran")]
-KEYS = ("stranded_s", "chasers", "chase_far", "hidden_hits", "scans", "errors")
+KEYS = ("stranded_s", "chasers", "chase_far", "hidden_hits", "scans", "errors", "turns")
+
+
+NAMES = {}          # ability number -> the game's own name for it
+
+
+def name_abilities():
+    from sc2 import game_data
+    init = game_data.GameData.__init__
+
+    def __init__(self, data):
+        NAMES.update({a.ability_id: f"{a.link_name}/{a.button_name}" for a in data.abilities})
+        init(self, data)
+    game_data.GameData.__init__ = __init__
 
 
 def instrument(kurobot, A, T, found):
@@ -35,6 +50,13 @@ def instrument(kurobot, A, T, found):
         r, now = row(self), self.time
         r["race"], r["t"], r["errors"] = self.race.name, round(now), getattr(self, "error_count", 0) + len(getattr(self, "_err_times", {}))
         dt, self._probe_t = now - getattr(self, "_probe_t", now), now
+        for u in self.units | self.structures:
+            for o in u._proto.orders:
+                if A(o.ability_id) == A.NULL_NULL:
+                    r.setdefault("unknown", {})[o.ability_id] = f"{u.type_id.name}: {NAMES.get(o.ability_id)}"
+        if self.attacking != getattr(self, "_probe_out", False):
+            r["turns"] += now - getattr(self, "_probe_turn", -99) < 5
+            self._probe_out, self._probe_turn = self.attacking, now
         if not self.townhalls:
             return
         if not self.attacking and not self.threats_near_bases():
@@ -83,6 +105,7 @@ def main():
     from sc2.ids.ability_id import AbilityId as A
     from sc2.ids.unit_typeid import UnitTypeId as T
     found, rows = {}, []
+    name_abilities()
     instrument(kurobot, A, T, found)
     for i in range(o.games):
         found.clear()

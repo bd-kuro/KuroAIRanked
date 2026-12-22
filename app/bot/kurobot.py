@@ -17,12 +17,14 @@ import traceback
 
 from sc2.bot_ai import BotAI
 from sc2.data import Race, Result
+from sc2.game_data import AbilityData
 from sc2.ids.ability_id import AbilityId as A
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as T
 from sc2.ids.upgrade_id import UpgradeId as U
 from sc2.position import Point2
 from sc2.unit import Unit
+from s2clientprotocol import data_pb2
 
 # ---------------------------------------------------------------------------
 # KNOBS. A "level" is the MMR the bot plays at this game (the app passes it; there are no named
@@ -1163,6 +1165,20 @@ def hopeless(t, workers, peak_workers, minerals, army_supply, mine, seen) -> boo
     return False
 
 
+class KnownAbilities(dict):
+    """The library's ability table, with a blank entry for a number it has never heard of. A newer game patch
+    gives units orders the library does not list (4438, 4449 in games of 10-13 Dec 2026), and reading any such
+    unit's orders raised KeyError: that look's building, training and worker moves were all skipped."""
+
+    def __init__(self, game_data):
+        super().__init__(game_data.abilities)
+        self.game_data = game_data
+
+    def __missing__(self, ability_id):
+        data = self[ability_id] = AbilityData(self.game_data, data_pb2.AbilityData(ability_id=ability_id))
+        return data                     # its id reads as AbilityId.NULL_NULL
+
+
 class KuroBot(BotAI):
     def __init__(self, level: str = "plat", profile: dict | None = None):
         super().__init__()
@@ -1798,6 +1814,7 @@ class KuroBot(BotAI):
 
     # ------------------------------------------------------------------ setup
     async def on_before_start(self):
+        self.game_data.abilities = KnownAbilities(self.game_data)
         # With Race.Random the API reports Random; work out the real race from the townhall.
         th = self.townhalls.first.type_id if self.townhalls else None
         if th == T.COMMANDCENTER:

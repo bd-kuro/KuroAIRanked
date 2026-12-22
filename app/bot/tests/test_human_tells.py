@@ -130,3 +130,34 @@ def test_answering_enemy_tech_has_no_cliff():
     random.seed(4)
     share = {m: sum(kurobot.KuroBot(str(m)).cfg["react"] for _ in range(300)) / 300 for m in (1500, 2900, 3600, 4300)}
     assert 0.1 < share[1500] < share[2900] < share[3600] < share[4300] == 1
+
+
+def test_an_order_from_a_newer_patch_does_not_stop_production():
+    """KeyError 4449 / 4438 in 4 of 5 full Protoss games of 10-13 Dec 2026."""
+    from s2clientprotocol import raw_pb2 as raw
+    from sc2.game_data import GameData
+    from sc2.unit import UnitOrder
+    b = kurobot.KuroBot("3050")
+    b.game_data = GameData(NS(abilities=[], units=[], upgrades=[]))
+    b.townhalls = Units()
+    asyncio.run(b.on_before_start())
+    order = UnitOrder.from_proto(raw.UnitOrder(ability_id=4449, target_unit_tag=7), b)
+    assert order.target == 7 and order.ability.id == order.ability.exact_id == A.NULL_NULL
+
+
+@pytest.mark.parametrize("raid", [350, 900, 2500, 6000])
+@pytest.mark.parametrize("bank", [400, 6000])
+def test_army_does_not_flip_between_attack_and_defence(raid, bank):
+    """A 3084 Zerg went out and back once a second at 14:19 on 11 Dec 2026, with raiders at its base."""
+    random.seed(1)
+    b = FakeBot(mmr=3084, t=840)
+    b.supply_used, b.minerals = 195, bank
+    b.units = FakeUnits([FakeUnit(T.ROACH, (60, 60), value=100) for _ in range(45)])
+    b.enemy_units = b.threats = Units([enemy(T.MARINE, (22, 22))])
+    b.threats[0].value = raid
+    turns, was = 0, b.attacking
+    for _ in range(60):
+        b._t += 0.5
+        b.army_control()
+        turns, was = turns + (b.attacking != was), b.attacking
+    assert turns <= 3
