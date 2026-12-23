@@ -16,6 +16,7 @@ This repository is the application source. A Windows install also needs StarCraf
 | `app/kuroladder/packs.py` | Loads optional local bot packs into the bot/tier registry |
 | `packs/` | Default pack directory. Empty except for the contract README |
 | `server/` | Optional shared-ladder Cloudflare Worker and D1 database |
+| `site/` | The website, https://kuroairanked.pages.dev. Plain HTML, CSS and JavaScript with no build step |
 | `qa/` | Local end-to-end suite. Uses `qa/fake_runner.py` instead of StarCraft II |
 
 On start, `python -m kuroladder` serves the engine API. The shipping Windows build opens the Qt window (`python -m kuroladder.qt`). `--no-window` keeps the API only.
@@ -128,6 +129,14 @@ PYTHONPATH=app python3 -m pytest -q app/kuroladder/tests/test_packs.py
 
 Result: **11 passed**. They cover a missing packs directory, an empty directory, a valid pack loaded from a temp folder, engine startup, and rejection of bad JSON, wrong schema, missing entrypoints, duplicate ids, and path escape.
 
+Website (needs Playwright and its Chromium):
+
+```bash
+python3 qa/t_site.py
+```
+
+Prints `site: all checks passed`. It checks the league numbers on the page against `core.py` and `kurobot.py`, every link and file, and the menu and rank picker at five screen widths.
+
 There is no separate benchmark binary in this repository. Bot strength work lives in `app/bot/tests/` and `app/bot/tools/`.
 
 ## Open core and supporter packs (Ko-fi)
@@ -142,12 +151,21 @@ Ko-fi page already used by the app: [https://ko-fi.com/xkuroge](https://ko-fi.co
 
 The shared ladder is a separate online mode. Player routes on that Worker still expect the existing Ko-fi monthly license. That check does not apply to the private ladder and is not used to unlock pack folders.
 
+## Website
+
+Edit the files in `site/`, then publish them with a Cloudflare login that owns the Pages project:
+
+```bash
+npx wrangler pages deploy site --project-name kuroairanked
+```
+
+The rank emblems are placeholders. To replace them, save the new art under the same names in `site/img/ranks/` (256 x 256 WebP).
+
 ## What this repository does not contain
 
 - StarCraft II itself
 - The Windows embeddable Python runtime
 - The `.SC2Map` pool (the engine falls back to `PersephoneLE`, `PylonLE`, and `TorchesLE` when `maps/` is empty)
-- Pages site source
 
 Save data stays on the machine. On Windows the live folder is `%LOCALAPPDATA%\KuroAIRanked`.
 
