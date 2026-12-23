@@ -276,3 +276,22 @@ def test_a_new_spot_is_not_failed_before_a_worker_was_sent():
     b.order_times[b.townhall_type] = b.time - 4         # the previous spot's last try
     asyncio.run(b.expand())
     assert getattr(b, "exp_order", None) is None        # no clock running yet
+
+
+def test_a_base_behind_a_shut_gate_waits_until_there_is_a_way():
+    """TorchesLE, 22 Dec 2026: 63 of 63 refused town halls were CouldntReachTarget, most before the gates open."""
+    b = map_bot()
+    b.workers = FakeUnits([FakeUnit(T.PROBE, (22, 20))])
+    shut = {Point2((60, 40))}
+
+    async def path(a, spot):
+        return None if spot in shut else a.distance_to(spot)
+    b.client.query_pathing = path
+    assert asyncio.run(b.pick_expansion()) == Point2((80, 60))      # the next one it can walk to
+    shut.add(Point2((80, 60)))
+    b.exp_path.clear()
+    assert asyncio.run(b.pick_expansion()) is None
+    assert b.expansion_candidates() == []                           # so it does not save up for one either
+    shut.clear()
+    b._t += kb.EXPAND_PATH_RECHECK_S
+    assert asyncio.run(b.pick_expansion()) == Point2((60, 40))

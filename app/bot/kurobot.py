@@ -135,6 +135,9 @@ OFFBUILD_FIRST_UPGRADE = 330
 EXPAND_ENEMY_CLEAR = 15
 EXPAND_FAIL_S = 30
 EXPAND_RETRY_S = 120
+# Some maps shut bases off until later (TorchesLE: six gates open at 7:56). "No path" used to be read as "far away",
+# so workers were ordered there again and again: 63 of 63 refused town halls in four real games (22 Dec 2026).
+EXPAND_PATH_RECHECK_S = 20
 # Saving for a base (headless passes 2-3: 7 of 17-24 bots at 4800 still on two bases at 15:00, 39-47 idle
 # workers once those mined out). Every mineral went into army from 6:00 on, so the town hall's cost was never
 # there when the next base was due, the worker cap stayed at two-base saturation and the bank rule never
@@ -311,6 +314,7 @@ HIDDEN_WINDOW_S = 6.0
 HIDDEN_CLEAR = 15
 SCAN_COOLDOWN_S = 10.0       # a scan lasts 9.8 s
 LAND_REORDER_S = 120         # a lifted building already on its way keeps its landing spot this long
+OUTRANGES = {T.SIEGETANK, T.SIEGETANKSIEGED, T.BROODLORD, T.TEMPEST}     # seen these: a hit from nowhere is likely them
 CHASE_LEASH = 25             # the worker chasing a scouting worker turns back this far from its main
 # First attack and attack waves (2017 pack, measured Silver-GM; Bronze and Pro E). FIRST_ATTACK: (share of 8+
 # minute games with an attack order into the enemy's side, p25, median, p75 of its time, s). WAVES_PER_10:
@@ -1257,6 +1261,7 @@ class KuroBot(BotAI):
         self.lift_reason = {}   # tag -> "relocate" | "escape"
         self.lift_home = {}     # tag -> where it stood before an escape lift
         self.land_order_time = {}
+        self.exp_shut = {}      # base spot no worker can walk to -> when to ask again
         self.land_spots = {}    # flying building tag -> where it was told to land
         self.scout_targets = []
         self.unchecked_starts = []
@@ -1654,6 +1659,8 @@ class KuroBot(BotAI):
             return                      # stim costs exactly this
         if getattr(unit, "is_structure", False) and amount < 5:
             return                      # a burning Terran building
+        if self.seen_enemy_types & OUTRANGES:
+            return
         for e in list(self.enemy_units) + list(self.enemy_structures):
             # (this runs before observe_opponent has filtered the frame)
             if e.type_id not in IGNORE_ENEMY and self.contact(e) and e.distance_to(pos) < HIDDEN_CLEAR:
@@ -3237,22 +3244,31 @@ class KuroBot(BotAI):
                 continue
             if self.time - failed.get(spot, -999) < EXPAND_RETRY_S:
                 continue
+            if self.time < self.exp_shut.get(spot, -1.0):
+                continue                # no way there on the ground right now
             out.append(spot)
         return out
 
     async def pick_expansion(self):
-        """The free spot closest to its main by ground (path lengths asked once per spot and kept)."""
+        """The free spot closest to its main by ground. Path lengths are kept once known; a spot no worker can
+        walk to is left out and asked about again EXPAND_PATH_RECHECK_S later."""
         cache = self.__dict__.setdefault("exp_path", {})
+        # ask for a worker: a path from the main's own centre starts inside the town hall
+        walker = self.workers.closest_to(self.start_location) if self.workers else None
         best, best_d = None, float("inf")
         for spot in self.expansion_candidates():
-            if spot not in cache:
-                try:
-                    cache[spot] = await self.client.query_pathing(self.start_location, spot)
-                except Exception:
-                    cache[spot] = None
-            d = cache[spot]
+            d = cache.get(spot)
             if d is None:
-                d = self.start_location.distance_to(spot) * 1.4
+                try:
+                    d = await self.client.query_pathing(walker or self.start_location, spot)
+                    if d is None and walker:
+                        self.exp_shut[spot] = self.time + EXPAND_PATH_RECHECK_S
+                        continue
+                except Exception:
+                    d = None
+                if d is None:
+                    d = self.start_location.distance_to(spot) * 1.4
+                cache[spot] = d
             if d < best_d:
                 best, best_d = spot, d
         return best

@@ -111,7 +111,7 @@ def test_the_undetected_unit_itself_tells_it_nothing():
     assert b.cloak_threat
 
 
-@pytest.mark.parametrize("why", ["enemy in view", "stim", "one hit"])
+@pytest.mark.parametrize("why", ["enemy in view", "stim", "one hit", "siege tank about"])
 def test_ordinary_damage_is_not_a_cloaked_attacker(why):
     b, orbital = terran()
     if why == "enemy in view":
@@ -120,6 +120,9 @@ def test_ordinary_damage_is_not_a_cloaked_attacker(why):
     elif why == "stim":
         hit(b, 4, T.MARINE, 10)
         hit(b, 4, T.MARAUDER, 20)
+    elif why == "siege tank about":
+        b.seen_enemy_types.add(T.SIEGETANKSIEGED)
+        hit(b, 4)
     else:
         hit(b, 1)
     b.scan_hidden()

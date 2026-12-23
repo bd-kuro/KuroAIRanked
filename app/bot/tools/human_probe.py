@@ -6,6 +6,7 @@
 Needs StarCraft II. --app picks the copy of the bot to test, so the same probe measures an old checkout and
 a new one. Opens two small game windows per game. Prints one JSON line per game and a total:
   stranded_s   seconds a sieged tank / buried mine sat 25+ from the rally with no attack going on
+  stranded_max longest one of them sat like that in a row (a few seconds is a person's delay)
   chasers      most workers chasing one scouting worker at the same time (before 5:00)
   chase_far    furthest a chasing worker got from its own main (before 5:00)
   hidden_hits  times its units were hurt with no enemy in view for 15 range
@@ -21,7 +22,7 @@ import os
 import sys
 
 PAIRS = [("terran", "protoss"), ("terran", "zerg"), ("protoss", "zerg"), ("terran", "terran")]
-KEYS = ("stranded_s", "chasers", "chase_far", "hidden_hits", "scans", "errors", "turns")
+KEYS = ("stranded_s", "stranded_max", "chasers", "chase_far", "hidden_hits", "scans", "errors", "turns")
 
 
 NAMES = {}          # ability number -> the game's own name for it
@@ -71,7 +72,10 @@ def instrument(kurobot, A, T, found):
             return
         if not self.attacking and not self.threats_near_bases():
             rally = self.rally_point()
-            r["stranded_s"] += dt * self.units.of_type(dug_in).filter(lambda u: u.distance_to(rally) > 25).amount
+            left = self.units.of_type(dug_in).filter(lambda u: u.distance_to(rally) > 25).tags
+            r["stranded_s"] += dt * len(left)
+            self._probe_left = {tag: getattr(self, "_probe_left", {}).get(tag, 0) + dt for tag in left}
+            r["stranded_max"] = max([r["stranded_max"], *self._probe_left.values()])
         if now < 300:
             foes = {e.tag for e in self.enemy_units.of_type(kurobot.WORKERS)}
             out = [w for w in self.workers if w.is_attacking and w.order_target in foes and w.tag != self.cheese_worker]
