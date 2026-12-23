@@ -164,6 +164,9 @@ OPENERS = {
     "P": [(14, T.PYLON), (16, T.GATEWAY), (17, "gas"), (19, "hall"), (20, T.CYBERNETICSCORE), (21, "gas"), (22, T.PYLON)],
 }
 OPENER_END_S = 240
+CHEESE_HOME_PROD_BANK = 400   # a proxy all-in with this much unspent and its builder busy adds production at home
+DT_SPARE_MINERALS = 300       # a DT rush with more than this past its next DTs warps zealots
+DT_DONE_BANK = 800            # with its DTs out and this much banked the DT build is over
 OPENER_RESERVE_S = 16   # allow several placement attempts before resuming army production
 OPENER_SLACK = [(1500, 6.0), (2400, 4.0), (2900, 2.5), (3600, 1.5), (4800, 0.5), (6500, 0.0)]   # (E) seconds late per step
 OPENER_THREAT = 150          # enemy army worth this much at its base: the build order is over, it defends
@@ -307,7 +310,7 @@ HIDDEN_HITS = 2
 HIDDEN_WINDOW_S = 6.0
 HIDDEN_CLEAR = 15
 SCAN_COOLDOWN_S = 10.0       # a scan lasts 9.8 s
-LAND_REORDER_S = 25          # a lifted building already on its way keeps its landing spot this long
+LAND_REORDER_S = 120         # a lifted building already on its way keeps its landing spot this long
 CHASE_LEASH = 25             # the worker chasing a scouting worker turns back this far from its main
 # First attack and attack waves (2017 pack, measured Silver-GM; Bronze and Pro E). FIRST_ATTACK: (share of 8+
 # minute games with an attack order into the enemy's side, p25, median, p75 of its time, s). WAVES_PER_10:
@@ -357,6 +360,8 @@ INVISIBLE_MAX_PER_STEP = 4
 # is now re-ordered at most every UNIT_REORDER_S by level, a new target point within RETARGET_DIST of its
 # current one is not a new order, and army units' abilities count against the army budget (E).
 BLIZZARD_APM_SCALE = 1.4
+BILE_COOLDOWN_S = 7.0        # corrosive bile and blink cooldowns (game seconds): orders inside them are refused
+BLINK_COOLDOWN_S = 7.0
 UNIT_REORDER_S = [(1500, 3.0), (2400, 2.6), (2900, 2.2), (3600, 1.6), (4800, 1.0), (6500, 0.6)]
 RETARGET_DIST = [(1500, 8.0), (2900, 6.0), (4800, 5.0), (6500, 4.0)]
 
@@ -1860,7 +1865,9 @@ class KuroBot(BotAI):
         """Type gg and leave once the game is clearly lost. Before 5:00 only a rage quit can end it."""
         if getattr(self, "left_game", False):
             return False
-        if self.time < 300 and await self.maybe_ragequit():
+        # (a rage quit decided just before 5:00 still happens: its leave_at can fall after 5:00)
+        pending_rq = getattr(self, "rq", None) and self.rq.get("leave_at") is not None
+        if (self.time < 300 or pending_rq) and await self.maybe_ragequit():
             return True
         if self.time < 240:
             return False
@@ -2578,6 +2585,11 @@ class KuroBot(BotAI):
                 pos = await self.find_placement(prod, near, max_distance=12, placement_step=2)
                 if pos:
                     w.build(prod, pos)
+        elif (self.minerals > CHEESE_HOME_PROD_BANK and self.count_with_pending(prod) < n
+              and not self.home_prod_pending(prod)):
+            # The proxy worker builds one at a time while 16 workers keep mining: with money piling up
+            # behind it a player adds production at home instead of floating 1,500 (seen in headless games).
+            await self.cheese_home_prod(prod)
         for b in prods.ready.idle:
             if self.can_afford(unit) and self.supply_left >= 2:
                 self.train_at(b, unit)
@@ -2586,6 +2598,24 @@ class KuroBot(BotAI):
             self.attacking = True
         if self.time > 200 and not units and not prods:
             self.end_cheese("failed")
+
+    def home_prod_pending(self, prod: T) -> bool:
+        """A production building of this type under construction near the main (one at a time)."""
+        return bool(self.structures(prod).filter(lambda s: not s.is_ready).closer_than(30, self.start_location))
+
+    async def cheese_home_prod(self, prod: T):
+        if not self.can_afford(prod):
+            return
+        if prod == T.GATEWAY:
+            pylons = self.structures(T.PYLON).ready.closer_than(30, self.start_location)
+            if not pylons:
+                return
+            near = pylons.closest_to(self.start_location).position
+        else:
+            if not self.structures.of_type({T.SUPPLYDEPOT, T.SUPPLYDEPOTLOWERED}):
+                return
+            near = self.start_location.towards(self.game_info.map_center, 8)
+        await self.build(prod, near=near, placement_step=2)
 
     async def cheese_pool12(self):
         pool = self.structures(T.SPAWNINGPOOL)
@@ -2683,7 +2713,26 @@ class KuroBot(BotAI):
                         pos = await self.find_placement(A.WARPGATETRAIN_STALKER, pylon.position.random_on_distance(4), placement_step=1)
                         if pos:
                             wg.warp_in(T.DARKTEMPLAR, pos)
+        # DTs cost gas and it has two geysers: minerals past the next DTs go into zealots, not a 5,000 bank
+        dt_money = 250 if self.structures(T.DARKSHRINE) else 0
+        if self.minerals - dt_money > DT_SPARE_MINERALS and self.supply_left >= 2:
+            for g in self.structures(T.GATEWAY).ready.idle:
+                if self.minerals - dt_money > DT_SPARE_MINERALS and self.can_afford(T.ZEALOT):
+                    self.train_at(g, T.ZEALOT)
+            wgs = self.structures(T.WARPGATE).ready
+            if wgs and self.minerals - dt_money > DT_SPARE_MINERALS:
+                abilities = await self.get_available_abilities(wgs)
+                pylon = pylons.closest_to(self.enemy_start)
+                for wg, abil in zip(wgs, abilities):
+                    if (A.WARPGATETRAIN_ZEALOT in abil and self.minerals - dt_money > DT_SPARE_MINERALS
+                            and self.can_afford(T.ZEALOT) and self.supply_left >= 2):
+                        pos = await self.find_placement(A.WARPGATETRAIN_STALKER, pylon.position.random_on_distance(4), placement_step=1)
+                        if pos:
+                            wg.warp_in(T.ZEALOT, pos)
         dts = self.units(T.DARKTEMPLAR)
+        if dts.amount >= 2 and self.minerals > DT_DONE_BANK:
+            self.end_cheese("DTs out")      # the DTs are on their way and money piles up: a normal game from here
+            return
         if dts.amount >= 2:
             self.attacking = True
             # DTs go for workers, not the front
@@ -4989,17 +5038,25 @@ class KuroBot(BotAI):
         if lvl < 2 or not enemies:
             return False
 
-        # Ravager bile on the closest ground enemy
-        if u.type_id == T.RAVAGER:
+        # Ravager bile on the closest ground enemy. Only when it is off cooldown: an order the game refuses
+        # left the ravager standing idle (it was told nothing else) for the whole cooldown.
+        casts = self.__dict__.setdefault("ability_used", {})
+        if u.type_id == T.RAVAGER and self.time - casts.get((u.tag, "bile"), -99.0) >= BILE_COOLDOWN_S:
             ground = enemies.filter(lambda e: not e.is_flying and e.distance_to(u) < 9)
             if ground:
                 u(A.EFFECT_CORROSIVEBILE, ground.closest_to(u).position)
+                casts[(u.tag, "bile")] = self.time
                 return True
 
-        # Blink hurt stalkers back (masters)
+        # Blink hurt stalkers back (masters); with blink on cooldown it walks back instead of standing still
         if lvl >= 3 and u.type_id == T.STALKER and u.shield == 0 and u.health_percentage < 0.5:
             if self.already_pending_upgrade(U.BLINKTECH) >= 1:
-                u(A.EFFECT_BLINK_STALKER, u.position.towards(self.rally_point(), 8))
+                back = u.position.towards(self.rally_point(), 8)
+                if self.time - casts.get((u.tag, "blink"), -99.0) >= BLINK_COOLDOWN_S:
+                    u(A.EFFECT_BLINK_STALKER, back)
+                    casts[(u.tag, "blink")] = self.time
+                else:
+                    u.move(back)
                 return True
 
         # Kiting for ranged units (masters)
