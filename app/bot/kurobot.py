@@ -1659,8 +1659,9 @@ class KuroBot(BotAI):
         pos, kind = getattr(unit, "position", None), getattr(unit, "type_id", None)
         if pos is None:
             return
-        if kind in (T.MARINE, T.MARAUDER) and amount <= (10 if kind == T.MARINE else 20):
-            return                      # stim costs exactly this
+        stim = {T.MARINE: (10, BuffId.STIMPACK), T.MARAUDER: (20, BuffId.STIMPACKMARAUDER)}.get(kind)
+        if stim and amount <= stim[0] and unit.has_buff(stim[1]):
+            return                      # what stim itself costs
         if getattr(unit, "is_structure", False) and amount < 5:
             return                      # a burning Terran building
         if self.seen_enemy_types & OUTRANGES:
@@ -2527,10 +2528,19 @@ class KuroBot(BotAI):
             action=ui_pb.ActionControlGroup.Recall, control_group_index=1 + i % 3))) for i in range(n)]
         await self.client._execute(action=sc_pb.RequestAction(actions=act))
 
+    def note_casts(self, actions):
+        """Start the cooldown of each bile and blink that really goes out (human_filter may drop one)."""
+        casts = self.__dict__.setdefault("ability_used", {})
+        for a in actions:
+            spell = {A.EFFECT_CORROSIVEBILE: "bile", A.EFFECT_BLINK_STALKER: "blink"}.get(a.ability)
+            if spell:
+                casts[(a.unit.tag, spell)] = self.time
+
     async def _after_step(self) -> int:
         try:
             if self.actions:
                 self.actions = self.human_filter(self.actions)
+                self.note_casts(self.actions)
         except Exception:
             self.log("Error in human_filter:\n" + traceback.format_exc())
         return await super()._after_step()
@@ -2742,7 +2752,11 @@ class KuroBot(BotAI):
                             wg.warp_in(T.ZEALOT, pos)
         dts = self.units(T.DARKTEMPLAR)
         if dts.amount >= 2 and self.minerals > DT_DONE_BANK:
-            self.end_cheese("DTs out")      # the DTs are on their way and money piles up: a normal game from here
+            self.end_cheese("DTs out")      # money piles up: a normal game from here, with the DTs as its first wave
+            self.attacking = True
+            self.wave_tags = set(dts.tags)
+            self.wave_start = max(1.0, sum(self.calculate_supply_cost(u.type_id) for u in dts))
+            self.note_wave()
             return
         if dts.amount >= 2:
             self.attacking = True
@@ -5062,12 +5076,11 @@ class KuroBot(BotAI):
 
         # Ravager bile on the closest ground enemy. Only when it is off cooldown: an order the game refuses
         # left the ravager standing idle (it was told nothing else) for the whole cooldown.
-        casts = self.__dict__.setdefault("ability_used", {})
+        casts = self.__dict__.setdefault("ability_used", {})     # (filled by note_casts)
         if u.type_id == T.RAVAGER and self.time - casts.get((u.tag, "bile"), -99.0) >= BILE_COOLDOWN_S:
             ground = enemies.filter(lambda e: not e.is_flying and e.distance_to(u) < 9)
             if ground:
                 u(A.EFFECT_CORROSIVEBILE, ground.closest_to(u).position)
-                casts[(u.tag, "bile")] = self.time
                 return True
 
         # Blink hurt stalkers back (masters); with blink on cooldown it walks back instead of standing still
@@ -5076,7 +5089,6 @@ class KuroBot(BotAI):
                 back = u.position.towards(self.rally_point(), 8)
                 if self.time - casts.get((u.tag, "blink"), -99.0) >= BLINK_COOLDOWN_S:
                     u(A.EFFECT_BLINK_STALKER, back)
-                    casts[(u.tag, "blink")] = self.time
                 else:
                     u.move(back)
                 return True

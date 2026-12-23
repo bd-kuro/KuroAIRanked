@@ -75,8 +75,9 @@ def test_one_worker_chases_a_scout_and_goes_back_to_mining():
     assert last(chasers[0])[0] == "gather"
 
 
-def hit(b, times=2, kind=T.MARINE, amount=45, pos=(60, 60)):
+def hit(b, times=2, kind=T.MARINE, amount=45, pos=(60, 60), stimmed=False):
     u = FakeUnit(kind, pos)
+    u.has_buff = lambda _: stimmed
     u.is_structure = False
     for _ in range(times):
         asyncio.run(b.on_unit_took_damage(u, amount))
@@ -102,6 +103,12 @@ def test_terran_scans_what_it_cannot_see():
     assert len(orbital.orders) == 1         # one scan at a time
 
 
+def test_small_hits_count_without_stim():
+    b, _ = terran()
+    hit(b, 2, T.MARAUDER, 12)
+    assert b.cloak_threat
+
+
 def test_the_undetected_unit_itself_tells_it_nothing():
     b, orbital = terran()
     b.enemy_units = Units([enemy(T.DARKTEMPLAR, (60, 60), seen=False)])
@@ -118,8 +125,8 @@ def test_ordinary_damage_is_not_a_cloaked_attacker(why):
         b.enemy_units = Units([enemy(T.ZERGLING, (62, 60))])
         hit(b)
     elif why == "stim":
-        hit(b, 4, T.MARINE, 10)
-        hit(b, 4, T.MARAUDER, 20)
+        hit(b, 4, T.MARINE, 10, stimmed=True)
+        hit(b, 4, T.MARAUDER, 20, stimmed=True)
     elif why == "siege tank about":
         b.seen_enemy_types.add(T.SIEGETANKSIEGED)
         hit(b, 4)

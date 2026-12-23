@@ -25,6 +25,9 @@ class FakeUnit:
     def distance_to(self, other):
         return self.position.distance_to(getattr(other, "position", other))
 
+    def has_buff(self, buff):
+        return False
+
     def attack(self, target):
         self.orders.append(("attack", getattr(target, "position", target)))
 

@@ -125,6 +125,6 @@ def test_dt_rush_keeps_money_for_dts():
 
 def test_dt_build_ends_once_dts_are_out_and_money_piles_up():
     bot = _dt_bot(1200, dts=2)
-    bot.end_cheese = lambda why: bot.lines.append("end " + why)
     asyncio.run(bot.cheese_dt())
-    assert "end DTs out" in bot.lines
+    assert bot.cheese is None
+    assert bot.attacking and bot.wave_tags == bot.units(T.DARKTEMPLAR).tags     # and the DTs still go in

@@ -1,6 +1,7 @@
 """Ravagers and blink stalkers must not stand idle while their ability is on cooldown, and a rage quit
 decided just before 5:00 must still happen."""
 import asyncio
+from types import SimpleNamespace as NS
 
 from sc2.ids.ability_id import AbilityId as A
 from sc2.ids.unit_typeid import UnitTypeId as T
@@ -32,6 +33,9 @@ def test_ravager_attacks_while_bile_is_on_cooldown():
     b.enemy_units = FakeUnits([unit(T.STALKER, (14, 10))])
     assert micro(b, rav)
     assert rav.orders[-1][0] == "ability" and rav.orders[-1][1][0] == A.EFFECT_CORROSIVEBILE
+    micro(b, rav)                               # the cast was dropped by the APM limit: it tries again
+    assert rav.orders[-1][1][0] == A.EFFECT_CORROSIVEBILE
+    b.note_casts([NS(unit=rav, ability=A.EFFECT_CORROSIVEBILE)])
     b._t += 2                                   # bile on cooldown: no second (refused) cast
     n = len(rav.orders)
     micro(b, rav)
@@ -49,6 +53,7 @@ def test_blink_on_cooldown_walks_back_instead_of_standing():
     b.enemy_units = FakeUnits([unit(T.MARINE, (13, 10))])
     assert micro(b, s)
     assert s.orders[-1][1][0] == A.EFFECT_BLINK_STALKER
+    b.note_casts([NS(unit=s, ability=A.EFFECT_BLINK_STALKER)])
     b._t += 1
     assert micro(b, s)
     assert s.orders[-1][0] == "move"
