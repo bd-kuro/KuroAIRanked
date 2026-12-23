@@ -186,3 +186,12 @@ def test_a_maxed_army_that_pulls_back_does_not_turn_straight_round():
         b.army_control()
     retreats = sum("losing fight" in line for line in b.lines)
     assert 1 <= retreats <= 8
+
+
+def test_a_forced_opener_is_only_for_its_own_race(monkeypatch):
+    """Real game, 23 Dec 2026: a Terran forced into "dt" built nothing all game."""
+    monkeypatch.setenv("KUROBOT_FORCE_CHEESE", "dt")
+    b = FakeBot()
+    b.race = Race.Terran
+    b.pick_cheese()
+    assert b.cheese is None

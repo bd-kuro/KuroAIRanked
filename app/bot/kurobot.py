@@ -2194,6 +2194,8 @@ class KuroBot(BotAI):
         if forced is not None and forced and forced not in self.CHEESE_END:
             self.log(f"KUROBOT_FORCE_CHEESE={forced!r} is not an opener, ignoring it")
             forced = None                                    # (an unknown name used to leave the bot doing nothing)
+        if forced and forced not in self.CHEESES[self.race] + (["dt"] if self.race == Race.Protoss else []):
+            forced = ""                                      # another race's opener: this side plays normally
         never = forced == ""                                 # "" = never cheese (the opening is still drawn)
         chance = cheese_chance_for(self.cfg.get("cheese_chance", 0), self.cfg.get("mmr", 3000),
                                    self.race_letter(), self.profile["style"])
