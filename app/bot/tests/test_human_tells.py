@@ -164,3 +164,18 @@ def test_army_does_not_flip_between_attack_and_defence(raid, bank):
         b.army_control()
         turns, was = turns + (b.attacking != was), b.attacking
     assert turns <= 3
+
+
+def test_a_maxed_army_that_pulls_back_does_not_turn_straight_round():
+    """Terran 3600, real game of 22 Dec 2026: "trading: back out" and "losing fight, retreating" every 1.5 s."""
+    random.seed(2)
+    b = FakeBot(mmr=3600, t=1176)
+    b.supply_used, b.minerals = 195, 6000
+    b.units = FakeUnits([FakeUnit(T.MARINE, (60, 60), value=100) for _ in range(50)])
+    b.enemy_units = Units([enemy(T.MARINE, (64, 60))])
+    b.enemy_units[0].value = 20000
+    for _ in range(80):
+        b._t += 0.75
+        b.army_control()
+    retreats = sum("losing fight" in line for line in b.lines)
+    assert 1 <= retreats <= 8

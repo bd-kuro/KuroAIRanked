@@ -12,7 +12,7 @@ a new one. Opens two small game windows per game. Prints one JSON line per game 
   hidden_hits  times its units were hurt with no enemy in view for 15 range
   scans        scanner sweeps ordered
   errors       exceptions inside the bot
-  turns        times the army switched between attacking and not within 5 s of the last switch
+  turns        attacks called off within 5 s of being ordered
   hall_fails   the game's own reason for each refused town hall order: [second, race, reason, minerals, from spot, nearest units]
 It also names every ability its own units used that the library does not know ("unknown").
 """
@@ -43,6 +43,7 @@ def instrument(kurobot, A, T, found):
     from sc2.data import ActionResult
     cls = kurobot.KuroBot
     step, hurt, after = cls._step, cls.on_unit_took_damage, cls._after_step
+    write = cls.log
     dug_in = {T.SIEGETANKSIEGED, T.WIDOWMINEBURROWED}
 
     def row(b):
@@ -65,9 +66,6 @@ def instrument(kurobot, A, T, found):
                          (self.all_units.closer_than(4, spot) if spot else [])]
                 r.setdefault("hall_fails", []).append([round(now), self.race.name, ActionResult(e.result).name, self.minerals,
                                                        round(w.distance_to(spot), 1) if w else None, close[:6]])
-        if self.attacking != getattr(self, "_probe_out", False):
-            r["turns"] += now - getattr(self, "_probe_turn", -99) < 5
-            self._probe_out, self._probe_turn = self.attacking, now
         if not self.townhalls:
             return
         if not self.attacking and not self.threats_near_bases():
@@ -82,6 +80,14 @@ def instrument(kurobot, A, T, found):
             r["chasers"] = max(r["chasers"], len(out))
             r["chase_far"] = max([r["chase_far"]] + [round(w.distance_to(self.start_location)) for w in out])
 
+    def log(self, msg):
+        # (from the log: both switches can happen inside one step)
+        if "attack over" in msg:
+            row(self)["turns"] += self.time - getattr(self, "_probe_out", -99) < 5
+        elif any(w in msg for w in ("moving out", "back out", "going for the kill", "timing attack")):
+            self._probe_out = self.time
+        return write(self, msg)
+
     async def on_unit_took_damage(self, unit, amount):
         await hurt(self, unit, amount)
         near = [e for e in list(self.enemy_units) + list(self.enemy_structures)
@@ -93,7 +99,7 @@ def instrument(kurobot, A, T, found):
         row(self)["scans"] += sum(a.ability == A.SCANNERSWEEP_SCAN for a in self.actions)
         return await after(self)
 
-    cls._step, cls.on_unit_took_damage, cls._after_step = _step, on_unit_took_damage, _after_step
+    cls._step, cls.on_unit_took_damage, cls._after_step, cls.log = _step, on_unit_took_damage, _after_step, log
 
 
 def main():

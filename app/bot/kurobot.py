@@ -203,6 +203,9 @@ WORKER_SAC_KEEP = 60
 WORKER_SAC_MAX = 8
 WORKER_SAC_EVERY_S = 90
 TRADE_BATCH = 0.1
+# ...but not in the same second it pulled back: it ordered attack and retreat every 1.5 s for minutes in a real
+# game (22 Dec 2026, 19:36 on). After pulling back it gathers this long first, still far less than usual (E).
+TRADE_REGROUP_S = (8, 15)
 # A wave going nowhere (pass 4: 245-490 s in "attack" 60-75 from its target, nothing killed or lost).
 WAVE_STALL_S = 60
 WAVE_APPROACH = 6
@@ -1261,6 +1264,7 @@ class KuroBot(BotAI):
         self.lift_reason = {}   # tag -> "relocate" | "escape"
         self.lift_home = {}     # tag -> where it stood before an escape lift
         self.land_order_time = {}
+        self.trade_hold_until = -1.0
         self.exp_shut = {}      # base spot no worker can walk to -> when to ask again
         self.land_spots = {}    # flying building tag -> where it was told to land
         self.scout_targets = []
@@ -4739,7 +4743,8 @@ class KuroBot(BotAI):
             # maxed on a bank: only a raid worth a real share of the army keeps it in
             under_attack = self.judged(self.unit_value(threats)) > CLOSE_HOME_FRAC * self.unit_value(army)
         if (not self.attacking and not under_attack
-                and (self.time >= getattr(self, "retreat_until", 0) or self.trading())
+                and (self.time >= getattr(self, "retreat_until", 0)
+                     or (self.trading() and self.time >= self.trade_hold_until))
                 and (army_supply >= self.attack_threshold or self.supply_used >= 190)
                 and self.wave_clock_ok()):
             # deciding to go takes a moment too (a few seconds at gold, almost none for a pro)
@@ -4818,6 +4823,7 @@ class KuroBot(BotAI):
                     self.close_block_until = self.time + 45
                 self.waves_failed += 1
                 self.retreat_until = self.time + (12 if self.cheese else random.uniform(20, 40))
+                self.trade_hold_until = self.time + random.uniform(*TRADE_REGROUP_S)
                 if self.tilt > 0.5 and float(self.profile.get("tilt", 0.3)) > 0.5:
                     # tilted: goes again too early instead of rebuilding properly
                     self.attack_threshold = max(12, self.attack_threshold * 0.8)
