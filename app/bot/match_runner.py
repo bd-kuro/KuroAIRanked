@@ -706,6 +706,8 @@ class Collector:
 # --------------------------------------------------------------------------- game
 BOT_FROZEN = "bot frozen"
 FREEZE_AFTER = 40.0     # seconds of real time with the game running and the bot's client not answering
+UNFINISHED = "did not finish"
+END_WAIT = 20.0         # once one side is done, how long the other gets to see the end of the game too
 
 
 async def play_human(client, player_id, collector, realtime, bot_ai=None):
@@ -849,15 +851,15 @@ async def run_match():
         h_task = asyncio.ensure_future(human_side())
         b_task = asyncio.ensure_future(bot_side())
         done, pending = await asyncio.wait({h_task, b_task}, return_when=asyncio.FIRST_COMPLETED)
-        # one side finished: give the other up to 20s to see the end of the game too
+        # one side finished: give the other a moment to see the end of the game too
         if pending:
-            done2, pending = await asyncio.wait(pending, timeout=20)
+            done2, pending = await asyncio.wait(pending, timeout=END_WAIT)
         for t in pending:
             t.cancel()
 
         def outcome_of(task):
             if task.cancelled() or not task.done():
-                return None, "did not finish"
+                return None, UNFINISHED
             if task.exception() is not None:
                 return None, repr(task.exception())
             return task.result(), ""
@@ -875,7 +877,7 @@ async def run_match():
             dur = max(dur, seat_ai.samples[-1]["t"])
         result["duration"] = round(dur)
 
-        if h_res == Result.Victory or (h_res is None and b_res == Result.Defeat and not h_err.startswith("did not")):
+        if h_res == Result.Victory or (h_res is None and b_res == Result.Defeat and h_err != UNFINISHED):
             result["outcome"], result["reason"] = "win", ("opponent left" if getattr(bot_ai, "left_game", False) else "victory")
         elif h_res == Result.Defeat or b_res == Result.Victory:
             result["outcome"], result["reason"] = "loss", "defeat"
@@ -891,7 +893,8 @@ async def run_match():
                 result["outcome"], result["reason"] = "void", "game closed before it started"
         if frozen:
             result["outcome"], result["reason"] = "void", "your opponent's game froze, so this game did not count"
-        if result["outcome"] == "win" and b_res is None and b_err and not getattr(bot_ai, "left_game", False):
+        # a bot client that broke voids the win; one that was only slow to see the end does not (a frozen one is caught above)
+        if result["outcome"] == "win" and b_res is None and b_err and b_err != UNFINISHED and not getattr(bot_ai, "left_game", False):
             result["outcome"], result["reason"] = "void", f"opponent's client failed: {b_err}"
 
         # replay (from the player's client; it holds the whole game)
