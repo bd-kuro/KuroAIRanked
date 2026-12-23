@@ -307,6 +307,7 @@ HIDDEN_HITS = 2
 HIDDEN_WINDOW_S = 6.0
 HIDDEN_CLEAR = 15
 SCAN_COOLDOWN_S = 10.0       # a scan lasts 9.8 s
+LAND_REORDER_S = 25          # a lifted building already on its way keeps its landing spot this long
 CHASE_LEASH = 25             # the worker chasing a scouting worker turns back this far from its main
 # First attack and attack waves (2017 pack, measured Silver-GM; Bronze and Pro E). FIRST_ATTACK: (share of 8+
 # minute games with an attack order into the enemy's side, p25, median, p75 of its time, s). WAVES_PER_10:
@@ -1251,6 +1252,7 @@ class KuroBot(BotAI):
         self.lift_reason = {}   # tag -> "relocate" | "escape"
         self.lift_home = {}     # tag -> where it stood before an escape lift
         self.land_order_time = {}
+        self.land_spots = {}    # flying building tag -> where it was told to land
         self.scout_targets = []
         self.unchecked_starts = []
         self.scouted_sites = {}  # last visible grounded structure type by position, never a live Unit
@@ -3656,7 +3658,10 @@ class KuroBot(BotAI):
             ground = FLYING_TO_GROUND[f.type_id]
             land = LIFTABLE[ground][2]
             reason = self.lift_reason.get(f.tag, "relocate")
-            if self.time - self.land_order_time.get(f.tag, -99) < 5:
+            waited = self.time - self.land_order_time.get(f.tag, -99)
+            # Placement picks a random free spot each time, so asking again every 5 s sent it back and forth
+            # (real game, 6:46-7:57: 25 orders for two barracks). One on its way is left alone.
+            if waited < 5 or (f.orders and reason != "escape" and waited < LAND_REORDER_S):
                 continue
             if reason == "escape":
                 home = self.lift_home.get(f.tag, f.position)
@@ -3668,14 +3673,26 @@ class KuroBot(BotAI):
             else:
                 target = main_spot
             needs_addon = ground in {T.BARRACKS, T.FACTORY, T.STARPORT}
-            pos = await self.find_placement(ground, target, max_distance=30, placement_step=2, addon_place=needs_addon)
+            pos = await self.landing_spot(f, ground, target, needs_addon)
             if pos:
                 f(land, pos)
+                self.land_spots[f.tag] = pos
                 if needs_addon:
                     self.log(f"{self.time_formatted} Land requested {ground.name} tag={f.tag} at={pos}")
                 self.land_order_time[f.tag] = self.time
                 if reason == "escape":
                     self.lift_reason[f.tag] = "relocate"
+
+    async def landing_spot(self, f, ground, target, needs_addon):
+        """A free spot no other lifted building is heading for (and not the one it was just refused)."""
+        flying = self.structures.of_type(set(FLYING_TO_GROUND)).tags
+        self.land_spots = {tag: p for tag, p in self.land_spots.items() if tag in flying}
+        for i in range(5):
+            near = target if i == 0 else target.offset((random.randint(-8, 8), random.randint(-8, 8)))
+            pos = await self.find_placement(ground, near, max_distance=30, placement_step=2, addon_place=needs_addon)
+            if pos and all(abs(pos.x - p.x) >= 5.5 or abs(pos.y - p.y) >= 3 for p in self.land_spots.values()):
+                return pos
+        return None
 
     def terran_addons(self):
         for b in self.structures.of_type({T.BARRACKS, T.FACTORY, T.STARPORT}).ready.idle:
