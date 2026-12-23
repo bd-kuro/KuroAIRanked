@@ -1,4 +1,4 @@
-"""Small checks of the local server's own helpers: request cleaning, and one Dota ladder however many pages ask at once."""
+"""Small checks of the local server's own helpers: request cleaning, and one chat store however many pages ask at once."""
 import sys, threading
 from common import Report, use_app_in_process
 
@@ -45,11 +45,10 @@ for ch in [None, "", "general", "party", "w:12"]:
 for ch in ["w:", "w:abc", "w:-1", "w:1 OR 1=1", "nochannel", "w:" + "9" * 40]:
     R.ok(refused(server.channel_ok, ch) == "Unknown channel.", "channel %r should be refused" % ch)
 
-# many pages ask for the Dota ladder at the same moment (first open): there must be exactly one
+# many pages ask for the chat at the same moment (first open): there must be exactly one
+server.LADDER = server.Ladder()
 gate, got = threading.Barrier(8), []
-ths = [threading.Thread(target=lambda: (gate.wait(), got.append(server.dota()))) for _ in range(8)]
+ths = [threading.Thread(target=lambda: (gate.wait(), got.append(server.sc2_social()))) for _ in range(8)]
 [t.start() for t in ths]; [t.join() for t in ths]
-R.ok(len({id(x) for x in got}) == 1, "%d Dota ladders were started on one save" % len({id(x) for x in got}))
-clocks = [t for t in threading.enumerate() if t.name == "kl-dota-clock"]
-R.ok(len(clocks) == 1, "%d Dota ladder clocks are running" % len(clocks))
+R.ok(len({id(x) for x in got}) == 1, "%d chat stores were started on one save" % len({id(x) for x in got}))
 sys.exit(R.done())

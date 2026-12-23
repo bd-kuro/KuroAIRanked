@@ -201,10 +201,11 @@ export async function licenseStatus(env, req, body, now) {
   const row = await findByKey(env, key);
   const st = statusOf(row, now);
   if (!st.ok) return fail(403, st.code, st.error);
-  if (fingerprint && row.device_fp && row.device_fp !== fingerprint) {
+  if (!row.device_fp || !row.session_hash) return fail(403, "subscription_required", "Activate this license key in the app first.");
+  if (fingerprint && row.device_fp !== fingerprint) {
     return fail(403, "device_limit_reached", "This license is already active on another device.");
   }
-  if (session && row.session_hash && row.session_hash !== await sha(session)) {
+  if (session && row.session_hash !== await sha(session)) {
     return fail(403, "device_limit_reached", "This license session is no longer active on this device.");
   }
   return json({ ok: true, paid_until: Number(row.paid_until), email: row.email || "", active: true });
@@ -221,9 +222,10 @@ async function upsertSubscription(env, payload, now) {
   const emailL = emailOrNull(email);
   const fromName = String(payload.from_name || "").trim().slice(0, 80);
   const tx = cleanTx(payload.kofi_transaction_id);
-  const paidUntil = now + LICENSE_SECONDS;
+  let paidUntil = now + LICENSE_SECONDS;
   let row = emailL ? await findByEmail(env, emailL) : null;
   if (row) {
+    paidUntil = Math.max(Number(row.paid_until) || 0, paidUntil);     // a payment never takes time away (a longer grant)
     await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
       paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
     await recordPayment(env, row.id, emailL, tx, payload.message_id, now);
@@ -237,6 +239,7 @@ async function upsertSubscription(env, payload, now) {
   } catch (e) {
     row = emailL ? await findByEmail(env, emailL) : null;
     if (!row) throw e;
+    paidUntil = Math.max(Number(row.paid_until) || 0, paidUntil);
     await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
       paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
     await recordPayment(env, row.id, emailL, tx, payload.message_id, now);

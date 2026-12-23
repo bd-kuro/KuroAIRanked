@@ -303,6 +303,7 @@ class OnlineLadder(Ladder):
         self.last_ping = 0.0
         self.last_roster = 0.0
         self.sync_lock = threading.Lock()
+        self.pending_lock = threading.Lock()
         self.fresh = False
 
     def account(self):
@@ -723,6 +724,13 @@ class OnlineLadder(Ladder):
         opts = opts if isinstance(opts, dict) else {}
         if isinstance(opts.get("bot_id"), (int, float)) and opts["bot_id"] < 0:
             raise ValueError("That is a real player. Ranked games against friends are coming to the shared ladder.")
+        if mode == "ranked":
+            # the service has one game per player: a new search would throw away the game a kept result still belongs to
+            with self.lock:
+                self.poll()
+            self.retry_pending()
+            if self.store.get("pending_result"):
+                raise ValueError("Your last ranked result has not reached the shared ladder yet. Try again in a moment, or play an unranked game.")
         self.queued = None
         self._test_pick = mode == "test"
         try:
@@ -829,34 +837,35 @@ class OnlineLadder(Ladder):
         return self.player_view()
 
     def retry_pending(self):
-        pend = self.store.get("pending_result")
-        if not pend:
-            return
-        if time.time() - pend["since"] > 5400:
-            self.store.set("pending_result", None)
-            return
-        try:
-            r = self.net.call("/result", pend["body"], timeout=15)
-        except NetError as e:
-            if e.status == 409:                     # the service no longer has that game
+        """Send a kept result again. Its game is the match saved with the same time."""
+        with self.pending_lock:
+            pend = self.store.get("pending_result")
+            if not pend:
+                return
+            r = None
+            if time.time() - pend["since"] <= 5400:
+                try:
+                    r = self.net.call("/result", pend["body"], timeout=15)
+                except NetError as e:
+                    if e.status != 409:                 # 409: the service no longer has that game
+                        return
+            with self.lock:
                 self.store.set("pending_result", None)
-            return
-        with self.lock:
-            self.store.set("pending_result", None)
-            if r.get("counted"):
-                p = self.player()
-                self.apply_result(p, r)
-                self.save_player(p)
-                row = self.store.one("SELECT id, stats FROM matches ORDER BY id DESC LIMIT 1")
-                if row:
-                    try:
-                        st = json.loads(row["stats"] or "{}")
-                        st.setdefault("rating", {}).update(before=round(r["before"]), after=round(r["after"]), delta=round(r["delta"], 1),
-                                                           pending=False)
-                        self.store.run("UPDATE matches SET mmr_before=?, mmr_after=?, delta=?, stats=? WHERE id=?",
-                                       (r["before"], r["after"], r["delta"], json.dumps(st), row["id"]))
-                    except Exception:
-                        pass
+                rating = dict(pending=False)
+                counted = bool(r and r.get("counted"))
+                if counted:
+                    p = self.player()
+                    self.apply_result(p, r)
+                    self.save_player(p)
+                    rating.update(before=round(r["before"]), after=round(r["after"]), delta=round(r["delta"], 1))
+                row = self.store.one("SELECT id, stats FROM matches WHERE ts=? AND kind='ranked'", (pend["since"],))
+                if not row:
+                    return
+                st = json.loads(row["stats"] or "{}")
+                st.setdefault("rating", {}).update(rating)
+                self.store.run("UPDATE matches SET stats=? WHERE id=?", (json.dumps(st), row["id"]))
+                if counted:
+                    self.store.run("UPDATE matches SET mmr_before=?, mmr_after=?, delta=? WHERE id=?", (r["before"], r["after"], r["delta"], row["id"]))
 
     # ------------------------------------------------------------------ friends on the shared ladder
     def net_friends_view(self):

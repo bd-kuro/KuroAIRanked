@@ -300,7 +300,7 @@ class Ladder:
                        streak=e.get("streak", 0))
             if e.get("ranked"):
                 rank = self.sim.rank_of(e["mmr"])
-                gm = is_gm(rank)
+                gm = self.my_gm(rank, e["mmr"], p)
                 row.update(mmr=round(e["mmr"]), peak=round(e.get("peak") or e["mmr"]), rank=rank, league=league_of(e["mmr"], gm)[0],
                            tier=league_of(e["mmr"], gm)[1], league_name=league_label(e["mmr"], gm))
             out.append(row)
@@ -1221,7 +1221,7 @@ class Ladder:
             if counted and mode == "ranked":
                 self.refresh_lines(force=True)       # the top of the ladder just moved: who is Grandmaster is worked out again now, not within the hour
             rank_after = self.sim.rank_of(p["mmr"]) if p.get("ranked") else None
-            gm = bool(rank_after and is_gm(rank_after))
+            gm = bool(rank_after and self.my_gm(rank_after, p["mmr"], p))
             score["rating"] = dict(before=round(before), after=round(p["mmr"]), delta=round(delta, 1), placement=bool(placement),
                                    placements_left=p.get("placements_left", 0), ranked=p.get("ranked", False),
                                    league=league_label(p["mmr"], gm) if p.get("ranked") else None,

@@ -227,7 +227,7 @@ class PlayPage(Page):
         if not sc2.get("found"):
             self.add(banner("StarCraft II was not found on this PC.", buttons=[W.Button("Open settings", lambda: self.go("settings"))]))
         if (sc2.get("maps") or 0) < 3:
-            self.add(banner(f"Map files are missing from the app's maps folder ({sc2.get('maps', 0)} of 3 found). Reinstall {brand.NAME} to get them back."))
+            self.add(banner(f"Map files are missing from the app's maps folder ({sc2.get('maps', 0)} found). Reinstall {brand.NAME} to get them back."))
         if c and c.get("phase") == "review":
             bs = [W.Button("Close it now", self._close_sc2)]
             if c.get("result_id"):

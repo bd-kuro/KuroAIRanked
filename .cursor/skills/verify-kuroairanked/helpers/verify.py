@@ -361,16 +361,10 @@ def cmd_drive(feature: str) -> int:
                     page.screenshot(path=str(shots / "clans-form.png"))
                     step("start a clan form", page.locator("#cmake").count() == 1, page.input_value("#ctag"))
                     page.click("#cmake")
-                    page.wait_for_timeout(800)
-                    toast = page.inner_text("#toast") if page.locator("#toast").count() else ""
-                    created = page.evaluate("() => location.hash.startsWith('#/clan/')")
+                    page.wait_for_function("() => location.hash.startsWith('#/clan/')", timeout=10000)
+                    page.wait_for_timeout(400)
                     page.screenshot(path=str(shots / "clans-after-create.png"), full_page=True)
-                    # This checkout lists clans (GET /api/sc2_clans) but api_post has no sc2_clans branch,
-                    # so Start it currently toasts "Unknown request." Record that outcome instead of hanging.
-                    if created:
-                        step("clan created", "Night Shift" in page.inner_text("#page"), page.evaluate("() => location.hash"))
-                    else:
-                        step("clan create refused on this checkout", "Unknown request" in toast, toast or page.evaluate("() => location.hash"))
+                    step("clan created", "Night Shift" in page.inner_text("#page"), page.evaluate("() => location.hash"))
                 else:
                     step("start a clan available", False, page.inner_text("#page")[:240])
             else:

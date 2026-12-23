@@ -87,10 +87,10 @@ def dev_call(path, body):
 # Everything the window sends is checked here once, so a wrong or broken value is refused in plain words
 # (a 400 the page shows as a toast) and never reaches the ladder code as the wrong type.
 MAX_NUM = 2 ** 53
-INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture")
+INT_FIELDS = ("id", "role", "page", "limit", "offset", "after", "bot", "fixture", "who")
 TEXT_FIELDS = ("name", "league", "race", "region", "matchup", "build", "mode", "which", "code", "where", "mime", "data", "kind",
                "start", "what", "channel", "text", "q", "medal", "around", "game", "key", "email",
-               "kofi_transaction_id", "transaction_id")
+               "kofi_transaction_id", "transaction_id", "tag", "about")
 
 
 def num(v, default=0):
@@ -480,6 +480,17 @@ class Handler(BaseHTTPRequestHandler):
             return dict(event=L.start_event(b.get("kind")))
         if name == "event_leave":
             return dict(event=L.leave_event())
+        if name == "sc2_orgs":
+            O = L.orgs
+            if b.get("what") in ("accept", "decline"):
+                return O.answer(b.get("what") == "accept")
+            if b.get("what") == "leave":
+                return O.leave()
+            raise ValueError("Unknown action.")
+        if name == "sc2_clans":
+            return dict(did=clans_mod.clans_for(L).do(b.get("what"), b))
+        if name == "sc2_social":
+            return sc2_social().do(b.get("what"), channel=channel_ok(b.get("channel")), text=b.get("text"), id=b.get("id") or 0)
         if name == "quit":
             threading.Thread(target=shutdown, daemon=True).start()
             return dict(ok=True)

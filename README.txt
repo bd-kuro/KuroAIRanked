@@ -1,5 +1,5 @@
-KuroLadder 1.0
-==============
+Kuro's AI Ranked System
+=======================
 A private StarCraft II ranked ladder against 1,000 bots that play, tilt and type like people.
 
 START
@@ -9,7 +9,9 @@ START
      The app opens in its own window. Pick a name, race and rough league, then press Find match.
 
 Nothing else to install. Python and everything the bots need are inside the "runtime" folder.
-The app works offline and never talks to the internet.
+The private ladder is free and works offline. On its own the app only goes online to look for updates and new bot
+conversations. The rest is up to you: the shared ladder (needs a monthly Ko-fi subscription), Discord posts and
+smart chat replies.
 
 WHAT HAPPENS WHEN YOU PRESS FIND MATCH
   - The bot's copy of StarCraft II starts first as a small, muted window that stays behind everything.
@@ -22,12 +24,10 @@ THE LADDER
   - Episode 1, Act 1: everybody, bots included, starts unranked. Five placement games, each worth 300 to 500
     MMR, then your league is simply your MMR. Cross a line and you move up or down straight away.
   - After placements a game moves you at least 50 MMR when the opponent is within two ranks of you
-    (25 when they are further away). Three or more wins or losses in a row make each game count for
+    (30 when they are further away). Three or more wins or losses in a row make each game count for
     more: +15% a game, up to +60%.
-  - Leagues are shares of the ladder, not fixed MMR numbers: Masters is the top 11% (the best 50 are
-    Grandmaster), then Diamond 21%, Platinum 15%, Gold 15%, Silver 18%, Bronze 20%. The lines move
-    with the ladder and are worked out again every hour. The ladder gets stronger as everyone
-    improves, so the same league takes more skill later on.
+  - Leagues are fixed MMR lines: Silver starts at 2080, Gold at 2600, Platinum at 2960, Diamond at 3400
+    and Masters at 4680. The best 50 players at Masters or above are Grandmaster.
   - Bot games are simulated in real time. A bot game lasts as long as a real one, and the ladder keeps
     moving while the app is closed (it catches up from the clock when you open it again).
   - Acts and episodes. An act is a calendar month and ends in a soft reset: every MMR moves a quarter
@@ -60,13 +60,13 @@ PROFILE AND PROGRESS (shared ladder)
 
 NICE TO KNOW
   - Settings > App window: pick Brave, Chrome or Edge for the app window, and make a desktop
-    shortcut with the KuroLadder icon (pin that shortcut, not the open window).
+    shortcut with the app's icon (pin that shortcut, not the open window).
   - Settings > Discord channel: paste a channel webhook link and your ranked results post there.
   - Settings > Run a 45-second test game: checks fullscreen, hotkeys and sound. Records nothing.
 
 WHERE YOUR STUFF IS
-  Your ladder, replays and logs:   %LOCALAPPDATA%\KuroLadder
-  (Settings has buttons that open those folders.) Unzipping a newer KuroLadder keeps your progress.
+  Your ladder, replays and logs:   %LOCALAPPDATA%\KuroAIRanked
+  (Settings has buttons that open those folders.) Unzipping a newer version keeps your progress.
   To start over from nothing, close the app and delete that folder.
 
 IF SOMETHING GOES WRONG
