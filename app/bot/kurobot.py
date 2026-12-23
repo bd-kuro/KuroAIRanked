@@ -3047,7 +3047,9 @@ class KuroBot(BotAI):
         self.minerals += held
         ordered = False
         try:
-            if self.can_afford(th_type):
+            # (straight after a failed spot build() still refuses a second order: starting the new spot's clock
+            # then, with its money no longer held, failed it too without a worker ever being sent)
+            if self.can_afford(th_type) and self.time - self.order_times.get(th_type, -99) >= 8:
                 spot = await self.pick_expansion()
                 if spot is None:
                     return

@@ -265,3 +265,14 @@ def test_no_saving_while_production_idles_and_the_army_is_short(monkeypatch):
     gate.is_idle = False
     b.supply_used = 46
     assert not b.idle_production() and b.base_reserve() == 400   # busy production: it can save
+
+
+def test_a_new_spot_is_not_failed_before_a_worker_was_sent():
+    """Real game, 22 Dec 2026: 6 of 13 "did not go down" spots never had a town hall order."""
+    b = map_bot()
+    b.minerals = 1000
+    b.can_afford = lambda _: True
+    b.want_next_base = lambda: True
+    b.order_times[b.townhall_type] = b.time - 4         # the previous spot's last try
+    asyncio.run(b.expand())
+    assert getattr(b, "exp_order", None) is None        # no clock running yet

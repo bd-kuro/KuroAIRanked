@@ -12,6 +12,7 @@ a new one. Opens two small game windows per game. Prints one JSON line per game 
   scans        scanner sweeps ordered
   errors       exceptions inside the bot
   turns        times the army switched between attacking and not within 5 s of the last switch
+  hall_fails   the game's own reason for each refused town hall order: [second, race, reason, minerals, from spot, nearest units]
 It also names every ability its own units used that the library does not know ("unknown").
 """
 import argparse
@@ -38,6 +39,7 @@ def name_abilities():
 
 def instrument(kurobot, A, T, found):
     """Wrap KuroBot so each game's bots fill found[id(bot)]. Reads only; the bot's decisions are untouched."""
+    from sc2.data import ActionResult
     cls = kurobot.KuroBot
     step, hurt, after = cls._step, cls.on_unit_took_damage, cls._after_step
     dug_in = {T.SIEGETANKSIEGED, T.WIDOWMINEBURROWED}
@@ -54,6 +56,14 @@ def instrument(kurobot, A, T, found):
             for o in u._proto.orders:
                 if A(o.ability_id) == A.NULL_NULL:
                     r.setdefault("unknown", {})[o.ability_id] = f"{u.type_id.name}: {NAMES.get(o.ability_id)}"
+        for e in self.state.action_errors:
+            w = self.units.find_by_tag(e.unit_tag)
+            if e.ability_id in {self.game_data.units[t.value]._proto.ability_id for t in (T.COMMANDCENTER, T.NEXUS, T.HATCHERY)}:
+                spot = min(self.expansion_locations_list, key=w.distance_to) if w else None
+                close = [f"{'own' if u.is_mine else 'other'} {u.type_id.name} {u.distance_to(spot):.1f}" for u in
+                         (self.all_units.closer_than(4, spot) if spot else [])]
+                r.setdefault("hall_fails", []).append([round(now), self.race.name, ActionResult(e.result).name, self.minerals,
+                                                       round(w.distance_to(spot), 1) if w else None, close[:6]])
         if self.attacking != getattr(self, "_probe_out", False):
             r["turns"] += now - getattr(self, "_probe_turn", -99) < 5
             self._probe_out, self._probe_turn = self.attacking, now
