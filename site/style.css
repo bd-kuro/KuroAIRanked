@@ -119,6 +119,14 @@ figcaption b { color: var(--text); margin-right: 6px; }
 .also { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px 40px; margin-top: 48px; color: var(--mute); }
 .also b { display: block; color: var(--text); font-size: 19px; }
 
+/* Discord bot commands */
+.bot { margin-top: 56px; }
+.bot table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+.bot th, .bot td { text-align: left; vertical-align: top; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.bot th { width: 34%; padding-right: 20px; font-weight: 500; }
+.bot td { color: var(--mute); }
+.bot code { font: 15px/1.6 Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+
 /* download, faq, footer */
 .red { background: var(--deep); }
 .red p { color: #f8dbe1; }
@@ -166,6 +174,8 @@ footer p { flex-basis: 100%; font-size: 14px; max-width: none; }
   .rd-text p { margin-inline: auto; }
 }
 @media (max-width: 640px) {
+  .bot tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .bot th, .bot td { display: block; width: auto; padding: 0; border: 0; }
   .habits tbody { font-size: 15px; }
   .habits thead th { font-size: 13px; hyphens: manual; }
   .habits th, .habits td { padding: 11px 0 11px 8px; }
