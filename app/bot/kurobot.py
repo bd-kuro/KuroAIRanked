@@ -17,12 +17,14 @@ import traceback
 
 from sc2.bot_ai import BotAI
 from sc2.data import Race, Result
+from sc2.game_data import AbilityData
 from sc2.ids.ability_id import AbilityId as A
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as T
 from sc2.ids.upgrade_id import UpgradeId as U
 from sc2.position import Point2
 from sc2.unit import Unit
+from s2clientprotocol import data_pb2
 
 # ---------------------------------------------------------------------------
 # KNOBS. A "level" is the MMR the bot plays at this game (the app passes it; there are no named
@@ -133,6 +135,9 @@ OFFBUILD_FIRST_UPGRADE = 330
 EXPAND_ENEMY_CLEAR = 15
 EXPAND_FAIL_S = 30
 EXPAND_RETRY_S = 120
+# Some maps shut bases off until later (TorchesLE: six gates open at 7:56). "No path" used to be read as "far away",
+# so workers were ordered there again and again: 63 of 63 refused town halls in four real games (22 Dec 2026).
+EXPAND_PATH_RECHECK_S = 20
 # Saving for a base (headless passes 2-3: 7 of 17-24 bots at 4800 still on two bases at 15:00, 39-47 idle
 # workers once those mined out). Every mineral went into army from 6:00 on, so the town hall's cost was never
 # there when the next base was due, the worker cap stayed at two-base saturation and the bank rule never
@@ -162,6 +167,9 @@ OPENERS = {
     "P": [(14, T.PYLON), (16, T.GATEWAY), (17, "gas"), (19, "hall"), (20, T.CYBERNETICSCORE), (21, "gas"), (22, T.PYLON)],
 }
 OPENER_END_S = 240
+CHEESE_HOME_PROD_BANK = 400   # a proxy all-in with this much unspent and its builder busy adds production at home
+DT_SPARE_MINERALS = 300       # a DT rush with more than this past its next DTs warps zealots
+DT_DONE_BANK = 800            # with its DTs out and this much banked the DT build is over
 OPENER_RESERVE_S = 16   # allow several placement attempts before resuming army production
 OPENER_SLACK = [(1500, 6.0), (2400, 4.0), (2900, 2.5), (3600, 1.5), (4800, 0.5), (6500, 0.0)]   # (E) seconds late per step
 OPENER_THREAT = 150          # enemy army worth this much at its base: the build order is over, it defends
@@ -195,6 +203,9 @@ WORKER_SAC_KEEP = 60
 WORKER_SAC_MAX = 8
 WORKER_SAC_EVERY_S = 90
 TRADE_BATCH = 0.1
+# ...but not in the same second it pulled back: it ordered attack and retreat every 1.5 s for minutes in a real
+# game (22 Dec 2026, 19:36 on). After pulling back it gathers this long first, still far less than usual (E).
+TRADE_REGROUP_S = (8, 15)
 # A wave going nowhere (pass 4: 245-490 s in "attack" 60-75 from its target, nothing killed or lost).
 WAVE_STALL_S = 60
 WAVE_APPROACH = 6
@@ -295,6 +306,19 @@ INVISIBLE_ACTIONS = True
 SCOUT_CHANCE = {"Bronze": 0.30, "Silver": 0.39, "Gold": 0.47, "Platinum": 0.57, "Diamond": 0.76, "Master": 0.87,
                 "Grandmaster": 0.90, "Pro": 0.92}
 SCOUT_WINDOW = (150, 240)
+# Answering what it has seen (detection, anti-air, one defensive building against an early rush). This was a
+# cliff: always from 4200 MMR, never below, so no Diamond or lower bot ever built a turret against banshees.
+# Now a roll per game, by MMR (E).
+REACT_CHANCE = [(1500, 0.2), (2400, 0.45), (2900, 0.65), (3600, 0.85), (4200, 1.0)]
+# Something it cannot see is hitting it (dark templar, banshee, lurker): HIDDEN_HITS hits within HIDDEN_WINDOW_S
+# with no enemy in view within HIDDEN_CLEAR. It then knows it needs detection, and Terran scans the spot (E).
+HIDDEN_HITS = 2
+HIDDEN_WINDOW_S = 6.0
+HIDDEN_CLEAR = 15
+SCAN_COOLDOWN_S = 10.0       # a scan lasts 9.8 s
+LAND_REORDER_S = 120         # a lifted building already on its way keeps its landing spot this long
+OUTRANGES = {T.SIEGETANK, T.SIEGETANKSIEGED, T.BROODLORD, T.TEMPEST}     # seen these: a hit from nowhere is likely them
+CHASE_LEASH = 25             # the worker chasing a scouting worker turns back this far from its main
 # First attack and attack waves (2017 pack, measured Silver-GM; Bronze and Pro E). FIRST_ATTACK: (share of 8+
 # minute games with an attack order into the enemy's side, p25, median, p75 of its time, s). WAVES_PER_10:
 # attack waves into the enemy's side per 10 minutes (mean). A game rolls whether it pokes early and when; after
@@ -343,6 +367,8 @@ INVISIBLE_MAX_PER_STEP = 4
 # is now re-ordered at most every UNIT_REORDER_S by level, a new target point within RETARGET_DIST of its
 # current one is not a new order, and army units' abilities count against the army budget (E).
 BLIZZARD_APM_SCALE = 1.4
+BILE_COOLDOWN_S = 7.0        # corrosive bile and blink cooldowns (game seconds): orders inside them are refused
+BLINK_COOLDOWN_S = 7.0
 UNIT_REORDER_S = [(1500, 3.0), (2400, 2.6), (2900, 2.2), (3600, 1.6), (4800, 1.0), (6500, 0.6)]
 RETARGET_DIST = [(1500, 8.0), (2900, 6.0), (4800, 5.0), (6500, 4.0)]
 
@@ -930,7 +956,7 @@ def add_decision_tiers(cfg: dict, mmr: float) -> dict:
     cfg = dict(cfg)
     cfg["mmr"] = mmr
     cfg["scout"] = mmr >= 4200          # replaced per game in KuroBot.__init__ (SCOUT_CHANCE)
-    cfg["react"] = mmr >= 4200          # static defense / detection / anti-air / anti-rush when it sees it
+    cfg["react"] = mmr >= 4200          # replaced per game in KuroBot.__init__ (REACT_CHANCE)
     cfg["regroup"] = mmr >= 4500        # gathers the army before engaging instead of trickling in
     cfg["multiprong"] = mmr >= 4800     # splits off a harass squad while the main army attacks
     cfg["deny"] = mmr >= 5400           # hunts new enemy bases even when not attacking
@@ -1152,6 +1178,20 @@ def hopeless(t, workers, peak_workers, minerals, army_supply, mine, seen) -> boo
     return False
 
 
+class KnownAbilities(dict):
+    """The library's ability table, with a blank entry for a number it has never heard of. A newer game patch
+    gives units orders the library does not list (4438, 4449 in games of 10-13 Dec 2026), and reading any such
+    unit's orders raised KeyError: that look's building, training and worker moves were all skipped."""
+
+    def __init__(self, game_data):
+        super().__init__(game_data.abilities)
+        self.game_data = game_data
+
+    def __missing__(self, ability_id):
+        data = self[ability_id] = AbilityData(self.game_data, data_pb2.AbilityData(ability_id=ability_id))
+        return data                     # its id reads as AbilityId.NULL_NULL
+
+
 class KuroBot(BotAI):
     def __init__(self, level: str = "plat", profile: dict | None = None):
         super().__init__()
@@ -1191,6 +1231,12 @@ class KuroBot(BotAI):
         # scouting: a per-game roll by league (SCOUT_CHANCE), not a cliff at 4200
         self.cfg["scout"] = random.random() < league_num(self.cfg["mmr"], lambda lg: SCOUT_CHANCE[lg])
         self.scout_times = [random.uniform(*SCOUT_WINDOW), 330]
+        self.cfg["react"] = random.random() < knob(REACT_CHANCE, self.cfg["mmr"])
+        self.hidden_hits = []           # (time, position) of hits from something it cannot see
+        self.cloak_suspected = False
+        self.scan_at = None             # when it gets round to scanning the spot
+        self.last_scan = -99.0
+        self.chaser_tag = None          # the one worker chasing an enemy scout
         # first poke this game (FIRST_ATTACK): when, or None (no attack order before the main army moves out)
         share, p25, med, p75 = FIRST_ATTACK[pick_league(self.cfg["mmr"])]
         self.next_poke_at = (first_poke_time((share, p25, med, p75), random.random())
@@ -1218,6 +1264,9 @@ class KuroBot(BotAI):
         self.lift_reason = {}   # tag -> "relocate" | "escape"
         self.lift_home = {}     # tag -> where it stood before an escape lift
         self.land_order_time = {}
+        self.trade_hold_until = -1.0
+        self.exp_shut = {}      # base spot no worker can walk to -> when to ask again
+        self.land_spots = {}    # flying building tag -> where it was told to land
         self.scout_targets = []
         self.unchecked_starts = []
         self.scouted_sites = {}  # last visible grounded structure type by position, never a live Unit
@@ -1585,6 +1634,7 @@ class KuroBot(BotAI):
         # the game's own "under attack" alert: its units and buildings being hit (its own state only)
         self.note_alarm()
         self.last_damage_at = self.time
+        self.note_hidden_hit(unit, amount_damage_taken)
         if getattr(unit, "is_structure", False) or getattr(unit, "type_id", None) in WORKERS:
             self.home_hit_t = self.time      # its economy is being hit (hard_pressed)
             # A worker/building hit can pull attention back from a long lapse.
@@ -1598,6 +1648,52 @@ class KuroBot(BotAI):
                 self.lapse_until = resume
                 started, _ = self.lapses[-1]
                 self.lapses[-1] = (started, round(resume - started, 1))
+
+    @staticmethod
+    def contact(e) -> bool:
+        """An enemy it can really see. is_visible alone describes vision of the tile, not detection."""
+        return e.is_visible and e.can_be_attacked and (not e.is_burrowed or e.is_revealed)
+
+    def note_hidden_hit(self, unit, amount: float):
+        """Its own unit was hurt with no enemy in view. Uses its own damage only, never the undetected attacker."""
+        pos, kind = getattr(unit, "position", None), getattr(unit, "type_id", None)
+        if pos is None:
+            return
+        stim = {T.MARINE: (10, BuffId.STIMPACK), T.MARAUDER: (20, BuffId.STIMPACKMARAUDER)}.get(kind)
+        if stim and amount <= stim[0] and unit.has_buff(stim[1]):
+            return                      # what stim itself costs
+        if getattr(unit, "is_structure", False) and amount < 5:
+            return                      # a burning Terran building
+        if self.seen_enemy_types & OUTRANGES:
+            return
+        for e in list(self.enemy_units) + list(self.enemy_structures):
+            # (this runs before observe_opponent has filtered the frame)
+            if e.type_id not in IGNORE_ENEMY and self.contact(e) and e.distance_to(pos) < HIDDEN_CLEAR:
+                return
+        now = self.time
+        self.hidden_hits = [h for h in self.hidden_hits if now - h[0] <= HIDDEN_WINDOW_S] + [(now, pos)]
+        if len(self.hidden_hits) >= HIDDEN_HITS and not self.cloak_suspected:
+            self.cloak_suspected = True
+            self.log(f"{self.time_formatted} hit by something it cannot see")
+
+    def scan_hidden(self):
+        """Terran: scan where the unseen attacker is hitting, once it has registered it (not run in a lapse)."""
+        if self.race != Race.Terran or self.time - self.last_scan < SCAN_COOLDOWN_S:
+            return
+        self.hidden_hits = [h for h in self.hidden_hits if self.time - h[0] <= HIDDEN_WINDOW_S]
+        if len(self.hidden_hits) < HIDDEN_HITS:
+            self.scan_at = None
+            return
+        if self.scan_at is None:
+            self.scan_at = self.time + self.cfg.get("decide", 0) * random.uniform(0.6, 1.4)
+        if self.time < self.scan_at:
+            return
+        self.scan_at = None
+        orbitals = self.townhalls(T.ORBITALCOMMAND).ready.filter(lambda o: o.energy >= 50)
+        if orbitals:
+            self.last_scan = self.time
+            orbitals.first(A.SCANNERSWEEP_SCAN, self.hidden_hits[-1][1])
+            self.log(f"{self.time_formatted} scanning for an unseen attacker")
 
     def quiet_moment(self) -> bool:
         """No fight going on, nothing attacking its bases or buildings, and LAPSE_CALM_S since it last
@@ -1737,6 +1833,7 @@ class KuroBot(BotAI):
 
     # ------------------------------------------------------------------ setup
     async def on_before_start(self):
+        self.game_data.abilities = KnownAbilities(self.game_data)
         # With Race.Random the API reports Random; work out the real race from the townhall.
         th = self.townhalls.first.type_id if self.townhalls else None
         if th == T.COMMANDCENTER:
@@ -1780,7 +1877,9 @@ class KuroBot(BotAI):
         """Type gg and leave once the game is clearly lost. Before 5:00 only a rage quit can end it."""
         if getattr(self, "left_game", False):
             return False
-        if self.time < 300 and await self.maybe_ragequit():
+        # (a rage quit decided just before 5:00 still happens: its leave_at can fall after 5:00)
+        pending_rq = getattr(self, "rq", None) and self.rq.get("leave_at") is not None
+        if (self.time < 300 or pending_rq) and await self.maybe_ragequit():
             return True
         if self.time < 240:
             return False
@@ -1971,12 +2070,8 @@ class KuroBot(BotAI):
 
     def observe_opponent(self):
         """Separate current contacts from remembered locations before any decisions."""
-        def contact(e):
-            # is_visible alone describes vision of the tile, not detection.
-            return e.is_visible and e.can_be_attacked and (not e.is_burrowed or e.is_revealed)
-
-        self.enemy_units = self.enemy_units.filter(contact)
-        self.enemy_structures = self.enemy_structures.filter(contact)
+        self.enemy_units = self.enemy_units.filter(self.contact)
+        self.enemy_structures = self.enemy_structures.filter(self.contact)
         if self.observed_race == Race.Random:
             visible = self.enemy_units or self.enemy_structures
             if visible:
@@ -2032,6 +2127,7 @@ class KuroBot(BotAI):
             await self._safe("hands", self.invisible_actions)
             return
         await self._safe("harassment", self.track_harassment)
+        await self._safe("scan", self.scan_hidden)
 
         if self.time - self.last_distribute > 3 + 30 * (1 - self.cfg.get("attention", 1.0)):
             self.last_distribute = self.time
@@ -2098,6 +2194,8 @@ class KuroBot(BotAI):
         if forced is not None and forced and forced not in self.CHEESE_END:
             self.log(f"KUROBOT_FORCE_CHEESE={forced!r} is not an opener, ignoring it")
             forced = None                                    # (an unknown name used to leave the bot doing nothing)
+        if forced and forced not in self.CHEESES[self.race] + (["dt"] if self.race == Race.Protoss else []):
+            forced = ""                                      # another race's opener: this side plays normally
         never = forced == ""                                 # "" = never cheese (the opening is still drawn)
         chance = cheese_chance_for(self.cfg.get("cheese_chance", 0), self.cfg.get("mmr", 3000),
                                    self.race_letter(), self.profile["style"])
@@ -2432,10 +2530,19 @@ class KuroBot(BotAI):
             action=ui_pb.ActionControlGroup.Recall, control_group_index=1 + i % 3))) for i in range(n)]
         await self.client._execute(action=sc_pb.RequestAction(actions=act))
 
+    def note_casts(self, actions):
+        """Start the cooldown of each bile and blink that really goes out (human_filter may drop one)."""
+        casts = self.__dict__.setdefault("ability_used", {})
+        for a in actions:
+            spell = {A.EFFECT_CORROSIVEBILE: "bile", A.EFFECT_BLINK_STALKER: "blink"}.get(a.ability)
+            if spell:
+                casts[(a.unit.tag, spell)] = self.time
+
     async def _after_step(self) -> int:
         try:
             if self.actions:
                 self.actions = self.human_filter(self.actions)
+                self.note_casts(self.actions)
         except Exception:
             self.log("Error in human_filter:\n" + traceback.format_exc())
         return await super()._after_step()
@@ -2501,6 +2608,11 @@ class KuroBot(BotAI):
                 pos = await self.find_placement(prod, near, max_distance=12, placement_step=2)
                 if pos:
                     w.build(prod, pos)
+        elif (self.minerals > CHEESE_HOME_PROD_BANK and self.count_with_pending(prod) < n
+              and not self.home_prod_pending(prod)):
+            # The proxy worker builds one at a time while 16 workers keep mining: with money piling up
+            # behind it a player adds production at home instead of floating 1,500 (seen in headless games).
+            await self.cheese_home_prod(prod)
         for b in prods.ready.idle:
             if self.can_afford(unit) and self.supply_left >= 2:
                 self.train_at(b, unit)
@@ -2509,6 +2621,24 @@ class KuroBot(BotAI):
             self.attacking = True
         if self.time > 200 and not units and not prods:
             self.end_cheese("failed")
+
+    def home_prod_pending(self, prod: T) -> bool:
+        """A production building of this type under construction near the main (one at a time)."""
+        return bool(self.structures(prod).filter(lambda s: not s.is_ready).closer_than(30, self.start_location))
+
+    async def cheese_home_prod(self, prod: T):
+        if not self.can_afford(prod):
+            return
+        if prod == T.GATEWAY:
+            pylons = self.structures(T.PYLON).ready.closer_than(30, self.start_location)
+            if not pylons:
+                return
+            near = pylons.closest_to(self.start_location).position
+        else:
+            if not self.structures.of_type({T.SUPPLYDEPOT, T.SUPPLYDEPOTLOWERED}):
+                return
+            near = self.start_location.towards(self.game_info.map_center, 8)
+        await self.build(prod, near=near, placement_step=2)
 
     async def cheese_pool12(self):
         pool = self.structures(T.SPAWNINGPOOL)
@@ -2606,7 +2736,30 @@ class KuroBot(BotAI):
                         pos = await self.find_placement(A.WARPGATETRAIN_STALKER, pylon.position.random_on_distance(4), placement_step=1)
                         if pos:
                             wg.warp_in(T.DARKTEMPLAR, pos)
+        # DTs cost gas and it has two geysers: minerals past the next DTs go into zealots, not a 5,000 bank
+        dt_money = 250 if self.structures(T.DARKSHRINE) else 0
+        if self.minerals - dt_money > DT_SPARE_MINERALS and self.supply_left >= 2:
+            for g in self.structures(T.GATEWAY).ready.idle:
+                if self.minerals - dt_money > DT_SPARE_MINERALS and self.can_afford(T.ZEALOT):
+                    self.train_at(g, T.ZEALOT)
+            wgs = self.structures(T.WARPGATE).ready
+            if wgs and self.minerals - dt_money > DT_SPARE_MINERALS:
+                abilities = await self.get_available_abilities(wgs)
+                pylon = pylons.closest_to(self.enemy_start)
+                for wg, abil in zip(wgs, abilities):
+                    if (A.WARPGATETRAIN_ZEALOT in abil and self.minerals - dt_money > DT_SPARE_MINERALS
+                            and self.can_afford(T.ZEALOT) and self.supply_left >= 2):
+                        pos = await self.find_placement(A.WARPGATETRAIN_STALKER, pylon.position.random_on_distance(4), placement_step=1)
+                        if pos:
+                            wg.warp_in(T.ZEALOT, pos)
         dts = self.units(T.DARKTEMPLAR)
+        if dts.amount >= 2 and self.minerals > DT_DONE_BANK:
+            self.end_cheese("DTs out")      # money piles up: a normal game from here, with the DTs as its first wave
+            self.attacking = True
+            self.wave_tags = set(dts.tags)
+            self.wave_start = max(1.0, sum(self.calculate_supply_cost(u.type_id) for u in dts))
+            self.note_wave()
+            return
         if dts.amount >= 2:
             self.attacking = True
             # DTs go for workers, not the front
@@ -2970,7 +3123,9 @@ class KuroBot(BotAI):
         self.minerals += held
         ordered = False
         try:
-            if self.can_afford(th_type):
+            # (straight after a failed spot build() still refuses a second order: starting the new spot's clock
+            # then, with its money no longer held, failed it too without a worker ever being sent)
+            if self.can_afford(th_type) and self.time - self.order_times.get(th_type, -99) >= 8:
                 spot = await self.pick_expansion()
                 if spot is None:
                     return
@@ -3109,22 +3264,31 @@ class KuroBot(BotAI):
                 continue
             if self.time - failed.get(spot, -999) < EXPAND_RETRY_S:
                 continue
+            if self.time < self.exp_shut.get(spot, -1.0):
+                continue                # no way there on the ground right now
             out.append(spot)
         return out
 
     async def pick_expansion(self):
-        """The free spot closest to its main by ground (path lengths asked once per spot and kept)."""
+        """The free spot closest to its main by ground. Path lengths are kept once known; a spot no worker can
+        walk to is left out and asked about again EXPAND_PATH_RECHECK_S later."""
         cache = self.__dict__.setdefault("exp_path", {})
+        # ask for a worker: a path from the main's own centre starts inside the town hall
+        walker = self.workers.closest_to(self.start_location) if self.workers else None
         best, best_d = None, float("inf")
         for spot in self.expansion_candidates():
-            if spot not in cache:
-                try:
-                    cache[spot] = await self.client.query_pathing(self.start_location, spot)
-                except Exception:
-                    cache[spot] = None
-            d = cache[spot]
+            d = cache.get(spot)
             if d is None:
-                d = self.start_location.distance_to(spot) * 1.4
+                try:
+                    d = await self.client.query_pathing(walker or self.start_location, spot)
+                    if d is None and walker:
+                        self.exp_shut[spot] = self.time + EXPAND_PATH_RECHECK_S
+                        continue
+                except Exception:
+                    d = None
+                if d is None:
+                    d = self.start_location.distance_to(spot) * 1.4
+                cache[spot] = d
             if d < best_d:
                 best, best_d = spot, d
         return best
@@ -3369,7 +3533,7 @@ class KuroBot(BotAI):
             for cc in self.townhalls(T.COMMANDCENTER).ready.idle:
                 if self.can_afford(T.ORBITALCOMMAND):
                     cc(A.UPGRADETOORBITAL_ORBITALCOMMAND)
-        mule_energy = 100 if self.attacking and cfg["micro"] >= 2 else 50
+        mule_energy = 100 if (self.attacking and cfg["micro"] >= 2) or self.cloak_threat else 50
         for oc in self.townhalls(T.ORBITALCOMMAND).ready:
             # lower ranks forget MULEs sometimes (energy sits around like a real gold player's)
             if random.random() > cfg["inject_rate"] + 0.2:
@@ -3581,7 +3745,10 @@ class KuroBot(BotAI):
             ground = FLYING_TO_GROUND[f.type_id]
             land = LIFTABLE[ground][2]
             reason = self.lift_reason.get(f.tag, "relocate")
-            if self.time - self.land_order_time.get(f.tag, -99) < 5:
+            waited = self.time - self.land_order_time.get(f.tag, -99)
+            # Placement picks a random free spot each time, so asking again every 5 s sent it back and forth
+            # (real game, 6:46-7:57: 25 orders for two barracks). One on its way is left alone.
+            if waited < 5 or (f.orders and reason != "escape" and waited < LAND_REORDER_S):
                 continue
             if reason == "escape":
                 home = self.lift_home.get(f.tag, f.position)
@@ -3593,14 +3760,26 @@ class KuroBot(BotAI):
             else:
                 target = main_spot
             needs_addon = ground in {T.BARRACKS, T.FACTORY, T.STARPORT}
-            pos = await self.find_placement(ground, target, max_distance=30, placement_step=2, addon_place=needs_addon)
+            pos = await self.landing_spot(f, ground, target, needs_addon)
             if pos:
                 f(land, pos)
+                self.land_spots[f.tag] = pos
                 if needs_addon:
                     self.log(f"{self.time_formatted} Land requested {ground.name} tag={f.tag} at={pos}")
                 self.land_order_time[f.tag] = self.time
                 if reason == "escape":
                     self.lift_reason[f.tag] = "relocate"
+
+    async def landing_spot(self, f, ground, target, needs_addon):
+        """A free spot no other lifted building is heading for (and not the one it was just refused)."""
+        flying = self.structures.of_type(set(FLYING_TO_GROUND)).tags
+        self.land_spots = {tag: p for tag, p in self.land_spots.items() if tag in flying}
+        for i in range(5):
+            near = target if i == 0 else target.offset((random.randint(-8, 8), random.randint(-8, 8)))
+            pos = await self.find_placement(ground, near, max_distance=30, placement_step=2, addon_place=needs_addon)
+            if pos and all(abs(pos.x - p.x) >= 5.5 or abs(pos.y - p.y) >= 3 for p in self.land_spots.values()):
+                return pos
+        return None
 
     def terran_addons(self):
         for b in self.structures.of_type({T.BARRACKS, T.FACTORY, T.STARPORT}).ready.idle:
@@ -3735,7 +3914,7 @@ class KuroBot(BotAI):
             self.take_gas({3: 5, 4: 7}.get(self.bases(), 7))
             self.research_list([U.GLIALRECONSTITUTION])
             hydra_time = 270 if (cfg["react"] and self.air_threat) else 330
-            if cfg["micro"] >= 1 and not self.structures(T.HYDRALISKDEN) and self.can_afford(T.HYDRALISKDEN) and self.time > hydra_time:
+            if (cfg["micro"] >= 1 or (cfg["react"] and self.air_threat)) and not self.structures(T.HYDRALISKDEN) and self.can_afford(T.HYDRALISKDEN) and self.time > hydra_time:
                 await self.build(T.HYDRALISKDEN, near=self.start_location.towards(self.game_info.map_center, 6).random_on_distance(5))
         if self.structures(T.HYDRALISKDEN).ready:
             self.research_list([U.EVOLVEGROOVEDSPINES, U.EVOLVEMUSCULARAUGMENTS])
@@ -4179,7 +4358,7 @@ class KuroBot(BotAI):
 
     @property
     def cloak_threat(self) -> bool:
-        return bool(self.seen_enemy_types & CLOAK_THREATS)
+        return self.cloak_suspected or bool(self.seen_enemy_types & CLOAK_THREATS)
 
     def scout_route(self):
         # The army rotates scout_targets as it sweeps. Recover the natural
@@ -4481,6 +4660,28 @@ class KuroBot(BotAI):
             u.attack(self.poke_target)
         return army.tags_not_in(self.poke_tags)
 
+    def chase_scout(self, threats):
+        """One worker runs a lone scouting worker out of the main, then goes back to mining (every rank
+        does this in PiG's build). It used to add the nearest worker on every look, and none came back."""
+        chaser = self.workers.find_by_tag(self.chaser_tag) if self.chaser_tag else None
+        scouts = self.enemy_units.of_type(WORKERS).filter(lambda e: e.distance_to(self.start_location) < 18)
+        if self.chaser_tag:
+            if (chaser and scouts and not threats and self.time < 300
+                    and chaser.distance_to(self.start_location) < CHASE_LEASH):
+                if not chaser.is_attacking:
+                    chaser.attack(scouts.closest_to(chaser))
+                return
+            self.chaser_tag = None
+            if chaser and self.mineral_field and self.townhalls:
+                chaser.gather(self.mineral_field.closest_to(self.townhalls.closest_to(chaser)))
+            return
+        if threats or self.time >= 300 or not scouts or not self.workers:
+            return
+        chaser = self.workers.closest_to(scouts.first)
+        if chaser.distance_to(scouts.first) < 15 and not chaser.is_attacking:
+            self.chaser_tag = chaser.tag
+            chaser.attack(scouts.first)
+
     def army_control(self):
         army = self.army_units()
         if (self.cfg["multiprong"] or self.cfg["deny"] or self.harass_always) and army:
@@ -4492,13 +4693,7 @@ class KuroBot(BotAI):
         threats = self.noticed_threats()
         rally = self.rally_point()
 
-        # Chase a lone scouting worker out with one of our own (every rank does this in PiG's build).
-        if not threats and self.time < 300:
-            scouts = self.enemy_units.of_type(WORKERS).filter(lambda e: e.distance_to(self.start_location) < 18)
-            if scouts and self.workers:
-                chaser = self.workers.closest_to(scouts.first)
-                if chaser.distance_to(scouts.first) < 15 and not chaser.is_attacking:
-                    chaser.attack(scouts.first)
+        self.chase_scout(threats)
 
         # Queens only defend near home
         for q in queens:
@@ -4564,7 +4759,8 @@ class KuroBot(BotAI):
             # maxed on a bank: only a raid worth a real share of the army keeps it in
             under_attack = self.judged(self.unit_value(threats)) > CLOSE_HOME_FRAC * self.unit_value(army)
         if (not self.attacking and not under_attack
-                and (self.time >= getattr(self, "retreat_until", 0) or self.trading())
+                and (self.time >= getattr(self, "retreat_until", 0)
+                     or (self.trading() and self.time >= self.trade_hold_until))
                 and (army_supply >= self.attack_threshold or self.supply_used >= 190)
                 and self.wave_clock_ok()):
             # deciding to go takes a moment too (a few seconds at gold, almost none for a pro)
@@ -4643,6 +4839,7 @@ class KuroBot(BotAI):
                     self.close_block_until = self.time + 45
                 self.waves_failed += 1
                 self.retreat_until = self.time + (12 if self.cheese else random.uniform(20, 40))
+                self.trade_hold_until = self.time + random.uniform(*TRADE_REGROUP_S)
                 if self.tilt > 0.5 and float(self.profile.get("tilt", 0.3)) > 0.5:
                     # tilted: goes again too early instead of rebuilding properly
                     self.attack_threshold = max(12, self.attack_threshold * 0.8)
@@ -4714,7 +4911,13 @@ class KuroBot(BotAI):
             else:
                 for u in home:
                     if u.distance_to(rally) > 6:
-                        u.move(rally)
+                        # a sieged tank or buried mine ignores a move: it stayed behind after every retreat
+                        if u.type_id == T.SIEGETANKSIEGED:
+                            u(A.UNSIEGE_UNSIEGE)
+                        elif u.type_id == T.WIDOWMINEBURROWED:
+                            u(A.BURROWUP_WIDOWMINE)
+                        else:
+                            u.move(rally)
                     elif u.type_id == T.SIEGETANK and self.cfg["micro"] >= 1:
                         u(A.SIEGEMODE_SIEGEMODE)
                     elif u.type_id == T.WIDOWMINE:
@@ -4873,17 +5076,23 @@ class KuroBot(BotAI):
         if lvl < 2 or not enemies:
             return False
 
-        # Ravager bile on the closest ground enemy
-        if u.type_id == T.RAVAGER:
+        # Ravager bile on the closest ground enemy. Only when it is off cooldown: an order the game refuses
+        # left the ravager standing idle (it was told nothing else) for the whole cooldown.
+        casts = self.__dict__.setdefault("ability_used", {})     # (filled by note_casts)
+        if u.type_id == T.RAVAGER and self.time - casts.get((u.tag, "bile"), -99.0) >= BILE_COOLDOWN_S:
             ground = enemies.filter(lambda e: not e.is_flying and e.distance_to(u) < 9)
             if ground:
                 u(A.EFFECT_CORROSIVEBILE, ground.closest_to(u).position)
                 return True
 
-        # Blink hurt stalkers back (masters)
+        # Blink hurt stalkers back (masters); with blink on cooldown it walks back instead of standing still
         if lvl >= 3 and u.type_id == T.STALKER and u.shield == 0 and u.health_percentage < 0.5:
             if self.already_pending_upgrade(U.BLINKTECH) >= 1:
-                u(A.EFFECT_BLINK_STALKER, u.position.towards(self.rally_point(), 8))
+                back = u.position.towards(self.rally_point(), 8)
+                if self.time - casts.get((u.tag, "blink"), -99.0) >= BLINK_COOLDOWN_S:
+                    u(A.EFFECT_BLINK_STALKER, back)
+                else:
+                    u.move(back)
                 return True
 
         # Kiting for ranged units (masters)

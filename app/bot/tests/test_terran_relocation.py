@@ -185,3 +185,19 @@ def test_escape_takes_priority_over_relocation():
     assert b.commands == [(A.LIFT_BARRACKS, None)]
     assert bot.lift_reason[b.tag] == "escape"
     assert not bot.pad_checks
+
+
+def test_lifted_buildings_keep_their_own_landing_spot():
+    """Real game, 22 Dec 2026: two barracks were re-sent to new random spots every 5 s for 71 s."""
+    a, c = Production(T.BARRACKSFLYING, 1), Production(T.BARRACKSFLYING, 2, (24.5, 20.5))
+    bot = setup_game(a, c)
+    for bot._t in range(141, 161, 2):
+        asyncio.run(bot.terran_lift_manager(LAND))
+        for b in (a, c):
+            b.orders = [b.commands[-1]]             # still flying there
+    assert len(a.commands) == len(c.commands) == 1
+    (_, p), (_, q) = a.commands[0], c.commands[0]
+    assert abs(p.x - q.x) >= 5.5 or abs(p.y - q.y) >= 3
+    a.orders = []                                   # refused on arrival: tries somewhere else
+    asyncio.run(bot.terran_lift_manager(LAND))
+    assert len(a.commands) == 2 and a.commands[1][1] != p
