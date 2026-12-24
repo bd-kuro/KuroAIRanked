@@ -70,7 +70,8 @@ def start_service():
 class App:
     """One running copy of the app. mode: owner | friend | shared | unregistered"""
 
-    def __init__(self, mode="owner", data=None, root=None, env=None):
+    def __init__(self, mode="owner", data=None, root=None, env=None, args=()):
+        self.args = list(args)
         self.mode = mode
         self.tmp = tempfile.mkdtemp(prefix="klqa_%s_" % mode)
         self.data = data or os.path.join(self.tmp, "data")
@@ -103,13 +104,13 @@ class App:
 
     def start(self):
         start_service()
-        env = base_env(KL_DATA=self.data, KL_ROOT=self.root, **self.extra_env)
+        env = base_env(**dict(dict(KL_DATA=self.data, KL_ROOT=self.root), **self.extra_env))
         try:
             os.remove(os.path.join(self.data, "app.port"))
         except OSError:
             pass
         self.log = open(os.path.join(self.tmp, "out.log"), "ab")
-        self.proc = subprocess.Popen([sys.executable, "-m", "kuroladder", "--no-window"], env=env, cwd=APP, stdout=self.log, stderr=subprocess.STDOUT)
+        self.proc = subprocess.Popen([sys.executable, "-m", "kuroladder", "--no-window"] + self.args, env=env, cwd=APP, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(240):
             time.sleep(0.25)
             try:

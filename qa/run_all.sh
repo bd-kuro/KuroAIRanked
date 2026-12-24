@@ -21,6 +21,7 @@ if ! curl -s -o /dev/null "$KL_ONLINE_URL/health"; then
   SVC=$!; for i in $(seq 60); do curl -s -o /dev/null "$KL_ONLINE_URL/health" && break; sleep 1; done
 fi
 run server_helpers  python3 t_server_unit.py
+run update          python3 t_update.py
 run double_start    python3 t_double_start.py
 run sc2_friends     python3 t_friends_sc2.py
 run api_fuzz        python3 t_api_fuzz.py
