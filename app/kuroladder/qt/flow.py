@@ -395,6 +395,7 @@ def _apply_update(win, b):
 
             def pong(p):
                 if p.get("version") == want:
+                    win.toast(f"Updated to {want}. Close this window and open the app again to finish.")     # the window itself still runs the old code
                     win.state, win.update_info = None, None
                     win.refresh_state(then=lambda: win.go(win.route, push=False))
                 else:
