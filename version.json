@@ -1,6 +1,6 @@
 {
  "version": "2.0.3",
- "notes": "x",
+ "notes": "The shared ladder now needs a monthly Ko-fi subscription; the private ladder stays free and your account is kept.\nFixed: clan, team and bot-friend buttons, lost ranked results, and wins that did not count. Bots play more like people.\nAfter updating, close the app and open it again.",
  "file": "update/KuroLadder_update.zip",
  "size": 802900,
  "sha256": "398abf54722411f0290b3d515d400eded4415f5a05c84e670fd96107fd0a8ec7"
