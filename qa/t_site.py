@@ -1,8 +1,9 @@
 """The website (site/): its facts against the app's code, its files and links, and the menu and rank picker in a real
 browser at phone, tablet and desktop widths.
 
-    python3 qa/t_site.py [--shots DIR]        (exits 1 on a failed check)"""
-import ast, functools, http.server, math, os, re, sys, threading
+    python3 qa/t_site.py [--shots DIR]        (exits 1 on a failed check)
+    python3 qa/t_site.py --emblems            (redraws site/img/ranks/ with the app's code)"""
+import ast, functools, http.server, math, os, re, sys, threading, types
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(REPO, "site")
@@ -60,6 +61,28 @@ for i, (key, name, _, _) in enumerate(core.LEAGUES):
     m = re.search(key + r': \["%s", \[([\d, ]+)\], "([^"]+)"\]' % name, js)
     ok(m and [int(x) for x in m[1].split(",")] == exp, "%s tiers should start at %s" % (key, exp))
     ok(m and (str(lo) in m[2] or key == "bronze"), "%s note should name its line" % key)
+
+# ---- the emblems are the ones the app draws (read from its source, so this needs no Qt)
+def app_code(name, wanted, ns):
+    with open(os.path.join(REPO, "app", "kuroladder", "qt", name), encoding="utf-8") as f:
+        body = [n for n in ast.parse(f.read()).body
+                if getattr(n, "name", None) in wanted or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in wanted]
+    exec(compile(ast.Module(body, []), name, "exec"), ns)
+    return ns
+
+
+theme = types.SimpleNamespace(**{k: v for k, v in app_code("theme.py", {"LEAGUE", "DISPLAY"}, {}).items() if k.isupper()})
+draw = app_code("widgets.py", {"league_color", "emblem_svg"}, {"LEAGUE": theme.LEAGUE, "theme": theme})["emblem_svg"]
+RANKS = os.path.join(SITE, "img", "ranks")
+emblems = {"%s_%d.svg" % (key, tier): draw(key, tier) + "\n" for key, _, _, _ in core.LEAGUES for tier in (1, 2, 3)}
+emblems["grandmaster.svg"] = draw("grandmaster") + "\n"
+if "--emblems" in sys.argv:
+    for name, svg in emblems.items():
+        with open(os.path.join(RANKS, name), "w", encoding="utf-8", newline="\n") as f:
+            f.write(svg)
+ok(set(os.listdir(RANKS)) == set(emblems), "site/img/ranks/ should hold exactly the app's emblems")
+for name, svg in emblems.items():
+    ok(os.path.isfile(os.path.join(RANKS, name)) and read("img/ranks/" + name) == svg, name + " isn't the app's emblem: run qa/t_site.py --emblems")
 
 # ---- every local file and anchor exists
 refs = set(re.findall(r'(?:src|href)="([^"#:]+)"', html)) | set(re.findall(r"url\(([^)]+)\)", css))

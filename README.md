@@ -159,7 +159,7 @@ Edit the files in `site/`, then publish them with a Cloudflare login that owns t
 npx wrangler pages deploy site --project-name kuroairanked
 ```
 
-The rank emblems are placeholders. To replace them, save the new art under the same names in `site/img/ranks/` (256 x 256 WebP).
+The rank emblems are drawn by the app's own code. If they change in the app, run `python3 qa/t_site.py --emblems` to redraw them in `site/img/ranks/`.
 
 ## What this repository does not contain
 
