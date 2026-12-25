@@ -6,6 +6,8 @@ const WRITE = /^\s*(insert|update|delete|create|alter|drop|replace)\b/i;
 
 export function makeDB(path = ":memory:") {
   const db = new DatabaseSync(path);
+  // SQLite's own random() cannot be seeded; this one follows Math.random, so a test that seeds that repeats exactly
+  db.function("random", () => Math.floor((Math.random() - 0.5) * 2 ** 53));
   const exec1 = (sql, params) => {
     const st = db.prepare(sql);
     if (WRITE.test(sql) && !/\breturning\b/i.test(sql)) {
