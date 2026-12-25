@@ -71,6 +71,18 @@ for a in set(re.findall(r'href="#([^"]+)"', html)):
     ok(a in ids, "nothing to jump to for #" + a)
 
 
+# ---- sizes come from the tokens in DESIGN.md
+SPACING = {2, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80, 96, 160}
+TYPE = {12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 54, 60}
+for name, px in re.findall(r"--(sp|fs)-[\w-]+: (\d+)px", css):
+    ok(int(px) in (SPACING if name == "sp" else TYPE), "--%s value %spx is off the scale" % (name, px))
+for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+    if sel.split("*/")[-1].strip() != ":root":
+        raw = [v for v in re.findall(r"(?<![\w.#-])[\d.]+(?:px|r?em)\b", body) if v not in ("1px", "2px", "3px")]
+        ok(not raw and not re.search(r"#[0-9a-fA-F]{3,8}\b", body), "%s uses a value that isn't a token: %s" % (sel.strip()[-40:], raw or "colour"))
+ok(set(re.findall(r"(?:min|max)-width: (\d+)px\)", css + html)) <= {"671", "672", "1055", "1056", "1240"}, "a breakpoint outside DESIGN.md")
+
+
 # ---- the page in a browser
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
@@ -85,7 +97,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 with sync_playwright() as pw:
     br = pw.chromium.launch()
-    for w, h in ((360, 740), (390, 844), (768, 1024), (1001, 720), (1440, 900)):
+    for w, h in ((360, 740), (390, 844), (672, 900), (768, 1024), (1055, 720), (1056, 720), (1440, 900)):
         pg = br.new_page(viewport=dict(width=w, height=h), reduced_motion="reduce")
         bad = []
         pg.on("console", lambda m: bad.append(m.text) if m.type == "error" else None)
@@ -93,7 +105,7 @@ with sync_playwright() as pw:
         pg.on("response", lambda r: bad.append("%s %s" % (r.status, r.url)) if r.status >= 400 else None)
         pg.goto(URL, wait_until="load")
         ok(pg.evaluate("document.documentElement.scrollWidth") <= w, "%d: the page scrolls sideways" % w)
-        small = w <= 1000
+        small = w < 1056
         ok(pg.locator(".menu-btn").is_visible() == small, "%d: menu button shown on the wrong sizes" % w)
         if small:
             ok(not pg.locator("#menu").is_visible(), "%d: menu should start closed" % w)
@@ -115,7 +127,7 @@ with sync_playwright() as pw:
             pg.wait_for_timeout(80)
             y = pg.evaluate("s => document.querySelector(s).getBoundingClientRect().top", target)
             bottom = pg.evaluate("Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) < 5")
-            ok(abs(y - 68) < 3 or bottom, "%d: %s landed at %d px" % (w, target, y))
+            ok(abs(y - 64) < 3 or bottom, "%d: %s landed at %d px" % (w, target, y))
             ok(link.get_attribute("aria-current") == "true", "%d: %s is not marked as the current section" % (w, target))
             ok(not small or not pg.locator("#menu").is_visible(), "%d: choosing %s should close the menu" % (w, target))
         for b in pg.locator("#filters button").all():
@@ -128,6 +140,15 @@ with sync_playwright() as pw:
         pg.evaluate("document.querySelectorAll('img[loading]').forEach(i => i.loading = 'eager')")
         pg.wait_for_function("[...document.images].every(i => i.complete)")
         ok(pg.evaluate("[...document.images].every(i => i.naturalWidth > 0)"), "%d: a picture did not load" % w)
+        # every block starts on a line of the 12-column grid, and buttons are big enough to press
+        off = pg.evaluate("""() => { const w = document.querySelector('main .wrap').getBoundingClientRect(), col = (w.width + 32) / 12;
+            return [...document.querySelectorAll('.pitch > *, .head > *, .three > *, .also > *, .cols > *, .pair > *, .faq > *, .bot th, .bot td')]
+                .filter(e => { const x = (e.getBoundingClientRect().left - w.left) / col; return Math.abs(x - Math.round(x)) * col > 1; })
+                .map(e => (e.parentElement.className || e.tagName) + ': ' + e.textContent.trim().slice(0, 24)); }""")
+        ok(not off, "%d: off the column grid: %s" % (w, off[:4]))
+        tiny = pg.evaluate("""() => [...document.querySelectorAll('.btn, .link, .brand, .menu-btn, summary, footer nav a, #filters button')]
+            .filter(e => e.offsetParent && e.getBoundingClientRect().height < 47.5).map(e => e.textContent.trim().slice(0, 24))""")
+        ok(not tiny, "%d: too small to press: %s" % (w, tiny[:4]))
         ok(not bad, "%d: browser errors %s" % (w, bad[:3]))
         if SHOTS:
             pg.click('#filters [data-league="diamond"]')
