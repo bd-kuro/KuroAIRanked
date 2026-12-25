@@ -39,16 +39,11 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const signed = (n) => (n > 0 ? "+" : "") + Math.round(n);
 const pct = (w, l) => (w + l ? Math.round((100 * w) / (w + l)) + "%" : "–");
 
-/* League emblem: an original shard mark. More shards = higher tier inside the league. */
+/* The painted crest for a rank. The server sends /ranks/ from the app window's own pictures. */
 function emblem(league, tier, size) {
-  size = size || 64; const c = LCOLOR[league] || LCOLOR.unranked;
-  if (league === "unranked") return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-label="Unranked"><path d="M32 5 56 20v24L32 59 8 44V20Z" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/><text x="32" y="41" text-anchor="middle" font-family="Dela, sans-serif" font-size="24" fill="${c}">?</text></svg>`;
-  const shards = league === "grandmaster" ? 5 : 4 - (tier || 3);
-  let inner = "";
-  const sets = { 1: [[32, 14, 44]], 2: [[24, 18, 42], [40, 18, 42]], 3: [[20, 22, 42], [32, 12, 46], [44, 22, 42]], 5: [[14, 28, 40], [23, 20, 44], [32, 10, 48], [41, 20, 44], [50, 28, 40]] };
-  for (const [x, top, bot] of sets[shards] || sets[1]) inner += `<path d="M${x} ${top} l5 ${(bot - top) * 0.62} -5 ${(bot - top) * 0.38} -5 -${(bot - top) * 0.38}Z" fill="${c}"/>`;
-  const crown = league === "grandmaster" ? `<path d="M18 52h28l-3 5H21Z" fill="${c}"/>` : "";
-  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-label="${esc(LNAME[league] || "")}"><path d="M32 3 58 18v26L32 61 6 44V18Z" fill="#0c0a11" stroke="${c}" stroke-width="2.5"/><path d="M32 3 58 18v26L32 61 6 44V18Z" fill="${c}" opacity=".10"/>${inner}${crown}</svg>`;
+  size = size || 64; const key = LCOLOR[league] ? league : "unranked";
+  const art = key === "grandmaster" || key === "unranked" ? key : `${key}_${tier || 3}`;
+  return `<img src="/ranks/${art}.png" width="${size}" height="${size}" alt="${esc(LNAME[key] || "Unranked")}">`;
 }
 // A Grandmaster still under the Masters line shows as "(GM) Diamond 1": GM is the top 50, whatever their MMR.
 const gmSub = (r) => r.sub || (r.league_name && String(r.league_name).startsWith("(GM) ") ? String(r.league_name).slice(5) : null);

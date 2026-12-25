@@ -1,8 +1,10 @@
 """The building blocks every page is made of: panels, headings, buttons, tabs, tiles, tables, chips, charts and art.
 
-Pages only use these (plus plain Qt layouts), so the whole app keeps one look. Art (league emblems, trophies, the
-pro mark, the name-tile pictures) is the same vector art as before, drawn with QtSvg."""
+Pages only use these (plus plain Qt layouts), so the whole app keeps one look. The rank crests are pictures
+(assets/ranks); trophies, the pro mark and the name-tile pictures are vector art drawn with QtSvg."""
+import functools
 import math
+import os
 import time
 from datetime import datetime
 
@@ -940,8 +942,44 @@ def emblem_svg(league, tier=None, size=64):
             f'stroke="{c}" stroke-width="2.5"/><path d="M32 3 58 18v26L32 61 6 44V18Z" fill="{c}" opacity=".10"/>{inner}{crown}</svg>')
 
 
+RANK_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "ranks")
+
+
+def rank_art(league, tier=None):
+    """The painted crest for a rank (assets/ranks/gold_2.png). Grandmaster and unranked have no tiers."""
+    name = league or "unranked"
+    if name not in ("grandmaster", "unranked"):
+        name = f"{name}_{tier or 3}"
+    return os.path.join(RANK_ART, name + ".png")
+
+
+@functools.lru_cache(maxsize=128)
+def _rank_pixmap(path, px):
+    return QPixmap(path).scaled(px, px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
+class RankCrest(QWidget):
+    def __init__(self, path, size, tip=""):
+        super().__init__()
+        self.path = path
+        self.setFixedSize(size, size)
+        self.setToolTip(tip)
+
+    def paintEvent(self, e):
+        # scaled to the screen's real pixels, so it stays sharp on a zoomed display
+        pm = _rank_pixmap(self.path, round(self.width() * self.devicePixelRatioF()))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawPixmap(self.rect(), pm)
+
+
 def emblem(league, tier=None, size=64):
-    return Svg(emblem_svg(league, tier, size), size, tip=LNAME.get(league or "unranked", cap(league or "")))
+    """The painted crest for a rank, or the drawn one if its picture is missing."""
+    tip = LNAME.get(league or "unranked", cap(league or ""))
+    path = rank_art(league, tier)
+    if os.path.isfile(path):
+        return RankCrest(path, size, tip)
+    return Svg(emblem_svg(league, tier, size), size, tip=tip)
 
 
 TROPHY_KIND = dict(cup="Kuro Cup", major="Kuro Major", pro="Pro Cup", pro_player="Pro Cup", challengers="Challengers",

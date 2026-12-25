@@ -42,6 +42,7 @@ from . import packs as packs_mod
 from .roster import STYLE_NAMES
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+RANKS = os.path.join(os.path.dirname(WEB), "qt", "assets", "ranks")
 LADDER = None
 PRESENCE = None
 LAST_PING = time.time()
@@ -234,8 +235,9 @@ class Handler(BaseHTTPRequestHandler):
                 log("GET", path, traceback.format_exc())
                 return self.send_json(dict(error=f"Something went wrong: {e}"), 500)
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
-        full = os.path.normpath(os.path.join(WEB, rel))
-        if not full.startswith(WEB) or not os.path.isfile(full):
+        root, rel = (RANKS, rel[len("ranks/"):]) if rel.startswith("ranks/") else (WEB, rel)
+        full = os.path.normpath(os.path.join(root, rel))
+        if not full.startswith(root + os.sep) or not os.path.isfile(full):
             full = os.path.join(WEB, "index.html")
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if full.endswith(".js"):
