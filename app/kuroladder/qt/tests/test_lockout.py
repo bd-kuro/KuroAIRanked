@@ -74,3 +74,41 @@ def test_a_wrong_key_leaves_the_form_as_it_was(opened):
     button(w.page, name="license_activate").click()
     until(lambda: w.api.pending() == 0, what="answer")
     assert w.route == "lockout" and w.page.key.text() == "KURO-TYPO-TYPO-TYPO-TYPO"
+
+
+def test_a_member_on_a_new_pc_moves_the_license_with_the_receipt(opened):
+    """The license is active on another PC; the email and transaction ID from the receipt bring it here."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    import uuid
+    from common import SERVICE, start_service
+    start_service()
+    tag = uuid.uuid4().hex[:10]
+    email, tx = f"mover-{tag}@example.com", f"fake-tx-{tag}"
+
+    def post(path, data, **headers):
+        req = urllib.request.Request(SERVICE + path, data=data, headers=headers)
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=10).read())
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read())
+    hook = dict(verification_token="kofi-test-token", message_id="msg-" + tag, kofi_transaction_id=tx, type="Subscription", email=email)
+    post("/webhooks/kofi", urllib.parse.urlencode(dict(data=json.dumps(hook))).encode())
+    old = post("/license/claim", json.dumps(dict(email=email, kofi_transaction_id=tx, fingerprint="the-old-pc")).encode())
+    assert old["ok"]
+
+    a, w = opened(dict(ok=False))
+    until(lambda: w.route == "lockout", what="lockout")
+    settle(w)
+    assert has_text(w.page, "Changed PCs?")
+    w.page.email.setText(email)
+    w.page.txid.setText("not-the-receipt")
+    button(w.page, name="license_claim").click()
+    until(lambda: w.api.pending() == 0, what="answer")
+    assert w.route == "lockout"
+    w.page.txid.setText(tx)
+    button(w.page, name="license_claim").click()
+    until(lambda: w.route == "play", what="play")
+    st = post("/license/status", json.dumps(dict(key=old["key"], fingerprint="the-old-pc", session=old["session"])).encode())
+    assert st["code"] == "device_limit_reached"

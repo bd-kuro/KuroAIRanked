@@ -103,7 +103,7 @@ let key, paidUntil;
   assert.equal(denied.data.code, "subscription_required");
 }
 
-// ---- claim requires email + Ko-fi transaction ID and cannot steal a bound device
+// ---- claim requires email + Ko-fi transaction ID; a correct pair moves the license to the new PC
 const fp1 = "device-fingerprint-aaa";
 const fp2 = "device-fingerprint-bbb";
 let session1;
@@ -120,12 +120,23 @@ let session1;
   session1 = claim.data.session;
   const st = await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 21 });
   assert.equal(st.status, 200);
-  const steal = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-1", fingerprint: fp2 }, now: T0 + 22 });
-  assert.equal(steal.status, 403, JSON.stringify(steal.data));
-  assert.equal(steal.data.code, "device_limit_reached");
-  assert.equal(steal.data.key, undefined);
-  const still = await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 23 });
-  assert.equal(still.status, 200, "the original device session must survive a rejected claim");
+  // a wrong email or transaction ID never moves it
+  for (const bad of [{ email: "other@example.com", kofi_transaction_id: "tx-1" }, { email: "buyer@example.com", kofi_transaction_id: "tx-wrong" }]) {
+    const no = await raw("/license/claim", { body: { ...bad, fingerprint: fp2 }, now: T0 + 22 });
+    assert.equal(no.status, 403, JSON.stringify(no.data));
+    assert.equal(no.data.key, undefined);
+  }
+  assert.equal((await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 23 })).status, 200, "a refused claim must not touch the PC in use");
+  const move = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-1", fingerprint: fp2 }, now: T0 + 24 });
+  assert.equal(move.status, 200, "a member could not move to a new PC: " + JSON.stringify(move.data));
+  assert.equal(move.data.key, key);
+  const old = await raw("/license/status", { body: { key, fingerprint: fp1, session: session1 }, now: T0 + 25 });
+  assert.equal(old.status, 403, "the old PC still works after the move");
+  assert.equal(old.data.code, "device_limit_reached");
+  assert.equal((await raw("/license/status", { body: { key, fingerprint: fp2, session: move.data.session }, now: T0 + 25 })).status, 200);
+  const back = await raw("/license/claim", { body: { email: "buyer@example.com", kofi_transaction_id: "tx-1", fingerprint: fp1 }, now: T0 + 26 });
+  assert.equal(back.status, 200);
+  session1 = back.data.session;
 }
 
 // ---- register works with the active session

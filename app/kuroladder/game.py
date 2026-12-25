@@ -1118,7 +1118,7 @@ class Ladder:
             res = self.read_json(os.path.join(d, "result.json"))
             if res and res.get("match_id") == run.get("token") and snap:
                 c = dict(snap)
-                c.update(phase="done", dir=d, status={}, result_id=None, error=None, proc=None, pid=run.get("pid"))
+                c.update(phase="done", dir=d, status={}, result_id=None, error=None, proc=None, pid=run.get("pid"), recovered=True)
                 try:
                     if c.get("mode") != "test":
                         c["result_id"] = self.process_result(c, res)
@@ -1183,11 +1183,11 @@ class Ladder:
             counted = outcome in ("win", "loss")
             if counted:
                 won = outcome == "win"
-                if mode == "ranked" and b:
+                if mode == "ranked" and (b or self.online):      # the shared ladder keeps the opponent itself: its result never needs the roster here
                     delta, placement = self.rate_ranked(c, res, p, b, won, my_race, now, before, score)
-                    self.last_ranked = dict(bot_id=b["id"], map=c.get("map") or "", duration=int(res.get("duration") or 0), ts=now)   # (botdm.py: the game's real map and length)
+                    self.last_ranked = dict(bot_id=c["bot_id"], map=c.get("map") or "", duration=int(res.get("duration") or 0), ts=now)   # (botdm.py: the game's real map and length)
                     cb = getattr(self, "on_ranked_result", None)      # chat and bot friends hear about it (social_sc2.py)
-                    if cb:
+                    if cb and b:
                         try:
                             cb(b, won)
                         except Exception:

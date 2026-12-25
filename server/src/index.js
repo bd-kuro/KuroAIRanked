@@ -1492,9 +1492,43 @@ async function queue(env, p, body, now) {
   return fail(503, "Nobody is free to play right now. Try again in a moment.");
 }
 
+// The answer to a player's last finished game, one meta row per player, saved with the game itself. An app that never got
+// the answer sends the same result again and is told what happened the first time; the game is not counted twice.
+// Apps from 2.0.4 on name the game (match_id). Older ones do not: an identical report counts as the same game while the
+// player has no new one, for as long as those apps keep trying (90 minutes) and a little more.
+const lastResultKey = (id) => "last_result:" + id;
+const matchId = (body) => String(body.match_id || "").slice(0, 80);
+async function lastResult(env, p, body, now, hold) {
+  const key = lastResultKey(p.id);
+  const r = safeParse((await first(env, "SELECT value FROM meta WHERE key=?", key))?.value);
+  if (!r.reply) return null;
+  const same = matchId(body) ? r.match_id === matchId(body) : !hold && now - r.at < 7200 && r.body === await sha(JSON.stringify(body));
+  return same ? json({ ...r.reply, repeat: true, me: mine(p) }) : null;
+}
+// A statement that fails, and so undoes the whole batch it is in, when the hold is no longer there: two copies of one
+// result that arrive together must not both count.
+const stillHeld = (env, hold) => run(env, `SELECT CASE WHEN EXISTS (SELECT 1 FROM holds WHERE player_id=?1 AND bot_id=?2 AND created=?3)
+    THEN 1 ELSE json('no hold for player ' || ?1) END AS ok`, hold.player_id, hold.bot_id, hold.created);
+
 async function result(env, p, body, now, ctx) {
   const hold = await first(env, "SELECT * FROM holds WHERE player_id=?", p.id);
+  const before = await lastResult(env, p, body, now, hold);
+  if (before) return before;
   if (!hold) return fail(409, "No game in progress.");
+  try {
+    return await countResult(env, p, body, now, ctx, hold);
+  } catch (e) {
+    // the other copy of this result got there first
+    if (await first(env, "SELECT 1 AS x FROM holds WHERE player_id=?1 AND bot_id=?2 AND created=?3", p.id, hold.bot_id, hold.created)) throw e;
+    const again = await first(env, "SELECT * FROM players WHERE id=?", p.id);
+    await loadRaces(env, again);
+    return await lastResult(env, again, body, now, null) || fail(409, "No game in progress.");
+  }
+}
+
+async function countResult(env, p, body, now, ctx, hold) {
+  const bodySha = await sha(JSON.stringify(body));
+  const save = (reply) => setMeta(env, lastResultKey(p.id), JSON.stringify({ at: now, match_id: matchId(body), body: bodySha, reply }));
   const info = safeParse(hold.info);
   const outcome = body.outcome === "win" || body.outcome === "loss" ? body.outcome : "void";
   const release = run(env, "DELETE FROM holds WHERE player_id=?1", p.id);
@@ -1503,7 +1537,7 @@ async function result(env, p, body, now, ctx) {
   // a real game cannot be shorter than the time since the opponent was found
   const minGame = Number(env.MIN_GAME_S ?? 45);
   if (outcome === "void" || info.mode !== "ranked" || now - hold.created < minGame || dur > now - hold.created + 120 + (minGame ? 0 : 1e6)) {
-    await batch(env, [release, idle]);
+    await batch(env, [stillHeld(env, hold), save({ counted: false }), release, idle]);
     return json({ counted: false, me: mine(p) });
   }
   const m = await getMeta(env, ["season_no", "season_key", "start_mmr", "lines"], now);
@@ -1537,7 +1571,11 @@ async function result(env, p, body, now, ctx) {
   addRecord(b, !won, myRace, map);
   practice(b, !won);
   const stats = body.stats ? JSON.stringify(body.stats).slice(0, 6000) : null;
+  const reply = { counted: true, race, before, after: e.mmr, delta, placement, placements_left: e.placements_left, ranked: !!e.ranked,
+    bot: { before: bBefore, after: b.mmr }, progress: earned };
   await batch(env, [
+    stillHeld(env, hold),
+    save(reply),
     saveEntry(env, p.id, e),
     ...(isChallenger(b) ? [setMeta(env, chanceKey(p.id), 0)] : []),
     run(env, `UPDATE players SET mmr=?, peak=?, season_peak=?, wins=?, losses=?, s_wins=?, s_losses=?, streak=?, best_streak=?,
@@ -1562,8 +1600,7 @@ async function result(env, p, body, now, ctx) {
   // opponent noticing a promotion or a streak (src/botdms.js: caps, and the text is written later by the cron). Never throws.
   await dmAfterGame(env, convoDb(env), { pid: p.id, bot: b, won, map, dur, before, after: e.mmr, placementDone: placement && e.placements_left === 0,
     ranked: !!e.ranked, streak: e.streak, lastOpps: safeParse(p.last_opps), botBefore: bBefore, botAfter: b.mmr }, now);
-  return json({ counted: true, race, before, after: e.mmr, delta, placement, placements_left: e.placements_left, ranked: !!e.ranked,
-    bot: { before: bBefore, after: b.mmr }, progress: earned, me: mine(p) });
+  return json({ ...reply, me: mine(p) });
 }
 
 // ------------------------------------------------------------------ Discord

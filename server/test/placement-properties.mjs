@@ -46,10 +46,12 @@ for (let bits=0;bits<32;bits++) {
       const e = entries(me.id).find(x=>x.race===race);
       assert.deepEqual(e,{race,mmr:r.after,ranked:Number(game===4),placements_left:4-game,wins,losses:game+1-wins});
       assert.deepEqual(others(),before);
-      await ask("/result",body,token,409);
+      const again = await ask("/result",body,token);       // the same result again: the same answer, and nothing counted
+      assert.deepEqual([again.before,again.after,again.delta,again.placements_left],[r.before,r.after,r.delta,r.placements_left]);
+      assert.deepEqual(entries(me.id).find(x=>x.race===race),e);
       assert.deepEqual(others(),before);
     }
   }
 }
 env.DB.raw.close();
-console.log("Pass: 32 placement histories x four races, 640 ranked results and duplicate rejections");
+console.log("Pass: 32 placement histories x four races, 640 ranked results, each sent twice and counted once");

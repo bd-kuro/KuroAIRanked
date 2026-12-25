@@ -218,6 +218,8 @@ class MatchPage(Page):
         kind = m.get("kind")
         if kind == "ranked" and rt.get("pending"):
             big, small = "Result saved", "The shared ladder could not be reached. Your MMR updates as soon as it is back."
+        elif kind == "ranked" and rt.get("not_counted"):
+            big, small = "Not counted", "It reached the shared ladder too late. Your MMR did not change."
         elif kind == "ranked" and o in ("win", "loss"):
             if rt.get("placement") and not rt.get("ranked"):
                 big, small = f"Placement {5 - (rt.get('placements_left') or 0)} of 5", f"{rt.get('placements_left')} more to get your league"

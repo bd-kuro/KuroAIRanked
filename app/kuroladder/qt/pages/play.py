@@ -224,6 +224,8 @@ class PlayPage(Page):
                               + " Ranked games can't start until it is back.", buttons=[W.Button("Try again", self.refresh)]))
         if sh.get("on") and sh.get("pending"):
             self.add(banner("Your last result has not reached the shared ladder yet. It is being sent again automatically.", kind="violet"))
+        if sh.get("on") and sh.get("notice"):
+            self.add(banner(sh["notice"], buttons=[W.Button("OK", self._dismiss)]))
         if not sc2.get("found"):
             self.add(banner("StarCraft II was not found on this PC.", buttons=[W.Button("Open settings", lambda: self.go("settings"))]))
         if (sc2.get("maps") or 0) < 3:

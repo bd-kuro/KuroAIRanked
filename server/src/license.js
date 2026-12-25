@@ -119,13 +119,6 @@ async function issueSession(env, row, fingerprint, now) {
   return session;
 }
 
-async function recordPayment(env, licenseId, emailL, tx, messageId, now) {
-  if (!tx) return;
-  await go(env, `INSERT INTO license_payments (kofi_transaction_id, license_id, email_l, message_id, received)
-      VALUES (?,?,?,?,?) ON CONFLICT(kofi_transaction_id) DO UPDATE SET license_id=excluded.license_id, email_l=excluded.email_l`,
-    tx, licenseId, emailL, messageId || "", now);
-}
-
 export async function requireLicense(env, req, now) {
   await ensureLicenseTables(env);
   const h = licenseHeaders(req);
@@ -181,9 +174,8 @@ export async function claimLicense(env, body, now) {
   }
   const st = statusOf(row, now);
   if (!st.ok) return fail(403, st.code, st.error);
-  if (row.device_fp && row.device_fp !== fingerprint) {
-    return fail(403, "device_limit_reached", "This license is already active on another device.");
-  }
+  // The email and the transaction ID together prove who paid, so they may move the license to a new PC. As with a key
+  // activation there is one active device: the new session replaces the old one, which stops working.
   const session = await issueSession(env, row, fingerprint, now);
   return json({
     ok: true, key: row.key_plain, session, fingerprint, paid_until: Number(row.paid_until),
@@ -217,45 +209,56 @@ function isSubscriptionPayment(payload) {
   return type === "Subscription" || flag === true || flag === "true" || flag === 1 || flag === "1";
 }
 
-async function upsertSubscription(env, payload, now) {
+// Ko-fi sends a webhook again, with the same message_id, until it gets a 200. A payment repeated under a new message_id
+// but the same transaction ID counts as a repeat only this long: Ko-fi does not say that each monthly renewal gets a
+// transaction ID of its own, and a renewal must never be thrown away.
+const SAME_TX_SECONDS = 20 * 86400;
+
+// Add one paid month. Everything is written in one transaction (a D1 batch), so a failure at any step leaves nothing
+// behind and Ko-fi's retry starts clean. The row in license_payments says the payment has been applied; a row in
+// kofi_events alone does not (services before this one wrote the event first and could fail before adding the time).
+async function applySubscription(env, payload, messageId, now) {
   const email = String(payload.email || "").trim();
   const emailL = emailOrNull(email);
   const fromName = String(payload.from_name || "").trim().slice(0, 80);
   const tx = cleanTx(payload.kofi_transaction_id);
-  let paidUntil = now + LICENSE_SECONDS;
-  let row = emailL ? await findByEmail(env, emailL) : null;
-  if (row) {
-    paidUntil = Math.max(Number(row.paid_until) || 0, paidUntil);     // a payment never takes time away (a longer grant)
-    await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
-      paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
-    await recordPayment(env, row.id, emailL, tx, payload.message_id, now);
-    return { created: false, key: row.key_plain, paid_until: paidUntil, email: email || row.email };
-  }
   const key = newLicenseKey();
-  try {
-    await go(env, `INSERT INTO licenses (key_hash, key_plain, email, email_l, from_name, kofi_transaction_id, paid_until, revoked, created, updated, note)
-        VALUES (?,?,?,?,?,?,?,0,?,?,?)`,
-      await sha(key), key, email, emailL, fromName, tx, paidUntil, now, now, "kofi");
-  } catch (e) {
-    row = emailL ? await findByEmail(env, emailL) : null;
-    if (!row) throw e;
-    paidUntil = Math.max(Number(row.paid_until) || 0, paidUntil);
-    await go(env, `UPDATE licenses SET paid_until=?, revoked=0, email=?, email_l=?, from_name=?, kofi_transaction_id=?, updated=? WHERE id=?`,
-      paidUntil, email || row.email, emailL || row.email_l, fromName || row.from_name, tx || row.kofi_transaction_id, now, row.id);
-    await recordPayment(env, row.id, emailL, tx, payload.message_id, now);
-    return { created: false, key: row.key_plain, paid_until: paidUntil, email: email || row.email };
-  }
-  row = await findByKey(env, key);
-  await recordPayment(env, row && row.id, emailL, tx, payload.message_id, now);
-  return { created: true, key, paid_until: paidUntil, email };
+  const keyHash = await sha(key);
+  const paidUntil = now + LICENSE_SECONDS;
+  const payId = tx || "msg:" + (messageId || crypto.randomUUID());
+  const fresh = `NOT EXISTS (SELECT 1 FROM license_payments WHERE (message_id<>'' AND message_id=?1) OR (kofi_transaction_id=?2 AND received>?3))
+    AND NOT EXISTS (SELECT 1 FROM kofi_events WHERE message_id<>'' AND message_id=?1
+      AND (?4='' OR EXISTS (SELECT 1 FROM licenses WHERE kofi_transaction_id=?4)))`;
+  const guard = [messageId, payId, now - SAME_TX_SECONDS, tx];
+  const res = await env.DB.batch([
+    // a payment never takes time away (a longer grant)
+    run(env, `UPDATE licenses SET paid_until=max(paid_until, ?5), revoked=0, email=?6, from_name=COALESCE(NULLIF(?7,''), from_name), updated=?8
+        WHERE email_l=?9 AND ${fresh}`,
+      ...guard, paidUntil, email, fromName, now, emailL),
+    run(env, `INSERT INTO licenses (key_hash, key_plain, email, email_l, from_name, kofi_transaction_id, paid_until, revoked, created, updated, note)
+        SELECT ?5,?6,?7,?8,?9,'',?10,0,?11,?11,'kofi'
+        WHERE NOT EXISTS (SELECT 1 FROM licenses WHERE email_l=?8) AND ${fresh}`,
+      ...guard, keyHash, key, email, emailL, fromName, paidUntil, now),
+    run(env, `INSERT INTO license_payments (kofi_transaction_id, license_id, email_l, message_id, received)
+        SELECT ?2, (SELECT id FROM licenses WHERE key_hash=?5 OR email_l=?6), ?6, ?1, ?7 WHERE ${fresh}
+        ON CONFLICT(kofi_transaction_id) DO UPDATE SET license_id=excluded.license_id, email_l=excluded.email_l,
+          message_id=excluded.message_id, received=excluded.received`,
+      ...guard, keyHash, emailL, now),
+    // last, because the guard above reads it
+    run(env, `UPDATE licenses SET kofi_transaction_id=?1 WHERE ?1<>'' AND id=(SELECT license_id FROM license_payments
+        WHERE kofi_transaction_id=?1 AND message_id=?2 AND received=?3)`, tx, messageId, now),
+    // an older service could add the time and then fail to note the payment: note it now, so the buyer can claim with it
+    run(env, `INSERT OR IGNORE INTO license_payments (kofi_transaction_id, license_id, email_l, message_id, received)
+        SELECT ?1, id, email_l, ?2, ?3 FROM licenses WHERE ?1<>'' AND kofi_transaction_id=?1 LIMIT 1`, tx, messageId, now),
+    eventInsert(env, messageId, tx, now, "subscription"),
+    run(env, "SELECT email, paid_until FROM licenses WHERE key_hash=?1 OR email_l=?2", keyHash, emailL),
+  ]);
+  const row = res[6].results[0];
+  return { applied: res[2].meta.changes > 0, created: res[1].meta.changes > 0, paid_until: row ? Number(row.paid_until) : 0, email: (row && row.email) || "" };
 }
 
-async function claimEvent(env, messageId, tx, now, kind) {
-  if (!messageId) return true;
-  const r = await go(env, "INSERT OR IGNORE INTO kofi_events (message_id, kofi_transaction_id, received, kind) VALUES (?,?,?,?)",
-    messageId, tx || "", now, kind);
-  return Number(r && r.meta && r.meta.changes) > 0;
-}
+const eventInsert = (env, messageId, tx, now, kind) =>
+  run(env, "INSERT OR IGNORE INTO kofi_events (message_id, kofi_transaction_id, received, kind) SELECT ?1,?2,?3,?4 WHERE ?1<>''", messageId, tx, now, kind);
 
 export async function handleKofiWebhook(env, req, now) {
   await ensureLicenseTables(env);
@@ -276,21 +279,14 @@ export async function handleKofiWebhook(env, req, now) {
   if (!safeEqual(payload.verification_token, secret)) return fail(401, "subscription_required", "Invalid verification token.");
   const messageId = String(payload.message_id || payload.kofi_transaction_id || "").trim();
   const tx = cleanTx(payload.kofi_transaction_id);
-  const subscription = isSubscriptionPayment(payload);
-  const won = await claimEvent(env, messageId, tx, now, subscription ? "subscription" : String(payload.type || "other"));
-  if (messageId && !won) {
-    if (subscription) {
-      const existing = emailOrNull(payload.email) ? await findByEmail(env, payload.email) : (tx ? await first(env, "SELECT * FROM licenses WHERE kofi_transaction_id=?", tx) : null);
-      if (existing) return json({ ok: true, duplicate: true });
-      // Event row won the race on another request that has not finished creating the license yet:
-      // fall through and upsert so the unique email index still leaves a single row.
-    } else {
-      return json({ ok: true, duplicate: true });
-    }
+  if (!isSubscriptionPayment(payload)) {
+    const seen = await eventInsert(env, messageId, tx, now, String(payload.type || "other")).run();
+    if (messageId && !seen.meta.changes) return json({ ok: true, duplicate: true });
+    return json({ ok: true, ignored: true, reason: "not_a_subscription" });
   }
-  if (!subscription) return json({ ok: true, ignored: true, reason: "not_a_subscription" });
-  const result = await upsertSubscription(env, payload, now);
-  return json({ ok: true, created: result.created, paid_until: result.paid_until, email: result.email || "", duplicate: !!(messageId && !won) });
+  const r = await applySubscription(env, payload, messageId, now);
+  if (!r.applied) return json({ ok: true, duplicate: true });
+  return json({ ok: true, created: r.created, paid_until: r.paid_until, email: r.email, duplicate: false });
 }
 
 export function adminKeyOk(env, req) {
