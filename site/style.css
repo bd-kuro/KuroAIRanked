@@ -95,7 +95,7 @@ section:not(.hero) { padding-block: var(--section); }
 /* ranks */
 #filters { display: grid; grid-template-columns: repeat(4, 1fr); }
 #filters button { background: none; border: 0; border-bottom: 3px solid var(--line); color: var(--mute); font: 700 var(--fs-small)/var(--lh-small) var(--body); padding: var(--sp-04) 0; cursor: pointer; }
-#filters img { width: var(--emblem-tab); margin: 0 auto var(--sp-03); opacity: .6; }
+#filters img { width: var(--emblem-tab); margin: 0 auto var(--sp-03); opacity: .85; }
 #filters button:hover, #filters button[aria-pressed=true] { color: var(--text); }
 #filters button:hover img, #filters button[aria-pressed=true] img { opacity: 1; }
 #filters button[aria-pressed=true] { border-color: var(--c); background: var(--panel); }
