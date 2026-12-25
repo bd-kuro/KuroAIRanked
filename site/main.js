@@ -50,7 +50,7 @@ function showRank(key) {
   document.getElementById("rd-note").textContent = note;
   document.getElementById("rank-grid").replaceChildren(...(tiers || [0]).map((from, i) => {
     const li = document.createElement("li");
-    const img = Object.assign(new Image(64, 64), { src: `img/ranks/${tiers ? key + "_" + (3 - i) : key}.svg`, alt: "" });
+    const img = Object.assign(new Image(256, 256), { src: `img/ranks/${tiers ? key + "_" + (3 - i) : key}.webp`, alt: "" });
     li.append(img, el("b", tiers ? `${name} ${3 - i}` : name), el("span", !tiers ? "top 50" : key === "bronze" && !i ? "the start" : `from ${from}`));
     return li;
   }));
