@@ -23,5 +23,4 @@ def test_every_rank_has_a_painted_crest():
     ranks = [(lg, t) for lg in ("bronze", "silver", "gold", "platinum", "diamond", "masters") for t in (1, 2, 3)]
     for league, tier in ranks + [("grandmaster", None), ("unranked", 0), (None, None)]:
         crest = W.emblem(league, tier, 34)
-        assert isinstance(crest, W.RankCrest), (league, tier)
         assert not W._rank_pixmap(crest.path, 34).isNull(), crest.path

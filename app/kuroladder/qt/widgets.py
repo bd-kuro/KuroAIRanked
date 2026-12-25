@@ -926,28 +926,12 @@ def _load_image(url, cb):
     win.api._run(fetch, ok, lambda _e: None, owner if isinstance(owner, QWidget) else None)
 
 
-def emblem_svg(league, tier=None, size=64):
-    c = league_color(league)
-    if league in (None, "", "unranked"):
-        return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 64 64"><path d="M32 5 56 20v24L32 59 8 44V20Z" '
-                f'fill="none" stroke="{c}" stroke-width="2" stroke-dasharray="5 4"/><text x="32" y="41" text-anchor="middle" '
-                f'font-family="{theme.DISPLAY}" font-size="24" fill="{c}">?</text></svg>')
-    shards = 5 if league == "grandmaster" else 4 - (tier or 3)
-    sets = {1: [(32, 14, 44)], 2: [(24, 18, 42), (40, 18, 42)], 3: [(20, 22, 42), (32, 12, 46), (44, 22, 42)],
-            5: [(14, 28, 40), (23, 20, 44), (32, 10, 48), (41, 20, 44), (50, 28, 40)]}
-    inner = "".join(f'<path d="M{x} {t} l5 {(b - t) * .62:.2f} -5 {(b - t) * .38:.2f} -5 -{(b - t) * .38:.2f}Z" fill="{c}"/>'
-                    for x, t, b in sets.get(shards, sets[1]))
-    crown = f'<path d="M18 52h28l-3 5H21Z" fill="{c}"/>' if league == "grandmaster" else ""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 64 64"><path d="M32 3 58 18v26L32 61 6 44V18Z" fill="#0c0a11" '
-            f'stroke="{c}" stroke-width="2.5"/><path d="M32 3 58 18v26L32 61 6 44V18Z" fill="{c}" opacity=".10"/>{inner}{crown}</svg>')
-
-
 RANK_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "ranks")
 
 
 def rank_art(league, tier=None):
     """The painted crest for a rank (assets/ranks/gold_2.png). Grandmaster and unranked have no tiers."""
-    name = league or "unranked"
+    name = league if league in LNAME else "unranked"
     if name not in ("grandmaster", "unranked"):
         name = f"{name}_{tier or 3}"
     return os.path.join(RANK_ART, name + ".png")
@@ -974,12 +958,7 @@ class RankCrest(QWidget):
 
 
 def emblem(league, tier=None, size=64):
-    """The painted crest for a rank, or the drawn one if its picture is missing."""
-    tip = LNAME.get(league or "unranked", cap(league or ""))
-    path = rank_art(league, tier)
-    if os.path.isfile(path):
-        return RankCrest(path, size, tip)
-    return Svg(emblem_svg(league, tier, size), size, tip=tip)
+    return RankCrest(rank_art(league, tier), size, LNAME.get(league or "unranked", cap(league or "")))
 
 
 TROPHY_KIND = dict(cup="Kuro Cup", major="Kuro Major", pro="Pro Cup", pro_player="Pro Cup", challengers="Challengers",
