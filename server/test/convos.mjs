@@ -9,6 +9,10 @@ import { sc2Persona, leagueOf } from "../src/convotopics.js";
 
 const T0 = Date.UTC(2027, 0, 2, 5) / 1000;
 const meta = (env, k) => { const r = sql(env, "SELECT value FROM meta WHERE key=?", k)[0]; return r ? JSON.parse(r.value) : null; };
+// The same draws every run: a few checks below are about what a random day looks like, and about one run in eight drew an odd one.
+// CONVOS_SEED=<number> tries another day.
+let seed = Number(process.env.CONVOS_SEED) || 2;
+Math.random = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
 const tick = (env, now) => call(env, "/admin/tick", { now, steps: 10 });
 const NOJUDGE = { CONVO_JUDGE: "off" };
 // a usable answer about the game that was asked for, in the shape that model answers in. Every line carries the call's
@@ -231,14 +235,15 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   const env = makeEnv({ AI: ai, ...NOJUDGE });
   const D0 = Date.UTC(2027, 0, 3, 0, 0, 30) / 1000;          // just after midnight UTC
   await advance(env, D0);
-  let t = D0, capped = 0;
+  let t = D0, capped = 0, nobody = 0;
   for (let i = 0; i < 359; i++) {                            // the rest of that day at the service's own pace
     t += EVERY;
     if (i % 10 === 0) await call(env, "/convos?game=sc2&after=0", undefined, { now: t });      // an app is reading
     const r = await tick(env, t);
     if (r.data.convo.did === "cap") capped += 1;
+    if (r.data.convo.did === "nobody") nobody += 1;          // now and then no pair fits the topic drawn: nothing is asked that minute
   }
-  assert.equal(ai.calls.length, 360); assert.equal(capped, 0, "at its own pace the service stays under the cap");
+  assert.equal(ai.calls.length + nobody, 360); assert.ok(nobody < 10, "nobody to talk " + nobody + " times"); assert.equal(capped, 0, "at its own pace the service stays under the cap");
   assert.equal(meta(env, "convos_sc2").length, KEEP); assert.equal(meta(env, "convos_dota").length, KEEP);
   const ids = meta(env, "convos_sc2").map((c) => c.id); assert.ok(ids.every((x, i) => !i || x > ids[i - 1]), "oldest first, newest last");
   assert.equal((await call(env, "/convos?game=sc2&after=0", undefined, { now: t })).data.convos.length, SEND);
