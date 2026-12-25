@@ -9,7 +9,9 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
+import types
 import urllib.request
 
 import pytest
@@ -45,12 +47,20 @@ def service():
         p.wait()
 
 
+class Inline(threading.Thread):
+    """The ladder's own background threads, run on the spot: one left over from an earlier test would talk to the service
+    with this test's license and save."""
+    def start(self):
+        self.run()
+
+
 @pytest.fixture
 def ladder(service, tmp_path, monkeypatch):
     monkeypatch.setenv("KL_DATA", str(tmp_path))
     monkeypatch.setenv("KL_LICENSE_KEY", "KURO-TEST-TEST-TEST-TEST")
     monkeypatch.setattr(online, "SERVICE", service)
     monkeypatch.setattr(online.time, "sleep", lambda s: None)
+    monkeypatch.setattr(online, "threading", types.SimpleNamespace(Thread=Inline, Lock=threading.Lock, current_thread=threading.current_thread))
     from kuroladder import license as lic
     lic.check(force=True)
     L = online.OnlineLadder(str(tmp_path / "a.db"))

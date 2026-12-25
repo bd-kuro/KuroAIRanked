@@ -5,6 +5,7 @@ Run:  python -m pytest -q app/kuroladder/tests/test_reopen_app.py
 """
 import os
 import shutil
+import socket
 import sys
 import time
 
@@ -12,6 +13,9 @@ import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.join(REPO, "qa"))
+with socket.socket() as _s:              # a service of its own: other tests may be using the usual port and its one test license
+    _s.bind(("127.0.0.1", 0))
+    os.environ.setdefault("QA_SERVICE_PORT", str(_s.getsockname()[1]))
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="needs node for the local service")
 
 
