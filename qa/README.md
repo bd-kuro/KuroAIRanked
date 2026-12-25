@@ -13,6 +13,7 @@ never talks to the live one. Logs land in `qa/out/`.
 | `t_friends_sc2.py` | Real friends on the shared ladder against the local service: codes, friend games reported by both apps, a result that waits while the service is down. |
 | `t_api_fuzz.py` | Every GET and POST route with missing, wrong-typed and huge values in each mode: no 500s, no hangs, readable refusals. |
 | `t_soak_sc2.py`, `soak_server.mjs` | 75 to 80 simulated days across a soft act change and a new episode, with invariants checked every day; long absences; a clock set back. |
+| `t_update.py` | The update players are about to get: a 2.0.1.4 copy finds it, installs it, restarts, and the player's old shared ladder account goes on once a license is active. |
 | `t_double_start.py` | The app opened three times in a row while the first copy is still starting: one copy on the save, not three. |
 | `t_server_unit.py` | Request cleaning helpers; one chat store however many pages ask at once. |
 | `common.py`, `fake_runner.py` | Helpers: start the app in any mode, a stand-in for the StarCraft II match runner. |

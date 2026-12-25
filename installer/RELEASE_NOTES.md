@@ -1,9 +1,13 @@
-**KuroLadder is now Kuro's AI Ranked System**: a real Windows app with its own window instead of a browser page.
+**New here?** Download `KuroAIRanked-Setup-2.0.3.exe` below and run it. It installs for your Windows user only, with no admin prompt. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app is not code-signed).
 
-**Install**
-1. Close KuroLadder first.
-2. Download `KuroAIRanked-Setup-2.0.0.exe` below and run it. It installs for your Windows user only, with no admin prompt.
-3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app is not code-signed).
-4. Start it from the Start menu (or the desktop shortcut), not from the old KuroLadder folder.
+**Already have the app?** Press **Update now** inside it, then close the app and open it again. Your ladder, friends and settings stay.
 
-Your ladder, friends and settings move over by themselves on the first start. The old KuroLadder folder can be deleted once you are happy.
+**The shared ladder now needs a monthly Ko-fi subscription.** The private ladder stays free. Your shared ladder account and rating are kept.
+
+**Fixed**
+- Clan, team and bot-friend buttons work again.
+- Ranked results that could not be sent right away no longer get lost or land on the wrong game.
+- Wins count even when the bot's game is slow to close.
+- On the private ladder, games against much stronger or weaker opponents move your MMR properly.
+
+**Bots play more like people**, with fewer skipped builds and idle workers.
