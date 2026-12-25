@@ -43,6 +43,8 @@ Paste this into Ko-fi webhooks:
 
 Ko-fi sends `POST` `application/x-www-form-urlencoded` with a `data` JSON field. Only `type === "Subscription"` or `is_subscription_payment === true` creates or renews a license.
 
+A payment is written in one database transaction, so a failed delivery leaves nothing behind and Ko-fi's retry (same `message_id`) applies it. The row in `license_payments` marks a payment as applied; repeats never add time.
+
 ### Buyer claim flow
 
 After paying, the buyer opens the app, then either:
@@ -50,7 +52,7 @@ After paying, the buyer opens the app, then either:
 1. Claims with **both** the email and the Ko-fi transaction ID from the receipt (`POST /license/claim` `{ email, kofi_transaction_id, fingerprint }`), or
 2. Types the license key into the lockout screen.
 
-Email alone is not enough to claim a key. If the license is already bound to another PC, claim returns `device_limit_reached`; the owner can `POST /admin/license/unbind` for a legitimate machine switch.
+Email alone is not enough to claim a key, and a wrong email or transaction ID is refused. If the license is bound to another PC, a correct claim moves it to the new PC and the old PC's session stops working (the same as activating the key there), so a member can change PCs without the owner. `POST /admin/license/unbind` still frees a license by hand.
 
 Owner tools (header `x-admin-key: <ADMIN_API_KEY>`):
 

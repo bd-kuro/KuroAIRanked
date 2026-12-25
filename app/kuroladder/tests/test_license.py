@@ -53,14 +53,14 @@ class Fake(BaseHTTPRequestHandler):
                 return self._send(400, dict(error="Enter the Ko-fi transaction ID from your receipt.", code="subscription_required"))
             if body.get("email") != "buyer@example.com" or body.get("kofi_transaction_id") != st["tx"]:
                 return self._send(403, dict(error="No active subscription matched that email and Ko-fi transaction ID.", code="subscription_required"))
-            if st["device"] and st["device"] != body.get("fingerprint"):
-                return self._send(403, dict(error="This license is already active on another device.", code="device_limit_reached"))
             st["device"] = body.get("fingerprint")
             st["session"] = "sess-claim"
             return self._send(200, dict(ok=True, key=st["key"], session=st["session"], fingerprint=st["device"], paid_until=st["paid_until"], email="buyer@example.com"))
         if self.path == "/license/status":
             if st["revoked"]:
                 return self._send(403, dict(error="revoked", code="revoked"))
+            if st.get("expired"):
+                return self._send(403, dict(error="expired", code="subscription_expired"))
             if body.get("session") != st["session"] or body.get("fingerprint") != st["device"]:
                 return self._send(403, dict(error="device", code="device_limit_reached"))
             return self._send(200, dict(ok=True, paid_until=st["paid_until"], active=True))
@@ -122,12 +122,15 @@ def main():
     lost = lic.check(force=False)
     assert lost["ok"] is False and lost["code"] == "device_limit_reached", lost
 
-    # local paid_until expiry is noticed without a restart
+    # paid_until passing is noticed without a restart, and the service has the last word
+    Fake.state["expired"] = True
     lic.save(dict(ok=True, key=Fake.state["key"], session="sess", fingerprint=fp, paid_until=time.time() - 10,
                   checked=time.time(), code="", lockout_reason=""))
     expired = lic.view()
     assert expired["ok"] is False and expired["code"] == "subscription_expired", expired
     assert "error" not in expired or not expired.get("error")
+
+    Fake.state["expired"] = False
 
     # stale checked timestamp forces a Worker revalidation
     Fake.state["revoked"] = True

@@ -133,6 +133,138 @@ def test_a_result_the_service_no_longer_wants_stops_waiting(ladder):
     assert not ladder.store.get("pending_result") and row(ladder, mid)["pending"] is False
 
 
+def result_file(L, outcome="win"):
+    """Start a ranked game and let it finish while the app is closed: what launch() saves, and the runner's result."""
+    L.find_match("ranked", "zerg")
+    c = L.current
+    d = L.match_dir(c["token"])
+    L.store.set("running", dict(token=c["token"], pid=0, dir=d, snapshot={k: c.get(k) for k in
+                ("token", "mode", "race", "map", "bot_id", "bot_race", "level", "event_id", "placement", "card", "series", "legend", "engine")}))
+    with open(os.path.join(d, "result.json"), "w") as f:
+        json.dump(dict(match_id=c["token"], outcome=outcome, duration=30, reason=""), f)
+    L.retry_pending = lambda: None                       # this copy of the app is closed: its threads send nothing more
+
+
+@pytest.fixture
+def reopen(tmp_path, monkeypatch):
+    """Open the app again on the same save; its first sync is run by hand. Requests to the service are listed in .sent."""
+    def go(before_call=lambda path: None):
+        monkeypatch.setattr(online.OnlineLadder, "tick", lambda self, force=False: 0)
+        sent, real = [], online.Net.call
+
+        def call(self, path, body=None, timeout=12):
+            before_call(path)
+            r = real(self, path, body, timeout)
+            sent.append(path)
+            return r
+        monkeypatch.setattr(online.Net, "call", call)
+        L = online.OnlineLadder(str(tmp_path / "a.db"))
+        L.sent = sent
+        return L
+    return go
+
+
+@pytest.mark.parametrize("outcome", ["win", "loss"])
+def test_a_game_that_ended_while_the_app_was_closed_is_sent_once(ladder, reopen, outcome):
+    result_file(ladder, outcome)
+    L = reopen()
+    assert "/result" not in L.sent, "opening the app must not wait on the network"
+    mid = L.current["result_id"]
+    assert row(L, mid)["pending"] is True
+    L.sync(force=True)
+    L.sync(force=True)
+    assert L.sent.count("/result") == 1, "the result was never sent" if "/result" not in L.sent else "sent more than once"
+    p = L.player()
+    assert (p["wins"], p["losses"]) == ((1, 0) if outcome == "win" else (0, 1))
+    assert row(L, mid)["delta"] and row(L, mid)["pending"] is False
+    assert not L.store.get("running") and not L.online_view()["notice"]
+    again = reopen()
+    again.sync(force=True)
+    assert again.store.one("SELECT COUNT(*) c FROM matches WHERE kind='ranked'")["c"] == 1 and again.player()["wins"] == p["wins"]
+
+
+def test_a_game_that_ended_before_the_roster_came_back_is_sent(ladder, reopen):
+    """Reopened while the game was still on, and it ended before the opponents had loaded."""
+    result_file(ladder)
+    run = ladder.store.get("running")
+    path = os.path.join(run["dir"], "result.json")
+    os.rename(path, path + ".later")
+    ladder.store.set("running", dict(run, pid=os.getpid()))
+    L = reopen()
+    assert L.current["phase"] == "playing" and not L.sim.bots
+    os.rename(path + ".later", path)
+    L.poll()
+    assert L.player()["wins"] == 1 and row(L, L.current["result_id"])["delta"] > 0
+
+
+def test_offline_when_reopened_then_back(ladder, reopen):
+    result_file(ladder)
+    net = dict(down=True)
+
+    def gate(path):
+        if net["down"]:
+            raise online.NetError("no connection", 0)
+    L = reopen(gate)
+    mid = L.current["result_id"]
+    L.sync(force=True)
+    assert L.store.get("pending_result")
+    net["down"] = False
+    L.sync(force=True)
+    assert row(L, mid)["delta"] > 0
+
+
+def test_too_late_is_said_plainly(ladder, reopen):
+    result_file(ladder)
+    ladder.net.call("/cancel", {})                       # 90 minutes went by: the service let the game go
+    L = reopen()
+    mid = L.current["result_id"]
+    L.sync(force=True)
+    assert "not counted" in (L.online_view().get("notice") or "")
+    rating = json.loads(L.store.one("SELECT stats FROM matches WHERE id=?", (mid,))["stats"])["rating"]
+    assert rating["not_counted"] is True and rating["pending"] is False and L.player()["wins"] == 0
+    L.dismiss()
+    assert not L.online_view()["notice"]
+
+
+def lose_answers(L, times):
+    """The service gets the result and counts it, but the answer never reaches this PC."""
+    real, left = L.net.call, [times]
+
+    def call(path, body=None, timeout=12):
+        r = real(path, body, timeout)
+        if path == "/result" and left[0]:
+            left[0] -= 1
+            raise online.NetError("The connection was lost.", 0)
+        return r
+    L.net.call = call
+
+
+@pytest.mark.parametrize("lost", [1, 2, 3])
+def test_a_counted_game_whose_answer_was_lost_shows_its_real_change(ladder, lost):
+    lose_answers(ladder, lost)
+    mid = play(ladder)
+    for _ in range(2):
+        ladder.retry_pending()
+    m = ladder.store.one("SELECT * FROM matches WHERE id=?", (mid,))
+    who = ladder.net.call("/profile?id=%d" % ladder.sim.me_id)
+    game = who["games"][0]
+    assert m["delta"] != 0, "the game counted, but the history says +0"
+    assert round(m["delta"], 1) == round(game["a_after"] - game["a_mmr"], 1) and round(m["mmr_after"], 1) == game["a_after"]
+    assert len(who["games"]) == 1 and ladder.player()["wins"] == 1 and m["placement"] == 1
+    rating = json.loads(m["stats"])["rating"]
+    assert rating["placements_left"] == core.PLACEMENTS - 1 and rating["placement"] is True and not rating.get("not_counted")
+
+
+def test_a_counted_game_is_found_even_a_day_later(ladder):
+    lose_answers(ladder, 2)
+    mid = play(ladder)
+    pend = ladder.store.get("pending_result")
+    ladder.store.set("pending_result", dict(pend, since=pend["since"] - 86400))
+    ladder.store.run("UPDATE matches SET ts=? WHERE id=?", (pend["since"] - 86400, mid))
+    ladder.retry_pending()
+    assert row(ladder, mid)["delta"] != 0 and not ladder.online_view()["notice"]
+
+
 def test_grandmaster_is_yours_only_when_the_list_has_you(ladder, monkeypatch):
     for _ in range(core.PLACEMENTS):
         mid = play(ladder)

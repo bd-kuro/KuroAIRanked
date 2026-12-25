@@ -109,7 +109,7 @@ function showLockout(lic) {
   $("#rail").style.display = "none"; $("#fbar").style.display = "none";
   $("#page").innerHTML = `<div class="panel"><h1>Subscription required</h1>
     <p>${esc(lic.lockout_reason || lic.message || "A monthly Ko-fi subscription is required to use the shared ladder.")}</p>
-    <p class="muted">Subscribe or renew on Ko-fi, then enter your license key, or claim with the email and Ko-fi transaction ID from your receipt.</p>
+    <p class="muted">Subscribe or renew on Ko-fi, then enter your license key, or claim with the email and Ko-fi transaction ID from your receipt. Changed PCs? Either one moves your membership to this PC and signs the old one out.</p>
     <p><a class="btn red" href="${esc(kofi)}" target="_blank" rel="noopener">Open Ko-fi</a> <button class="btn" id="locback">${sharedOn ? "Play on my private ladder (free)" : "Back to Settings"}</button></p>
     <label class="field">License key${lic.has_key ? " (a key is already on this PC: leave this empty to use it here)" : ""}<input id="lockey" maxlength="40" placeholder="KURO-XXXX-XXXX-XXXX-XXXX"></label>
     <div class="row wrap"><button class="btn red" id="locact">Activate key</button></div>
@@ -352,6 +352,7 @@ async function pagePlay() {
   const nf = null;
   if (sh.on && !sh.ok) banners += `<div class="banner">The shared ladder can't be reached right now${sh.error ? ": " + esc(sh.error) : "."} Ranked games can't start until it is back. <button class="btn" onclick="location.reload()">Try again</button></div>`;
   if (sh.on && sh.pending) banners += `<div class="banner violet">Your last result has not reached the shared ladder yet. It is being sent again automatically.</div>`;
+  if (sh.on && sh.notice) banners += `<div class="banner">${esc(sh.notice)} <button class="btn" id="noticeok">OK</button></div>`;
   if (!st.sc2.found) banners += `<div class="banner">StarCraft II was not found on this PC. <button class="btn" onclick="go('settings')">Open settings</button></div>`;
   if (st.sc2.maps < 3) banners += `<div class="banner">Map files are missing from the app's maps folder (${st.sc2.maps} found). Install Kuro's AI Ranked System again.</div>`;
   if (c && c.phase === "review") banners += `<div class="banner violet"><span>Your StarCraft II window from the last game is still open, so you can look around. It closes when you start the next game.</span><button class="btn" id="closesc2">Close it now</button>${c.result_id ? `<button class="btn" onclick="go('match/${c.result_id}')">Score screen</button>` : ""}</div>`;
@@ -406,7 +407,7 @@ async function pagePlay() {
   };
   wireUpdate();
   if ($("#closesc2")) $("#closesc2").onclick = async () => { await api("close_sc2", {}); pagePlay(); };
-  if ($("#dismiss")) $("#dismiss").onclick = async () => { await api("dismiss", {}); pagePlay(); };
+  for (const id of ["#dismiss", "#noticeok"]) if ($(id)) $(id).onclick = async () => { await api("dismiss", {}); pagePlay(); };
   if ($("#playevent")) $("#playevent").onclick = () => queue("event", {});
   clearTimeout(pagePlay.t);
   pagePlay.t = setTimeout(() => { if (S.route === "play" && !S.flow && document.visibilityState === "visible") pagePlay(); }, 20000);
@@ -578,6 +579,7 @@ async function pageMatch(id, chkOverride) {
   const word = m.outcome === "win" ? "VICTORY" : m.outcome === "loss" ? "DEFEAT" : m.outcome === "tie" ? "TIE" : "NO RESULT";
   let ratingLine = "";
   if (m.kind === "ranked" && rt.pending) ratingLine = `<div><div class="delta">Result saved</div><div class="muted">The shared ladder could not be reached. Your MMR updates as soon as it is back.</div></div>`;
+  else if (m.kind === "ranked" && rt.not_counted) ratingLine = `<div><div class="delta">Not counted</div><div class="muted">This result reached the shared ladder too late, or the ladder no longer had the game. Your MMR did not change.</div></div>`;
   else if (m.kind === "ranked" && (m.outcome === "win" || m.outcome === "loss")) {
     if (rt.placement && !rt.ranked) ratingLine = `<div><div class="delta">Placement ${5 - rt.placements_left} of 5</div><div class="muted">${rt.placements_left} more to get your league</div></div>`;
     else if (rt.placement && rt.ranked) ratingLine = `<div><div class="delta">Placed in ${esc(rt.league)}</div><div class="muted num">${rt.after} MMR, rank ${rt.rank}</div></div>`;

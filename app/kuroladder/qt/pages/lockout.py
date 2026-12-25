@@ -17,7 +17,7 @@ class LockoutPage(Page):
         self.clear()
         self.add(W.h1("Subscription required"))
         self.add(W.label(st.get("lockout_reason") or st.get("message") or "A monthly Ko-fi subscription is required to use the shared ladder.", wrap=True))
-        self.add(W.label("Subscribe or renew, then enter the license key, or claim with the email and Ko-fi transaction ID from your receipt.", muted=True, small=True))
+        self.add(W.label("Subscribe or renew, then enter the license key, or claim with the email and Ko-fi transaction ID from your receipt. Changed PCs? Either one moves your membership to this PC and signs the old one out.", muted=True, small=True))
         kofi = W.Button("Open Ko-fi", lambda: QDesktopServices.openUrl(QUrl(st.get("kofi") or KOFI_URL)), kind="red")
         kofi.setObjectName("kofi")
         row = [kofi]

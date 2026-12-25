@@ -553,7 +553,8 @@ class OnlineLadder(Ladder):
         age = time.time() - self.net.last_ok if self.net.last_ok else None
         return dict(on=True, ok=bool(self.net.ok and self.sim.bots), error=self.net.error, code=a.get("code"), name=a.get("name"),
                     registered=bool(a.get("token")), humans=sum(1 for b in self.sim.bots.values() if b.get("human")) + (1 if a.get("token") else 0),
-                    age=round(age) if age is not None else None, pending=bool(self.store.get("pending_result")))
+                    age=round(age) if age is not None else None, pending=bool(self.store.get("pending_result")),
+                    notice=self.store.get("result_notice"))
 
     # ------------------------------------------------------------------ pages
     def feed(self, limit=14):
@@ -755,9 +756,12 @@ class OnlineLadder(Ladder):
         """Send the result to the service; it moves my MMR and the bot's. If it cannot be reached
         the result is kept and sent again for the next hour and a half (the bot stays reserved)."""
         placement = 1 if p.get("placements_left", 0) > 0 else 0
-        body = dict(outcome="win" if won else "loss", duration=int(res.get("duration", 0)), map=c["map"], my_race=my_race, race=p["race"],
+        body = dict(match_id=c["token"], outcome="win" if won else "loss", duration=int(res.get("duration", 0)), map=c["map"], my_race=my_race, race=p["race"],
                     note="rage quit" if (res.get("bot") or {}).get("ragequit") else "",
                     stats=dict(apm=(score.get("me") or {}).get("apm"), opp_apm=(score.get("opp") or {}).get("apm")))
+        if c.get("recovered"):          # the app is still starting: its first sync sends it, so opening the app never waits on the network
+            self.store.set("pending_result", dict(body=body, since=now, token=c["token"], error=""))
+            return 0.0, placement
         try:
             r = self.send_result(body)
         except NetError as e:
@@ -843,12 +847,13 @@ class OnlineLadder(Ladder):
             if not pend:
                 return
             r = None
-            if time.time() - pend["since"] <= 5400:
-                try:
-                    r = self.net.call("/result", pend["body"], timeout=15)
-                except NetError as e:
-                    if e.status != 409:                 # 409: the service no longer has that game
-                        return
+            try:
+                r = self.net.call("/result", pend["body"], timeout=15)
+            except NetError as e:
+                # 409: the service no longer has that game, and never counted it. Any other no is tried again for as long as
+                # the service keeps a game (90 minutes). With no connection at all it waits: only the service knows if it counted.
+                if e.status != 409 and (not e.status or time.time() - pend["since"] <= 5400):
+                    return
             with self.lock:
                 self.store.set("pending_result", None)
                 rating = dict(pending=False)
@@ -857,7 +862,13 @@ class OnlineLadder(Ladder):
                     p = self.player()
                     self.apply_result(p, r)
                     self.save_player(p)
-                    rating.update(before=round(r["before"]), after=round(r["after"]), delta=round(r["delta"], 1))
+                    rating.update(self.rating_after(r))
+                    self.take_progress(rating)
+                else:
+                    rating["not_counted"] = True
+                    won = pend["body"].get("outcome") == "win"
+                    self.store.set("result_notice", f"Your last ranked {'win' if won else 'loss'} was not counted. It reached the shared ladder too late, "
+                                   "or the ladder no longer had that game. Your MMR did not change.")
                 row = self.store.one("SELECT id, stats FROM matches WHERE ts=? AND kind='ranked'", (pend["since"],))
                 if not row:
                     return
@@ -865,7 +876,24 @@ class OnlineLadder(Ladder):
                 st.setdefault("rating", {}).update(rating)
                 self.store.run("UPDATE matches SET stats=? WHERE id=?", (json.dumps(st), row["id"]))
                 if counted:
-                    self.store.run("UPDATE matches SET mmr_before=?, mmr_after=?, delta=? WHERE id=?", (r["before"], r["after"], r["delta"], row["id"]))
+                    self.store.run("UPDATE matches SET mmr_before=?, mmr_after=?, delta=?, placement=? WHERE id=?",
+                                   (r["before"], r["after"], r["delta"], 1 if r.get("placement") else 0, row["id"]))
+
+    def rating_after(self, r):
+        """The score screen's rating block for a result that was counted later, from the service's answer."""
+        after, ranked = r["after"], bool(r.get("ranked"))
+        out = dict(before=round(r["before"]), after=round(after), delta=round(r["delta"], 1), placement=bool(r.get("placement")),
+                   placements_left=r.get("placements_left", 0), ranked=ranked, league=None, league_before=None, rank=None)
+        if ranked:
+            out["rank"] = self.sim.rank_of(after)
+            out["league"] = league_label(after, self.my_gm(out["rank"], after))
+            if not out["placement"]:
+                out["league_before"] = league_label(r["before"])
+        return out
+
+    def dismiss(self):
+        self.store.set("result_notice", None)
+        return super().dismiss()
 
     # ------------------------------------------------------------------ friends on the shared ladder
     def net_friends_view(self):

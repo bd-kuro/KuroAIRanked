@@ -128,17 +128,20 @@ def _post(path, body, timeout=12):
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+            got = json.loads(r.read().decode("utf-8"))
+        if not isinstance(got, dict) or got.get("ok") is not True:         # a hotel's sign-in page, not the service
+            raise ValueError("not the license service")
+        return got
     except urllib.error.HTTPError as e:
         try:
             payload = json.loads(e.read().decode("utf-8"))
         except Exception:
-            payload = {}
-        if e.code >= 500 and payload.get("code") not in LICENSE_CODES:      # the service is having trouble: that says nothing about the license
-            raise LicenseError(LOCK_MESSAGES["offline"], "offline", e.code) from e
-        code = payload.get("code") or "subscription_required"
-        msg = payload.get("error") or LOCK_MESSAGES.get(code) or ("HTTP %s" % e.code)
-        raise LicenseError(msg, code, e.code)
+            payload = None
+        payload = payload if isinstance(payload, dict) else {}
+        code = payload.get("code")
+        if e.code >= 500 or code not in LICENSE_CODES:      # trouble at the service or on the way there (429, a proxy's page): that says nothing about the license
+            raise LicenseError(payload.get("error") or LOCK_MESSAGES["offline"], "offline", e.code) from e
+        raise LicenseError(payload.get("error") or LOCK_MESSAGES[code], code, e.code)
     except LicenseError:
         raise
     except Exception as e:
@@ -157,8 +160,10 @@ def _store_activation(r, key=None):
         ok=True,
         code="",
         lockout_reason="",
+        unasked=False,
     )
     save(data)
+    _note_confirmed(data)
     return data
 
 
@@ -187,17 +192,41 @@ def note_denied(code, message=None):
     code = code if code in LICENSE_CODES else "subscription_required"
     data = load()
     data.update(ok=False, code=code, lockout_reason=message or LOCK_MESSAGES.get(code, LOCK_MESSAGES["subscription_required"]),
-                checked=time.time(), kofi=KOFI_URL)
+                checked=time.time(), kofi=KOFI_URL, unasked=False)
     save(data)
     return data
 
 
-def _expire_locally(data):
+RETRY_SECONDS = 30          # how soon to ask again when the paid time ran out and the service could not be asked about a renewal
+_confirmed = None           # the service's last "active" that this PC's clock disagrees with: (session, paid_until, wall clock, monotonic clock)
+
+
+def _note_confirmed(data):
+    """The service just said the license is active. If this PC's clock is already past paid_until, the clock is wrong:
+    remember the answer until the next recheck. Kept in memory only, so it is never a way to play on offline."""
+    global _confirmed
+    _confirmed = (data.get("session"), data.get("paid_until"), time.time(), time.monotonic()) if _clock_past(data) else None
+
+
+def _clock_past(data):
     paid = float(data.get("paid_until") or 0)
-    if data.get("ok") and paid and time.time() > paid:
-        data.update(ok=False, code="subscription_expired", lockout_reason=LOCK_MESSAGES["subscription_expired"], checked=time.time())
-        save(data)
-    return data
+    return bool(paid and time.time() > paid)
+
+
+def _lapsed(data):
+    """The paid time is over as far as this PC can tell without asking."""
+    if not data.get("ok") or not _clock_past(data):
+        return False
+    if _confirmed and _confirmed[:2] == (data.get("session"), data.get("paid_until")):
+        # both clocks: a PC that slept since then has to ask again
+        return not (0 <= time.time() - _confirmed[2] < revalidate_ttl() and time.monotonic() - _confirmed[3] < revalidate_ttl())
+    return True
+
+
+def _ask_due(data):
+    checked = float(data.get("checked") or 0)
+    age = time.time() - checked
+    return not checked or age < 0 or _lapsed(data) or age >= (min(RETRY_SECONDS, revalidate_ttl()) if data.get("unasked") else revalidate_ttl())
 
 
 def check(force=False):
@@ -206,7 +235,7 @@ def check(force=False):
     Only a first activation, a new key or force takes the license's one device slot. A plain recheck asks for the
     status, so a PC left open does not take the slot back from the one being played on."""
     env_key = (os.environ.get("KL_LICENSE_KEY") or "").strip()
-    data = _expire_locally(load())
+    data = load()
     key = env_key or (data.get("key") or "").strip()
     if env_key and env_key != data.get("key"):
         data["key"] = env_key
@@ -222,25 +251,28 @@ def check(force=False):
             return r
         r = _post("/license/status", {"key": key, "fingerprint": fingerprint(), "session": data.get("session")})
         data.update(ok=True, paid_until=r.get("paid_until") or data.get("paid_until"), checked=time.time(),
-                    code="", lockout_reason="", kofi=KOFI_URL)
+                    code="", lockout_reason="", kofi=KOFI_URL, unasked=False)
         save(data)
+        _note_confirmed(data)
         return data
     except LicenseError as e:
-        if e.code == "offline" and data.get("code") in ("", *LICENSE_CODES) and "ok" in data:
-            data.update(checked=time.time(), kofi=KOFI_URL)         # no answer: what the service last said still stands (paid_until ends it)
+        denied = e.status == 403 and e.code in LICENSE_CODES        # nothing else is the service saying no to this license
+        if not denied and (data.get("code") or "") in ("", *LICENSE_CODES) and "ok" in data:
+            if _lapsed(data):                                       # no answer, and the paid time is over: that ends it here, until the service can be asked
+                data.update(ok=False, code="subscription_expired", unasked=True, lockout_reason="Your paid time has ended, and the license server could not be "
+                            "reached to check for a renewal. Check your internet connection. This is checked again by itself.")
+            data.update(checked=time.time(), kofi=KOFI_URL)         # otherwise what the service last said still stands
         else:
-            data.update(ok=False, code=e.code, lockout_reason=str(e), checked=time.time(), kofi=KOFI_URL)
+            data.update(ok=False, code=e.code if denied else "offline", lockout_reason=str(e), checked=time.time(), kofi=KOFI_URL, unasked=not denied)
         save(data)
         return data
 
 
 def view():
     """Structured license state for the UI. Inactive licenses are data, never an API error field."""
-    data = _expire_locally(load())
-    checked = float(data.get("checked") or 0)
-    if not checked or (time.time() - checked) >= revalidate_ttl():
+    data = load()
+    if _ask_due(data):
         data = check()
-        data = _expire_locally(data if isinstance(data, dict) else load())
     ok = bool(data.get("ok"))
     code = data.get("code") or ("" if ok else "subscription_required")
     reason = "" if ok else (data.get("lockout_reason") or data.get("error") or LOCK_MESSAGES.get(code, LOCK_MESSAGES["subscription_required"]))
