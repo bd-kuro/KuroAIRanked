@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -39,13 +40,16 @@ def _service():
     return SERVICE.rstrip("/")
 
 
+_file_lock = threading.Lock()          # the window's requests and the ladder's sync both read and save the license
+
+
 def license_path():
     return os.path.join(data_dir(), LICENSE_FILE)
 
 
 def load():
     try:
-        with open(license_path(), encoding="utf-8") as f:
+        with _file_lock, open(license_path(), encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except Exception:
@@ -56,9 +60,10 @@ def save(data):
     path = license_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    with _file_lock:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
 
 
 def _machine_bits():

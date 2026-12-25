@@ -190,3 +190,22 @@ def test_a_clock_far_ahead_does_not_overrule_the_service(service, monkeypatch):
     assert lic.view()["code"] == "subscription_expired"
     service.down, ahead[0] = False, 0                    # the clock is put right
     assert lic.view()["ok"] is True
+
+
+def test_saving_from_several_threads_at_once(service):
+    """The window's requests and the ladder's own sync both save the license: neither may trip over the other's file."""
+    lic.activate(KEY)
+    bad = []
+
+    def work():
+        for _ in range(200):
+            try:
+                lic.save(lic.load())
+                if lic.load().get("key") != KEY:
+                    bad.append("read an empty license")
+            except Exception as e:
+                bad.append(repr(e))
+    ts = [threading.Thread(target=work) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not bad, bad[0]
