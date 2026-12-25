@@ -1,0 +1,75 @@
+# Runs the server, app and window tests on every pull request and on main. Everything runs on the runner itself, with
+# made-up data: no secrets, and KL_ONLINE_URL points at nothing so no test can reach the live service.
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  KL_ONLINE_URL: http://127.0.0.1:9
+  KL_NO_DISCORD: "1"
+jobs:
+  server:
+    name: Server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The older service that scene and races upgrade from
+        run: |
+          mkdir -p /tmp/oldsrv
+          git archive 6e3835f server/src | tar -x -C /tmp/oldsrv --strip-components=2
+          echo '{"type":"module"}' > /tmp/oldsrv/package.json
+      # grow2000, grow3000 and void6253 test one-time upgrades from builds that were never in this repository
+      - name: Server tests
+        run: |
+          ls server/test/*.mjs | grep -vE '/(d1shim|harness|serve|serve_clans|grow2000|grow3000|void6253)\.mjs$' |
+            xargs -P 4 -I{} sh -c 'n=$(basename {} .mjs); if node --no-warnings {} > /tmp/$n.log 2>&1; then echo "PASS $n"; else echo "FAIL $n"; tail -40 /tmp/$n.log; exit 1; fi'
+  app:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: App and bots
+            tests: app/kuroladder/tests app/tests app/bot/tests
+          - name: Window
+            tests: app/kuroladder/qt/tests
+    env:
+      PYTHONPATH: ${{ github.workspace }}/app
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          python -m pip install -q "setuptools<80" wheel pytest==9.2.0 PySide6==6.8.3
+          python -m pip install -q --no-build-isolation burnysc2==7.3.0
+      - name: Tests
+        run: python -m pytest -q ${{ matrix.tests }}
+      # these two are plain scripts, which pytest does not run
+      - name: License scripts
+        if: matrix.name == 'App and bots'
+        run: |
+          python app/kuroladder/tests/test_license.py
+          python app/kuroladder/tests/test_license_lockout_api.py

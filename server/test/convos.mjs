@@ -231,14 +231,15 @@ const writes = (ai) => ai.calls.filter((c) => !isJudge(c.input));
   const env = makeEnv({ AI: ai, ...NOJUDGE });
   const D0 = Date.UTC(2027, 0, 3, 0, 0, 30) / 1000;          // just after midnight UTC
   await advance(env, D0);
-  let t = D0, capped = 0;
+  let t = D0, capped = 0, nobody = 0;
   for (let i = 0; i < 359; i++) {                            // the rest of that day at the service's own pace
     t += EVERY;
     if (i % 10 === 0) await call(env, "/convos?game=sc2&after=0", undefined, { now: t });      // an app is reading
     const r = await tick(env, t);
     if (r.data.convo.did === "cap") capped += 1;
+    if (r.data.convo.did === "nobody") nobody += 1;          // now and then no pair fits the topic drawn: nothing is asked that minute
   }
-  assert.equal(ai.calls.length, 360); assert.equal(capped, 0, "at its own pace the service stays under the cap");
+  assert.equal(ai.calls.length + nobody, 360); assert.ok(nobody < 10, "nobody to talk " + nobody + " times"); assert.equal(capped, 0, "at its own pace the service stays under the cap");
   assert.equal(meta(env, "convos_sc2").length, KEEP); assert.equal(meta(env, "convos_dota").length, KEEP);
   const ids = meta(env, "convos_sc2").map((c) => c.id); assert.ok(ids.every((x, i) => !i || x > ids[i - 1]), "oldest first, newest last");
   assert.equal((await call(env, "/convos?game=sc2&after=0", undefined, { now: t })).data.convos.length, SEND);
