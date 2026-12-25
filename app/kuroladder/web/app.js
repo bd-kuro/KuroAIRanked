@@ -579,7 +579,7 @@ async function pageMatch(id, chkOverride) {
   const word = m.outcome === "win" ? "VICTORY" : m.outcome === "loss" ? "DEFEAT" : m.outcome === "tie" ? "TIE" : "NO RESULT";
   let ratingLine = "";
   if (m.kind === "ranked" && rt.pending) ratingLine = `<div><div class="delta">Result saved</div><div class="muted">The shared ladder could not be reached. Your MMR updates as soon as it is back.</div></div>`;
-  else if (m.kind === "ranked" && rt.not_counted) ratingLine = `<div><div class="delta">Not counted</div><div class="muted">This result reached the shared ladder too late, or the ladder no longer had the game. Your MMR did not change.</div></div>`;
+  else if (m.kind === "ranked" && rt.not_counted) ratingLine = `<div><div class="delta">Not counted</div><div class="muted">It reached the shared ladder too late. Your MMR did not change.</div></div>`;
   else if (m.kind === "ranked" && (m.outcome === "win" || m.outcome === "loss")) {
     if (rt.placement && !rt.ranked) ratingLine = `<div><div class="delta">Placement ${5 - rt.placements_left} of 5</div><div class="muted">${rt.placements_left} more to get your league</div></div>`;
     else if (rt.placement && rt.ranked) ratingLine = `<div><div class="delta">Placed in ${esc(rt.league)}</div><div class="muted num">${rt.after} MMR, rank ${rt.rank}</div></div>`;
