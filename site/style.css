@@ -124,15 +124,6 @@ figcaption b { color: var(--text); margin-right: var(--sp-02); }
 .also { margin-top: var(--sp-09); color: var(--mute); }
 .also b { display: block; color: var(--text); font-size: var(--fs-h3); line-height: var(--lh-h3); margin-bottom: var(--sp-03); }
 
-/* Discord bot commands */
-.bot { margin-top: var(--sp-10); }
-.bot table { display: block; }
-.bot tbody { display: block; }
-.bot tr { display: grid; gap: 0 var(--gutter); padding: var(--sp-04) 0; border-bottom: 1px solid var(--line); }
-.bot th, .bot td { text-align: left; padding: 0; font-weight: 500; }
-.bot td { color: var(--mute); }
-.bot code { font: var(--fs-small)/var(--lh-body) Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
-
 /* download, faq, footer */
 .red { background: var(--deep); }
 .red p { color: var(--on-red); }
@@ -157,7 +148,6 @@ footer p { flex-basis: 100%; font-size: var(--fs-small); line-height: var(--lh-s
 @media (min-width: 672px) {
   .cols, .pair { grid-template-columns: repeat(2, 1fr); }
   .three, .also { grid-template-columns: repeat(3, 1fr); }
-  .bot tr { grid-template-columns: var(--third) 1fr; }
   .habits th, .habits td { padding-left: var(--sp-05); }
   .habits th:nth-child(2), .habits td.apm { text-align: left; }
   .apm { width: 40%; }

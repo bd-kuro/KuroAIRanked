@@ -142,7 +142,7 @@ with sync_playwright() as pw:
         ok(pg.evaluate("[...document.images].every(i => i.naturalWidth > 0)"), "%d: a picture did not load" % w)
         # every block starts on a line of the 12-column grid, and buttons are big enough to press
         off = pg.evaluate("""() => { const w = document.querySelector('main .wrap').getBoundingClientRect(), col = (w.width + 32) / 12;
-            return [...document.querySelectorAll('.pitch > *, .head > *, .three > *, .also > *, .cols > *, .pair > *, .faq > *, .bot th, .bot td')]
+            return [...document.querySelectorAll('.pitch > *, .head > *, .three > *, .also > *, .cols > *, .pair > *, .faq > *')]
                 .filter(e => { const x = (e.getBoundingClientRect().left - w.left) / col; return Math.abs(x - Math.round(x)) * col > 1; })
                 .map(e => (e.parentElement.className || e.tagName) + ': ' + e.textContent.trim().slice(0, 24)); }""")
         ok(not off, "%d: off the column grid: %s" % (w, off[:4]))
